@@ -885,7 +885,7 @@ description: Writes docs.
         config.writeAsStringSync(
           config.readAsStringSync().replaceFirst(
             'targets = ["codex"]',
-            'targets = ["pi"]',
+            'targets = ["shared"]',
           ),
         );
         final service = PackLifecycleService.withDependencies(

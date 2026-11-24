@@ -957,9 +957,9 @@ void main() {
         );
 
         test(
-          'refuses an unsupported Skill target before acquisition',
+          'plans a Skill copy for the pi target',
           () async {
-            final source = skill('unsupported-target');
+            final source = skill('pi-target');
             final service = SkillInstallationService(
               fileSystem: fs,
               acquisition: acquisition,
@@ -975,6 +975,7 @@ void main() {
                 projectRoot: project.path,
                 home: home.path,
                 approved: true,
+                dryRun: true,
               ),
               sourceKind: AcquisitionSourceKind.resource,
               resourceIds: const [],
@@ -986,17 +987,17 @@ void main() {
               subpath: null,
               scopeExplicit: true,
             );
-            await expectLater(
-              service.run(request, interactive: false),
-              throwsA(
-                predicate(
-                  (error) =>
-                      error.toString().contains('pi') &&
-                      error.toString().contains('Skill'),
-                ),
-              ),
+            final result = await service.run(request, interactive: false);
+            expect(result, isA<InstallationCompletedResult>());
+            final plan = (result as InstallationCompletedResult).plan;
+            final entry = plan.units.single.entries.single;
+            expect(entry.target, 'pi');
+            expect(entry.nativeDestination, 'pi');
+            expect(
+              entry.path,
+              fs.path.join(project.path, '.pi', 'skills', 'review'),
             );
-            expect(acquisition.calls, 0);
+            expect(acquisition.calls, 1);
           },
         );
 
@@ -2155,6 +2156,122 @@ path = "skills/review"
           expect(
             (replay as MambaSuccessResult).output,
             contains('Scope: project'),
+          );
+        });
+
+        test('interactive scope prompt installs a Skill for pi in user scope', () async {
+          final source = skill('pi-user-scope');
+          interaction.scopeAnswers.add(LifecycleScope.user);
+          final result = await executor().fake().execute([
+            'skill',
+            'install',
+            source.path,
+            '--target',
+            'pi',
+            '--method',
+            'copy',
+            '--dry-run',
+            ...context().skip(2),
+          ]);
+          expect(
+            result,
+            isA<MambaSuccessResult>(),
+            reason: result is MambaFailureResult ? result.message : null,
+          );
+          final output = (result as MambaSuccessResult).output!;
+          expect(interaction.scopePrompts, hasLength(1));
+          expect(output, contains('Scope: user'));
+          expect(output, contains('--scope user'));
+          expect(
+            output,
+            contains(fs.path.join(home.path, '.pi', 'agent', 'skills')),
+          );
+        });
+
+        test('interactive scope prompt cancellation stops before acquisition', () async {
+          final source = skill('pi-scope-cancelled');
+          interaction.scopeAnswers.add(null);
+          final result = await executor().fake().execute([
+            'skill',
+            'install',
+            source.path,
+            '--target',
+            'pi',
+            '--method',
+            'copy',
+            '--dry-run',
+            ...context().skip(2),
+          ]);
+          expect(result, isA<MambaFailureResult>());
+          expect(
+            (result as MambaFailureResult).message,
+            contains('Scope selection cancelled'),
+          );
+          expect(acquisition.calls, 0);
+        });
+
+        test('explicit --scope skips the interactive scope prompt', () async {
+          final source = skill('explicit-scope');
+          final result = await executor().fake().execute([
+            'skill',
+            'install',
+            source.path,
+            '--target',
+            'pi',
+            '--method',
+            'copy',
+            '--dry-run',
+            ...context(),
+          ]);
+          expect(
+            result,
+            isA<MambaSuccessResult>(),
+            reason: result is MambaFailureResult ? result.message : null,
+          );
+          expect(interaction.scopePrompts, isEmpty);
+          expect(
+            (result as MambaSuccessResult).output,
+            contains(fs.path.join(project.path, '.pi', 'skills')),
+          );
+        });
+
+        test('detection offers the pi target from the project skills root', () async {
+          fs
+              .directory(fs.path.join(project.path, '.pi', 'skills'))
+              .createSync(recursive: true);
+          final source = skill('pi-detected');
+          interaction.targetSelections.add([InstallationTarget.pi]);
+          final result = await executor().fake().execute([
+            'skill',
+            'install',
+            source.path,
+            '--method',
+            'copy',
+            '--dry-run',
+            ...context(),
+          ]);
+          expect(
+            result,
+            isA<MambaSuccessResult>(),
+            reason: result is MambaFailureResult ? result.message : null,
+          );
+          expect(interaction.targetCompatibles, hasLength(1));
+          expect(
+            interaction.targetCompatibles.single,
+            containsAll(<InstallationTarget>[
+              InstallationTarget.claude,
+              InstallationTarget.codex,
+              InstallationTarget.pi,
+              InstallationTarget.antigravity,
+            ]),
+          );
+          expect(
+            interaction.targetDetecteds.single,
+            contains(InstallationTarget.pi),
+          );
+          expect(
+            (result as MambaSuccessResult).output,
+            contains(fs.path.join(project.path, '.pi', 'skills')),
           );
         });
 

@@ -175,13 +175,13 @@ Harness × resource support from the catalog:
 | --- | --- | --- | --- | --- | --- |
 | claude | install | skill-backed | supported | supported | supported |
 | codex | install | skill-backed | supported | supported | supported |
-| pi | — | template | supported | supported | supported |
+| pi | install | template | supported | supported | supported |
 | antigravity | install | — | supported | supported | supported |
 <!-- harness-matrix:end -->
 
-Pi Skills are read through canonical shared content or other managed routes;
-it has no direct Skill installation target. Antigravity has no native
-control that disables automatic model invocation, so it has no Prompt form.
+Pi Skills install to `.pi/skills` in project scope or the Pi agent skills
+root in user scope. Antigravity has no native control that disables
+automatic model invocation, so it has no Prompt form.
 
 ## Safety boundaries
 

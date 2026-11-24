@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:agent_resource/agent_resource.dart';
 import 'package:agent_resource/src/installation/resource_catalog.dart';
 import 'package:agent_resource/src/services/agent_installation_service.dart';
+import 'package:agent_resource/src/services/lifecycle_state_service.dart';
 import 'package:file/file.dart' as fslib;
 import 'package:file/memory.dart';
 import 'package:mamba/executor.dart';
@@ -364,6 +365,37 @@ targets = ["claude"]
           expect(interaction.targetSelections, isEmpty);
           expect(interaction.approvals, isEmpty);
         });
+
+        test(
+          'interactive scope prompt applies the selected scope',
+          () async {
+            final source = agent();
+            interaction.scopeAnswers.add(LifecycleScope.user);
+            final result = await executor().fake().execute([
+              'agent',
+              'install',
+              source.path,
+              '--source-kind',
+              'resource',
+              '--profile',
+              'claude',
+              '--target',
+              'claude',
+              '--dry-run',
+              ...context().skip(2),
+            ]);
+            expect(
+              result,
+              isA<MambaSuccessResult>(),
+              reason: result is MambaFailureResult ? result.message : null,
+            );
+            expect(interaction.scopePrompts, hasLength(1));
+            expect(
+              (result as MambaSuccessResult).output,
+              contains('Scope: user'),
+            );
+          },
+        );
 
         test('unattended apply publishes a native file copy and repeat is unchanged', () async {
           final source = agent();

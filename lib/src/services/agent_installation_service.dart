@@ -62,7 +62,7 @@ interface class AgentInstallationService {
       if (!request.scopeExplicit) {
         throw MambaException(
           'Unattended Agent installation requires explicit --scope; the '
-          'interactive project-scope default is not assumed.',
+          'interactive scope selection is not assumed.',
         );
       }
       if (request.source == null) {
@@ -213,9 +213,7 @@ interface class AgentInstallationService {
             'value': context.scope.name,
             'origin': request.scopeExplicit
                 ? 'explicit-argument'
-                : context.scope == LifecycleScope.user
-                ? 'interactive-selection'
-                : 'built-in-default',
+                : 'interactive-selection',
           },
           'targets': {
             'value': [for (final target in targets) target.name],

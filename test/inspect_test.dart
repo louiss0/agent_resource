@@ -208,7 +208,7 @@ Future<void> main() async {
                 'coverage': {
                   'status': 'complete',
                   'rootsScanned': 0,
-                  'rootsAbsent': 3,
+                  'rootsAbsent': 4,
                   'entries': 0,
                   'limits': {'entries': 10000},
                 },

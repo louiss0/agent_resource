@@ -45,6 +45,24 @@ void main() {
       expect(() => catalog.byWireName('Gemini'), throwsFormatException);
     });
 
+    test('pi is a Skill installation target with harness-owned roots', () {
+      final catalog = HarnessCatalog.instance;
+      expect(
+        catalog.skillInstallationTargets,
+        <HarnessId>[
+          HarnessId.claude,
+          HarnessId.codex,
+          HarnessId.pi,
+          HarnessId.antigravity,
+        ],
+      );
+      final pi = catalog.requireSkillInstallation(HarnessId.pi);
+      expect(pi.installationRoot, SkillInstallationRoot.harness);
+      expect(pi.projectInstallationDestination, 'pi');
+      expect(pi.userInstallationDestination, 'pi');
+      expect(pi.detectionExecutables, <String>['pi']);
+    });
+
     test('reports supported Resource categories without a hooks facet', () {
       final catalog = HarnessCatalog.instance;
       const supported = <HarnessId>[
@@ -303,6 +321,25 @@ void main() {
         fs.directory('/sandbox/home/.gemini/config').existsSync(),
         isFalse,
       );
+    });
+
+    test('resolves pi Skill roots per scope', () {
+      final fs = MemoryFileSystem(style: FileSystemStyle.posix);
+      final options = LifecycleOptions(
+        processWorkingDirectory: '/sandbox/project',
+        cwd: '/sandbox/project',
+        projectRoot: '/sandbox/project',
+        home: '/sandbox/home',
+        piAgentDir: '/sandbox/pi-agent',
+      );
+      final project = resolveContext(fs, options);
+      expect(project.piSkillsRoot(), '/sandbox/project/.pi/skills');
+
+      final user = LifecycleContext.resolve(
+        options.copyWith(scope: LifecycleScope.user),
+        fileSystem: fs,
+      );
+      expect(user.piSkillsRoot(), '/sandbox/pi-agent/skills');
     });
   });
 

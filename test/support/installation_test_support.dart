@@ -1,6 +1,7 @@
 import 'package:agent_resource/src/installation/installation_interaction.dart';
 import 'package:agent_resource/src/installation/installation_plan.dart';
 import 'package:agent_resource/src/installation/resource_catalog.dart';
+import 'package:agent_resource/src/services/lifecycle_state_service.dart';
 
 Future<T> noInstallationProgress<T>(String label, Future<T> Function() work) =>
     work();
@@ -13,6 +14,10 @@ final class ScriptedInstallationInteraction implements InstallationInteraction {
   final resourceSelections = <List<String>>[];
   final resourceGroups = <String?>[];
   final targetSelections = <List<InstallationTarget>>[];
+  final targetCompatibles = <List<InstallationTarget>>[];
+  final targetDetecteds = <Set<InstallationTarget>>[];
+  final scopeAnswers = <LifecycleScope?>[];
+  final scopePrompts = <int>[];
   final profiles = <NativeAgentProfile?>[];
   final approvals = <bool>[];
   final userScopeFallbacks = <bool>[];
@@ -24,6 +29,18 @@ final class ScriptedInstallationInteraction implements InstallationInteraction {
 
   @override
   Future<bool> offerUserScope() async => userScopeFallbacks.removeAt(0);
+
+  @override
+  Future<InteractionAnswer<LifecycleScope>> selectScope() async {
+    scopePrompts.add(scopePrompts.length + 1);
+    if (scopeAnswers.isEmpty) {
+      return InteractionAnswer.value(LifecycleScope.project);
+    }
+    final answer = scopeAnswers.removeAt(0);
+    return answer == null
+        ? InteractionAnswer.cancelled()
+        : InteractionAnswer.value(answer);
+  }
   final presentedPlans = <String>[];
 
   @override
@@ -56,6 +73,8 @@ final class ScriptedInstallationInteraction implements InstallationInteraction {
     List<InstallationTarget> compatible,
     Set<InstallationTarget> detected,
   ) async {
+    targetCompatibles.add(List.of(compatible));
+    targetDetecteds.add(Set.of(detected));
     final targets = targetSelections.removeAt(0);
     if (targets.isEmpty) return InteractionAnswer.empty();
     return InteractionAnswer.value(targets);

@@ -4,9 +4,11 @@ import 'package:path/path.dart' as p;
 
 import '../../components/agent_profile.dart';
 import '../../components/installation_approval.dart';
+import '../../components/installation_scope.dart';
 import '../../components/installation_source.dart';
 import '../../components/resource_selector.dart';
 import '../../components/skill_target_selector.dart';
+import '../services/lifecycle_state_service.dart';
 import 'installation_plan.dart';
 import 'resource_catalog.dart';
 
@@ -31,6 +33,9 @@ abstract interface class InstallationInteraction {
   bool get isInteractive;
 
   Future<bool> offerUserScope();
+
+  /// Asks the operator to choose between project and user installation scope.
+  Future<InteractionAnswer<LifecycleScope>> selectScope();
 
   Future<InteractionAnswer<String>> requestSource();
 
@@ -76,6 +81,20 @@ final class InteractInstallationInteraction implements InstallationInteraction {
   Future<bool> offerUserScope() => const InstallationApprovalComponent(
     label: 'Project context is unavailable. Use user scope instead?',
   ).render();
+
+  @override
+  Future<InteractionAnswer<LifecycleScope>> selectScope() => _guard(() async {
+    final selected = await InstallationScopeComponent(
+      options: <String>[
+        LifecycleScope.project.name,
+        LifecycleScope.user.name,
+      ],
+    ).render();
+    if (selected == null) return InteractionAnswer.cancelled();
+    return InteractionAnswer.value(
+      LifecycleScope.values.singleWhere((scope) => scope.name == selected),
+    );
+  });
 
   @override
   Future<InteractionAnswer<String>> requestSource() => _guard(() async {

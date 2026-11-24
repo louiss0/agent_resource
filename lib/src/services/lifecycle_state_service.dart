@@ -470,6 +470,10 @@ final class LifecycleContext implements HarnessUserRoots {
       ? fs.path.join(projectRoot, '.pi', 'agents')
       : fs.path.join(piAgentRoot(), 'agents');
 
+  String piSkillsRoot() => scope == LifecycleScope.project
+      ? fs.path.join(projectRoot, '.pi', 'skills')
+      : fs.path.join(piAgentRoot(), 'skills');
+
   String piSharedAgentsRoot() {
     if (scope != LifecycleScope.project) {
       throw MambaException(

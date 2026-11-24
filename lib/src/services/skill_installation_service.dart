@@ -64,7 +64,7 @@ interface class SkillInstallationService {
       if (!request.scopeExplicit) {
         throw MambaException(
           'Unattended Skill installation requires explicit --scope; the '
-          'interactive project-scope default is not assumed.',
+          'interactive scope selection is not assumed.',
         );
       }
       if (request.method == null) {
@@ -435,9 +435,7 @@ interface class SkillInstallationService {
               'value': context.scope.name,
               'origin': request.scopeExplicit
                   ? 'explicit-argument'
-                  : context.scope == LifecycleScope.user
-                  ? 'interactive-selection'
-                  : 'built-in-default',
+                  : 'interactive-selection',
             },
             'targets': {
               'value': [for (final target in targets) target.name],

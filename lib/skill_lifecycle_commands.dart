@@ -120,8 +120,8 @@ final class SkillInstallCommand extends Command {
             'managed exposure link. Search skills/ and conventional harness folders '
             'with bounded direct and one-group-level fallback. No implicit dependency '
             'installation, source execution, silent link fallback, or remote '
-            'source-link is performed. Interactive user scope and canonical '
-            'method are disclosed defaults. JSON and unattended execution '
+            'source-link is performed. Interactive scope is prompted and the '
+            'canonical method is a disclosed default. JSON and unattended execution '
             'require explicit planning choices and --yes unless --dry-run.',
       );
 
@@ -149,7 +149,7 @@ final class SkillInstallCommand extends Command {
   static final _scope = ChoiceOption(
     'scope',
     choices: const [LifecycleScope.project, LifecycleScope.user],
-    description: 'Installation scope; user is the interactive default.',
+    description: 'Installation scope; prompted when omitted interactively.',
   );
   static final _method = ChoiceOption(
     'method',
@@ -258,7 +258,7 @@ final class SkillInstallCommand extends Command {
     if (valueOf(_harness) != null) {
       throw MambaException(
         '--harness is retired for skill install and is not consuming-target '
-        'authorization. Use --target claude|codex instead.',
+        'authorization. Use --target to select consuming harnesses instead.',
       );
     }
     if (valueOf(_mode) != null) {

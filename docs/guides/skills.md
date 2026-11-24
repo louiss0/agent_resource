@@ -11,8 +11,8 @@ lifecycle boundary contract.
 agent-resource skill list [--scope user|project|all]
 ```
 
-Skill destinations are `.claude/skills`, `.codex/skills`, and
-`.agents/skills`. Inventory distinguishes unmanaged candidates, managed
+Skill destinations are `.claude/skills`, `.codex/skills`, `.pi/skills`,
+and `.agents/skills`. Inventory distinguishes unmanaged candidates, managed
 installations, tracked-missing records, and ownership-unverified evidence.
 `--verify` performs a fresh baseline comparison; without it, modification is
 `notVerified`. Direct ordinary children are eligible for copy adoption;
@@ -54,7 +54,7 @@ validation exit status reflects native validity, not admission.
 ```text
 agent-resource skill install [source]
   [--resource <catalog-id> ... | --all-resources]
-  [--target claude|codex|antigravity ...] [--scope project|user]
+  [--target claude|codex|pi|antigravity ...] [--scope project|user]
   [--method canonical|copy|source-link] [--ref <revision>]
   [--subpath <source-relative-path>] [--source-kind collection|resource]
   [--prompt-target pi ...] [--dry-run] [--yes] [--format text|json]
@@ -66,10 +66,12 @@ Git-only; `--subpath` bounds discovery to one source-relative root. Existing
 local paths take precedence over shorthand; use `./` for an explicit local
 path.
 
-Interactive installation prompts for a missing source and required
-selections, displays the complete plan — including resolved scope, targets,
-method, and their configuration origins — and asks for approval before
-writes. Skill scope defaults to `project`; method defaults to `canonical`.
+Interactive installation prompts for a missing source, the installation
+scope, and required selections, displays the complete plan — including
+resolved scope, targets, method, and their configuration origins — and
+asks for approval before writes. Interactive scope selection offers
+`project` and `user`; without an interactive terminal the scope must be
+explicit. Method defaults to `canonical`.
 Unattended and JSON invocations require an explicit source, scope, targets,
 method, catalog selection where applicable, and `--yes` for the final plan.
 `--dry-run` previews without approval or management writes. `--yes` never
@@ -79,8 +81,8 @@ selection authority.
 ### Methods
 
 - `canonical` owns content in scope-specific `.agents/skills`. Codex reads
-  that content directly, as does Antigravity at project scope. Claude
-  receives a managed native exposure link; at user scope Antigravity
+  that content directly, as does Antigravity at project scope. Claude and
+  Pi receive a managed native exposure link; at user scope Antigravity
   receives a managed link under the configured Gemini root.
 - `copy` creates independent native copies.
 - `source-link` manages links to an explicitly selected durable local Skill
@@ -92,8 +94,8 @@ The Skill's declared name determines its destination name.
 
 Repositories are acquired into a temporary inert workspace, then searched
 for exact `SKILL.md` markers under `skills/`, `.agents/skills/`,
-`.claude/skills/`, and `.codex/skills/` before falling back to the selected
-tree. A present `agent-resources.toml` catalog stays authoritative.
+`.claude/skills/`, `.codex/skills/`, and `.pi/skills/` before falling back
+to the selected tree. A present `agent-resources.toml` catalog stays authoritative.
 Installation preflight requires each selected package root to contain only a
 regular `SKILL.md` and optional `references/`, `scripts/`, and `assets/`
 directories; other entries are rejected, not omitted. Linked package

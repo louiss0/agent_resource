@@ -27,13 +27,14 @@ import 'prompt_read_service.dart';
 enum SkillHarness implements HarnessWireNamed {
   claude,
   codex,
+  pi,
   antigravity;
 
   @override
   String get wireName => name;
 }
 
-enum SkillDestination { claude, codex, shared, antigravity }
+enum SkillDestination { claude, codex, shared, pi, antigravity }
 
 enum SkillMode { copy, link }
 
@@ -429,7 +430,11 @@ interface class SkillLifecycleService implements LifecycleResource {
       });
     }
     try {
-      _validateAntigravityFields(path);
+      _validateHarnessSkillFields(
+        path,
+        HarnessId.antigravity,
+        AuthoringProfile.antigravity,
+      );
     } on MambaException catch (error) {
       diagnostics.add(<String, Object?>{
         'code': 'UNSUPPORTED_FIELD',
@@ -640,22 +645,7 @@ interface class SkillLifecycleService implements LifecycleResource {
     final roots = <String>[];
     var current = context.cwd;
     while (true) {
-      roots.add(
-        state.io.fs.path.normalize(switch (destination) {
-          SkillDestination.claude => state.io.fs.path.join(
-            current,
-            '.claude',
-            'skills',
-          ),
-          SkillDestination.codex => state.io.fs.path.join(
-            current,
-            '.codex',
-            'skills',
-          ),
-          SkillDestination.shared || SkillDestination.antigravity =>
-            state.io.fs.path.join(current, '.agents', 'skills'),
-        }),
-      );
+      roots.add(_projectSkillsRootAt(current, destination));
       if (state.io.fs.path.equals(current, context.projectRoot)) break;
       current = state.io.fs.path.dirname(current);
       if (roots.length >= 64) {
@@ -1547,7 +1537,13 @@ interface class SkillLifecycleService implements LifecycleResource {
         case 'codex':
           _validateCodexSidecar(path);
         case 'antigravity':
-          _validateAntigravityFields(path);
+          _validateHarnessSkillFields(
+            path,
+            HarnessId.antigravity,
+            AuthoringProfile.antigravity,
+          );
+        case 'pi':
+          _validateHarnessSkillFields(path, HarnessId.pi, AuthoringProfile.pi);
         default:
           throw MambaException(
             'Unsupported Skill compatibility profile: $profile',
@@ -1557,8 +1553,12 @@ interface class SkillLifecycleService implements LifecycleResource {
     }
   }
 
-  void _validateAntigravityFields(String path) {
-    final spec = _skillSpec(HarnessId.antigravity);
+  void _validateHarnessSkillFields(
+    String path,
+    HarnessId id,
+    AuthoringProfile profile,
+  ) {
+    final spec = _skillSpec(id);
     final marker = state.io.fs.path.join(path, 'SKILL.md');
     final bytes = readBoundedSkillMarker(
       marker,
@@ -1572,14 +1572,14 @@ interface class SkillLifecycleService implements LifecycleResource {
     final lines = content.split('\n');
     if (lines.isEmpty || lines.first.trimRight() != '---') {
       throw MambaException(
-        'Antigravity SKILL.md must start with frontmatter.',
+        '${id.wireName} SKILL.md must start with frontmatter.',
         exitCode: 2,
       );
     }
     final closing = lines.indexWhere((line) => line.trimRight() == '---', 1);
     if (closing < 0) {
       throw MambaException(
-        'Antigravity SKILL.md frontmatter is unterminated.',
+        '${id.wireName} SKILL.md frontmatter is unterminated.',
         exitCode: 2,
       );
     }
@@ -1594,14 +1594,11 @@ interface class SkillLifecycleService implements LifecycleResource {
     }
     if (document is! Map) {
       throw MambaException(
-        'Antigravity SKILL.md must contain a YAML mapping.',
+        '${id.wireName} SKILL.md must contain a YAML mapping.',
         exitCode: 2,
       );
     }
-    final supported = spec
-        .nativeSkillFields(AuthoringProfile.antigravity)
-        .supportedNames
-        .toSet();
+    final supported = spec.nativeSkillFields(profile).supportedNames.toSet();
     final unsupported =
         document.keys
             .where((key) => key is String && !supported.contains(key))
@@ -1609,7 +1606,7 @@ interface class SkillLifecycleService implements LifecycleResource {
           ..sort();
     if (unsupported.isNotEmpty) {
       throw MambaException(
-        'The antigravity Skill profile supports only ${supported.join(', ')}; '
+        'The ${id.wireName} Skill profile supports only ${supported.join(', ')}; '
         'unsupported field(s): ${unsupported.join(', ')}.',
         exitCode: 2,
       );
@@ -1708,6 +1705,7 @@ interface class SkillLifecycleService implements LifecycleResource {
           context,
           SkillDestination.antigravity,
         ),
+        'pi' => _root(context, SkillDestination.pi),
         _ => null,
       };
 
@@ -1834,6 +1832,7 @@ interface class SkillLifecycleService implements LifecycleResource {
         context.scope == LifecycleScope.project
             ? const <String>['codex', 'antigravity']
             : const <String>['antigravity'],
+      SkillDestination.pi => const <String>['pi'],
       _ => const <String>['claude', 'codex'],
     };
     return LifecycleCandidate(
@@ -1871,10 +1870,12 @@ interface class SkillLifecycleService implements LifecycleResource {
         SkillDestination.antigravity,
         SkillDestination.shared,
       ],
+      'pi' => const [SkillDestination.pi],
       'shared' || 'canonical' => const [
         SkillDestination.claude,
         SkillDestination.codex,
         SkillDestination.shared,
+        SkillDestination.pi,
         SkillDestination.antigravity,
       ],
       _ => throw MambaException('Unsupported Skill destination.', exitCode: 4),
@@ -1968,6 +1969,7 @@ interface class SkillLifecycleService implements LifecycleResource {
     // by install/adopt through the same deterministic destination inference.
     if (destination == SkillDestination.claude) return const ['claude'];
     if (destination == SkillDestination.codex) return const ['codex'];
+    if (destination == SkillDestination.pi) return const ['pi'];
     if (destination == SkillDestination.antigravity) {
       return const ['antigravity'];
     }
@@ -1993,6 +1995,7 @@ interface class SkillLifecycleService implements LifecycleResource {
     final id = switch (destination) {
       SkillDestination.claude => HarnessId.claude,
       SkillDestination.codex => HarnessId.codex,
+      SkillDestination.pi => HarnessId.pi,
       SkillDestination.shared ||
       SkillDestination.antigravity => HarnessId.antigravity,
     };
@@ -2003,28 +2006,30 @@ interface class SkillLifecycleService implements LifecycleResource {
     return state.io.fs.path.normalize(root);
   }
 
+  /// The project-scope Skills directory [destination] uses below [boundary].
+  String _projectSkillsRootAt(String boundary, SkillDestination destination) =>
+      state.io.fs.path.normalize(
+        state.io.fs.path.join(
+          boundary,
+          switch (destination) {
+            SkillDestination.claude => '.claude',
+            SkillDestination.codex => '.codex',
+            SkillDestination.pi => '.pi',
+            SkillDestination.shared || SkillDestination.antigravity =>
+              '.agents',
+          },
+          'skills',
+        ),
+      );
+
   List<String> _visibleRoots(
     LifecycleContext context,
     SkillDestination destination,
   ) {
-    String at(String boundary) => switch (destination) {
-      SkillDestination.claude => state.io.fs.path.join(
-        boundary,
-        '.claude',
-        'skills',
-      ),
-      SkillDestination.codex => state.io.fs.path.join(
-        boundary,
-        '.codex',
-        'skills',
-      ),
-      SkillDestination.shared || SkillDestination.antigravity =>
-        state.io.fs.path.join(boundary, '.agents', 'skills'),
-    };
     final roots = <String>[];
     var current = context.cwd;
     while (true) {
-      roots.add(state.io.fs.path.normalize(at(current)));
+      roots.add(_projectSkillsRootAt(current, destination));
       if (state.io.fs.path.equals(current, context.projectRoot)) break;
       final parent = state.io.fs.path.dirname(current);
       if (state.io.fs.path.equals(parent, current)) {
@@ -2046,6 +2051,9 @@ interface class SkillLifecycleService implements LifecycleResource {
       SkillDestination.shared => state.io.fs.path.normalize(
         state.io.fs.path.join(home, '.agents', 'skills'),
       ),
+      SkillDestination.pi => state.io.fs.path.normalize(
+        state.io.fs.path.join(context.piAgentRoot(), 'skills'),
+      ),
       SkillDestination.antigravity => state.io.fs.path.normalize(
         state.io.fs.path.join(context.geminiConfigRoot(), 'skills'),
       ),
@@ -2065,6 +2073,7 @@ interface class SkillLifecycleService implements LifecycleResource {
     return <String>{
       if (destination == SkillDestination.claude) 'claude',
       if (destination == SkillDestination.codex) 'codex',
+      if (destination == SkillDestination.pi) 'pi',
       for (final harness in requested) harness.name,
     }.toList()..sort();
   }

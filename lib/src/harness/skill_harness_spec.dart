@@ -24,6 +24,9 @@ abstract interface class SkillHarnessSpec implements HarnessFacetSpec {
   bool get unifiesSharedProjectRoot;
   List<NativeFieldSpec> get additionalFields;
 
+  /// CLI executable names probed on `PATH` when no Skill directory exists.
+  List<String> get detectionExecutables;
+
   String root(LifecycleContext context, {required bool userScope});
 
   List<String> discoveryRoots(LifecycleContext context);
@@ -42,6 +45,7 @@ final class SkillHarnessFacet implements SkillHarnessSpec {
     this.userDiscoveryRoots = const <SkillUserRoot>[],
     this.unifiesSharedProjectRoot = false,
     this.additionalFields = const <NativeFieldSpec>[],
+    this.detectionExecutables = const <String>[],
   });
 
   @override
@@ -70,6 +74,9 @@ final class SkillHarnessFacet implements SkillHarnessSpec {
 
   @override
   final List<NativeFieldSpec> additionalFields;
+
+  @override
+  final List<String> detectionExecutables;
 
   static const _license = NativeFieldSpec(
     name: 'license',
@@ -108,7 +115,7 @@ final class SkillHarnessFacet implements SkillHarnessSpec {
     return switch (root) {
       SkillUserRoot.claude => context.claudeSkillsRoot(),
       SkillUserRoot.codex => context.codexSkillsRoot(),
-      SkillUserRoot.pi => p.join(context.piAgentRoot(), 'skills'),
+      SkillUserRoot.pi => context.piSkillsRoot(),
       SkillUserRoot.gemini => p.join(context.geminiRoot(), 'skills'),
       SkillUserRoot.geminiConfig => p.join(
         context.geminiConfigRoot(),
@@ -172,6 +179,7 @@ const skillHarnessFacets = <HarnessId, SkillHarnessSpec>{
     installationRoot: SkillInstallationRoot.harness,
     projectInstallationDestination: 'claude',
     userInstallationDestination: 'claude',
+    detectionExecutables: <String>['claude'],
     additionalFields: <NativeFieldSpec>[
       ..._commonSkillFields,
       SkillHarnessFacet._disallowedTools,
@@ -183,11 +191,16 @@ const skillHarnessFacets = <HarnessId, SkillHarnessSpec>{
     installationRoot: SkillInstallationRoot.shared,
     projectInstallationDestination: 'shared',
     userInstallationDestination: 'shared',
+    detectionExecutables: <String>['codex'],
     additionalFields: _commonSkillFields,
   ),
   HarnessId.pi: SkillHarnessFacet(
     harness: HarnessId.pi,
     userRoot: SkillUserRoot.pi,
+    installationRoot: SkillInstallationRoot.harness,
+    projectInstallationDestination: 'pi',
+    userInstallationDestination: 'pi',
+    detectionExecutables: <String>['pi'],
     additionalFields: _commonSkillFields,
   ),
   HarnessId.antigravity: SkillHarnessFacet(
@@ -196,6 +209,7 @@ const skillHarnessFacets = <HarnessId, SkillHarnessSpec>{
     installationRoot: SkillInstallationRoot.harness,
     projectInstallationDestination: 'shared',
     userInstallationDestination: 'antigravity',
+    detectionExecutables: <String>['antigravity'],
     userDiscoveryRoots: <SkillUserRoot>[
       SkillUserRoot.geminiConfig,
       SkillUserRoot.gemini,

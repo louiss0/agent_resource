@@ -47,8 +47,8 @@ final class AgentInstallCommand extends Command {
             'file copies. Sources are exact native files or curated '
             'agent-resources.toml collections; no heuristic scanning, '
             'conversion, links, role registration, parent changes, dependency '
-            'installation, or runtime probes occur. Interactive project scope '
-            'is the default on a usable text terminal. JSON and unattended '
+            'installation, or runtime probes occur. Interactive scope is '
+            'prompted on a usable text terminal. JSON and unattended '
             'execution require explicit source, selection, target, scope, '
             'exact-resource profile/kind where applicable, and --yes unless '
             '--dry-run. --yes approves only the current final plan.',
@@ -80,7 +80,7 @@ final class AgentInstallCommand extends Command {
   static final _scope = ChoiceOption(
     'scope',
     choices: const [LifecycleScope.project, LifecycleScope.user],
-    description: 'Installation scope; project is the interactive default.',
+    description: 'Installation scope; prompted when omitted interactively.',
   );
   static final _ref = StringOption(
     'ref',

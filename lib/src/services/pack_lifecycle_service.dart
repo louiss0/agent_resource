@@ -4789,13 +4789,25 @@ interface class PackLifecycleService {
               ),
         )) {
       throw MambaException(
-        'Skill installation requires an explicit claude, codex, or '
-        'antigravity --target/configuration choice.',
+        'Skill installation requires an explicit ${_skillTargetChoices().join(', ')} '
+        '--target/configuration choice.',
         exitCode: PackProcessStatus.invalidInput.code,
       );
     }
     return targets;
   }
+
+  /// The Skill targets a pack installation may name, catalog-driven.
+  List<String> _skillTargetChoices() => <String>[
+    ..._skillHarnessTargetChoices(),
+    'shared',
+  ];
+
+  /// The harness Skill targets a pack installation may name.
+  List<String> _skillHarnessTargetChoices() => <String>[
+    for (final id in HarnessCatalog.instance.skillInstallationTargets)
+      id.wireName,
+  ];
 
   /// The record type that owns the resources of one pack type.
   ///
@@ -5383,9 +5395,10 @@ interface class PackLifecycleService {
     if (targets.isEmpty && record != null) return record.validatedProfiles;
     if (targets.isEmpty && request.interactive && !request.yes) {
       if (detectedTargets.length == 1) return [detectedTargets.single.name];
+      final choices = _skillHarnessTargetChoices();
       final target = await _promptChoice(
-        'Skill target [claude/codex/antigravity]:',
-        const ['claude', 'codex', 'antigravity'],
+        'Skill target [${choices.join('/')}]:',
+        choices,
       );
       if (target == null) {
         throw MambaException(
@@ -5404,8 +5417,8 @@ interface class PackLifecycleService {
               ),
         )) {
       throw MambaException(
-        'Skill installation requires an explicit claude, codex, or '
-        'antigravity --target/configuration choice.',
+        'Skill installation requires an explicit ${_skillTargetChoices().join(', ')} '
+        '--target/configuration choice.',
         exitCode: PackProcessStatus.invalidInput.code,
       );
     }

@@ -6,6 +6,7 @@ import 'package:mamba/mamba.dart';
 import 'package:path/path.dart' as p;
 
 import '../configuration/effective_configuration.dart';
+import '../harness/cli_executable_lookup.dart';
 import '../harness/harness_catalog.dart';
 import '../pack/pack_configuration.dart' show PackConfigurationScope;
 import '../services/configuration_workflow_service.dart';
@@ -85,22 +86,29 @@ Set<InstallationTarget> detectSkillInstallationTargets(
   bool directory(String path) =>
       fileSystem.typeSync(path, followLinks: false) ==
       FileSystemEntityType.directory;
-  final antigravity = HarnessCatalog.instance.requireSkillInstallation(
-    HarnessId.of(InstallationTarget.antigravity),
-  );
-  return {
-    if (directory(context.claudeSkillsRoot())) InstallationTarget.claude,
-    if (directory(context.codexSkillsRoot()) ||
-        directory(context.sharedSkillsRoot()))
-      InstallationTarget.codex,
-    if (directory(
-      antigravity.root(
-        context,
-        userScope: context.scope == LifecycleScope.user,
-      ),
-    ))
-      InstallationTarget.antigravity,
-  };
+  final catalog = HarnessCatalog.instance;
+  final userScope = context.scope == LifecycleScope.user;
+  final detected = <InstallationTarget>{};
+  for (final id in catalog.skillInstallationTargets) {
+    final spec = catalog.requireSkillInstallation(id);
+    final roots = <String>{
+      spec.root(context, userScope: userScope),
+      if (spec.installationRoot == SkillInstallationRoot.shared)
+        context.sharedSkillsRoot(),
+    };
+    final found =
+        roots.any(directory) ||
+        directory(catalog.userConfigRoot(id, context)) ||
+        spec.detectionExecutables.any(
+          (name) => cliExecutableOnPath(
+            name,
+            environment: context.options.environment,
+            fileSystem: fileSystem,
+          ),
+        );
+    if (found) detected.add(InstallationTarget.values.byName(id.wireName));
+  }
+  return detected;
 }
 
 Future<ConfigurationWorkflowResult> effectiveInstallationConfiguration(
@@ -162,36 +170,44 @@ Future<void> offerInstallationPreferenceSave({
   }
 }
 
-/// Offers user scope only when removing the invalid project root resolves the
-/// context and the operator has not explicitly selected a scope.
+/// Resolves the effective scope for an interactive installation.
+///
+/// An explicit `--scope` is always honoured. Otherwise the operator is asked
+/// to choose between project and user scope whenever the context resolves;
+/// when the project context cannot be used, user scope is offered only if
+/// removing the invalid project root resolves the context.
 Future<InstallationWorkflowRequest> resolveInstallationScope(
   InstallationWorkflowRequest request,
   InstallationInteraction interaction,
   fslib.FileSystem fileSystem, {
   required bool interactive,
 }) async {
-  if (!interactive ||
-      request.scopeExplicit ||
-      request.options.projectRoot == null) {
-    return request;
-  }
+  if (!interactive || request.scopeExplicit) return request;
   try {
     LifecycleContext.resolve(request.options, fileSystem: fileSystem);
-    return request;
-  } on MambaException catch (error, stack) {
-    final options = request.options.copyWith(
-      scope: LifecycleScope.user,
-      clearProjectRoot: true,
+  } on MambaException {
+    final options = await resolveInteractiveUserScope(
+      options: request.options,
+      fileSystem: fileSystem,
+      interactive: interactive,
+      scopeExplicit: request.scopeExplicit,
+      offerUserScope: interaction.offerUserScope,
     );
-    try {
-      LifecycleContext.resolve(options, fileSystem: fileSystem);
-    } on MambaException {
-      Error.throwWithStackTrace(error, stack);
-    }
-    if (!await interaction.offerUserScope()) {
+    return request.withOptions(options);
+  }
+  while (true) {
+    final answer = await interaction.selectScope();
+    if (answer.status == InteractionAnswerStatus.cancelled) {
       throw MambaException('Scope selection cancelled.', exitCode: 7);
     }
-    return request.withOptions(options);
+    if (answer.status == InteractionAnswerStatus.value) {
+      if (answer.value == LifecycleScope.user) {
+        return request.withOptions(
+          request.options.copyWith(scope: LifecycleScope.user),
+        );
+      }
+      return request;
+    }
   }
 }
 
@@ -658,8 +674,13 @@ Future<List<CatalogOffering>> _discoverSkills(
   String root,
   fslib.FileSystem fileSystem,
 ) async {
-  final roots = ['skills', '.agents/skills', '.claude/skills', '.codex/skills']
-      .map((path) => fileSystem.path.joinAll([root, ...path.split('/')]))
+  final roots = [
+    'skills',
+    '.agents/skills',
+    '.claude/skills',
+    '.codex/skills',
+    '.pi/skills',
+  ].map((path) => fileSystem.path.joinAll([root, ...path.split('/')]))
       .where(
         (path) =>
             fileSystem.typeSync(path, followLinks: false) ==

@@ -1489,7 +1489,7 @@ interface class AuthoringPublicationService {
         AuthoringProfile.claude => SkillDestination.claude,
         AuthoringProfile.codex => SkillDestination.codex,
         AuthoringProfile.global => SkillDestination.shared,
-        AuthoringProfile.pi => null,
+        AuthoringProfile.pi => SkillDestination.pi,
         AuthoringProfile.antigravity => SkillDestination.antigravity,
       };
 
