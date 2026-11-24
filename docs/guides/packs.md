@@ -4,7 +4,9 @@ A pack is a declared consumer collection in a project- or user-level
 `agent-resources.toml`, tracking its resource origin and update track
 separately from machine-local installation evidence. See
 [the configuration guide](configuration.md#pack-configuration) for the TOML
-shape.
+shape. The `<pack>` positional also accepts a local directory that needs no
+manifest: it is treated as an ad-hoc local pack and registered into the
+scope's `agent-resources.toml` after a successful install.
 
 ## Operations
 

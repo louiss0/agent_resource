@@ -5,9 +5,9 @@
 # Migrate an existing installation to interactive installation
 
 Use this guide when an existing managed Skill copy/link or native Agent file
-should be reinstalled through the current `skill install` or `agent install`
-contract. This is a deliberate removal followed by a fresh installation, not
-an upgrade or conversion operation.
+should be reinstalled through the current `pack install` contract. This is a
+deliberate removal followed by a fresh installation, not an upgrade or
+conversion operation.
 
 The installer does not infer an origin for an old record, promote an old shared
 copy to canonical ownership, relocate content, or automatically convert legacy
@@ -92,28 +92,30 @@ The following unattended examples show all choices that the current installer
 does not infer outside interactive use:
 
 ```text
-agent_resource skill install <source> --source-kind resource --target claude --target codex --scope user --method canonical --yes
+agent_resource pack install <skill-directory> --type skill --scope user --method canonical --yes
 
-agent_resource agent install <native-file> --source-kind resource --profile claude --target claude --scope project --yes
+agent_resource pack install <agent-pack-directory> --type agent --target claude --scope project --yes
 ```
 
-Use `--source-kind collection` with repeated `--resource <catalog-id>` or
-`--all-resources` for a curated collection instead. Skill repositories without
-a manifest are now discovered under `skills/` and conventional harness folders,
-with bounded selected-tree fallback when those folders are absent. Use exact
-source-relative paths with `--resource` or explicitly select `--all-resources`.
-GitHub `owner/repo` and root repository URLs use Git acquisition. A direct Agent file
-requires one target consistent with its profile. Add `--format json` for the
-schema-version-2 success envelope; JSON remains unattended and requires the
-same explicit choices. Omit `--yes` only for `--dry-run`. On a usable text
-terminal, the default interactive workflow can instead collect the source and
-selections and review the final plan.
+A local directory needs no manifest: Skill packages are discovered in the
+tree and Agent files under its `agents/` root install for the `--target`
+harness, which supplies the native profile catalog-less sources cannot
+infer. Skill targets come from `cli.install.targets` preferences and
+detected harnesses unless `--target` narrows them. A curated collection or
+remote source is installed through a configured pack key instead; see
+[the pack guide](guides/packs.md). GitHub `owner/repo` and root repository
+URLs use Git acquisition through the pack track. Add `--format json` for the
+schema-version-1 envelope; JSON remains unattended and requires the same
+explicit choices. Omit `--yes` only for `--dry-run`. On a usable text
+terminal, the default interactive workflow can instead collect the scope,
+selections, and review the final plan.
 
-The retired install options `--destination`, `--harness`, `--mode`, and
-`--interactive`, and Agent `--output`, must not be carried into the fresh
-command. Skill installation now uses `--target` and `--method`; direct Agent
-installation uses `--profile` and `--target`. Agent installation always
-creates a native file copy and preserves the validated source basename.
+The retired install options `--destination`, `--harness`, `--mode`,
+`--source-kind`, `--resource`, `--all-resources`, `--ref`, `--subpath`, and
+Agent `--profile`/`--output`, must not be carried into the fresh command.
+Skill installation selects consumers with `--target` and `--method`; Agent
+installation selects the native profile with `--target` and always creates
+a native file copy preserving the validated source basename.
 
 ## 5. Understand the interruption gap and verify the result
 

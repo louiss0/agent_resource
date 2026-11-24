@@ -176,6 +176,7 @@ track = { kind = "local" }
             fileSystem: fs,
             stdinIsTerminal: () => true,
             stdoutIsTerminal: () => true,
+            selectScope: () async => 'project',
             offerUserScope: () async {
               offered++;
               return true;
@@ -424,7 +425,7 @@ track = { kind = "local" }
             isA<MambaFailureResult>().having(
               (value) => value.message,
               'message',
-              contains('No configured pack matches'),
+              contains('No configured pack or local directory matches'),
             ),
           );
           expect(fs.file('/project/agent-resources.toml').existsSync(), isFalse);

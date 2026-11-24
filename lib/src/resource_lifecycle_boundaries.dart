@@ -115,6 +115,7 @@ const List<LifecycleBoundary> lifecycleBoundaries = <LifecycleBoundary>[
     resource: BoundaryResource.skill,
     operation: LifecycleBoundaryOperation.install,
     status: LifecycleBoundaryStatus.supported,
+    commandGroup: 'pack',
     commandPath: <String>['install'],
   ),
   LifecycleBoundary(
@@ -279,6 +280,7 @@ const List<LifecycleBoundary> lifecycleBoundaries = <LifecycleBoundary>[
     resource: BoundaryResource.agent,
     operation: LifecycleBoundaryOperation.install,
     status: LifecycleBoundaryStatus.supported,
+    commandGroup: 'pack',
     commandPath: <String>['install'],
   ),
   LifecycleBoundary(
@@ -518,7 +520,7 @@ const List<LifecycleBoundary> lifecycleBoundaries = <LifecycleBoundary>[
 const String promptDirectInstallBoundary =
     'Only a direct `prompt install` is deferred; Skill-backed Prompts '
     'publish through `pack install --type prompt` and derived templates '
-    'through `skill install`/`pack install --prompt-target`.';
+    'through `pack install --prompt-target`.';
 
 /// Per-resource notes that qualify the operation matrix.
 const Map<BoundaryResource, List<String>> lifecycleBoundaryNotes =
@@ -530,7 +532,7 @@ const Map<BoundaryResource, List<String>> lifecycleBoundaryNotes =
       ],
       BoundaryResource.prompt: <String>[
         'Skill-backed Prompts publish through `pack install --type prompt` '
-            'and derived Pi templates through `skill install`/`pack install '
+            'and derived Pi templates through `pack install '
             '--prompt-target`; only a direct `prompt install` is deferred. '
             'Both routes record Skill ownership.',
       ],

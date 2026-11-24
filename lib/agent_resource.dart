@@ -16,7 +16,6 @@ import 'src/services/lifecycle_state_service.dart';
 import 'src/services/agent_authoring_service.dart';
 import 'src/services/agent_conversion_service.dart';
 import 'src/services/agent_graph_service.dart';
-import 'src/services/agent_installation_service.dart';
 import 'src/services/agent_lifecycle_service.dart';
 import 'src/services/authoring_recovery_service.dart';
 import 'src/services/guided_authoring_service.dart';
@@ -29,7 +28,6 @@ import 'src/services/mcp_validation_service.dart';
 import 'src/services/pack_lifecycle_service.dart';
 import 'src/services/parent_config_service.dart';
 import 'src/services/prompt_read_service.dart';
-import 'src/services/skill_installation_service.dart';
 import 'src/services/skill_lifecycle_service.dart';
 
 import 'context.dart';
@@ -51,9 +49,7 @@ const applicationVersion = String.fromEnvironment(
 /// tests exercise the same metadata and command registration.
 Executor createExecutor({
   fslib.FileSystem fileSystem = const local.LocalFileSystem(),
-  SkillInstallationService? skillInstallation,
   SkillLifecycleService? skillLifecycle,
-  AgentInstallationService? agentInstallation,
   AgentLifecycleService? agentLifecycle,
   AgentGraphService? agentGraph,
   ParentConfigService? parentConfig,
@@ -92,10 +88,8 @@ Executor createExecutor({
 Manage resources consumed by AI coding harnesses.
 
 Common first tasks:
-  Install a Skill:
-    agent-resource skill install <source> --target claude
-  Install a Pack:
-    agent-resource pack install <pack>
+  Install a Pack or Skill:
+    agent-resource pack install <pack-or-path>
   Add an MCP registration:
     agent-resource mcp register --name <svc> --harness claude --scope project
   Inject a Context template:
@@ -139,14 +133,12 @@ registered surface of one group.''',
         fileSystem: fileSystem,
       ),
       SkillCommand(
-        installation: skillInstallation,
         lifecycle: skillLifecycle,
         guided: guidedService,
         fileSystem: fileSystem,
       ),
       AgentCommand(
         fileSystem: fileSystem,
-        installation: agentInstallation,
         lifecycle: agentLifecycle,
         graph: agentGraph,
         parentConfig: parentConfig,

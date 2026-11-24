@@ -12,7 +12,6 @@ import 'src/services/guided_authoring_service.dart';
 import 'src/services/prompt_read_service.dart';
 import 'src/services/prompt_inspection_service.dart';
 import 'src/services/lifecycle_state_service.dart';
-import 'src/services/skill_installation_service.dart';
 import 'src/services/skill_lifecycle_service.dart';
 import 'lifecycle.dart';
 import 'skill_create_command.dart';
@@ -32,14 +31,12 @@ final class SkillCommand extends GroupCommand {
     PromptReadService? read,
     fslib.FileSystem fileSystem = const local.LocalFileSystem(),
     SkillLifecycleService? lifecycle,
-    SkillInstallationService? installation,
     GuidedAuthoringService? guided,
   }) : super(
          _children(
            inspect ?? ((skill) => inspectSkill(skill, fs: fileSystem)),
            read,
            lifecycle,
-           installation,
            guided,
            fileSystem,
          ),
@@ -50,7 +47,6 @@ final class SkillCommand extends GroupCommand {
     InspectOperation inspect,
     PromptReadService? read,
     SkillLifecycleService? lifecycle,
-    SkillInstallationService? installation,
     GuidedAuthoringService? guided,
     fslib.FileSystem fileSystem,
   ) {
@@ -74,13 +70,6 @@ final class SkillCommand extends GroupCommand {
         fileSystem: fileSystem,
       ),
       ValidateCommand(read: reader, lifecycle: service, fileSystem: fileSystem),
-      SkillInstallCommand(
-        installation ??
-            SkillInstallationService(
-              lifecycle: service,
-              fileSystem: fileSystem,
-            ),
-      ),
       SkillAdoptCommand(service),
       SkillReplaceCommand(service),
       SkillUpdateCommand(service),

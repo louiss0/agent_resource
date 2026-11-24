@@ -48,16 +48,19 @@ void main() {
       '/sandbox/gemini/',
     ];
 
-    Future<MambaExecutionResult> install(String scope) => run(<String>[
-      'skill',
+    Future<MambaExecutionResult> install(
+      String scope, {
+      String method = 'copy',
+    }) => run(<String>[
+      'pack',
       'install',
       source,
+      '--type',
+      'skill',
       '--target',
       'antigravity',
-      '--source-kind',
-      'resource',
       '--method',
-      'copy',
+      method,
       '--yes',
       '--format',
       'json',
@@ -170,21 +173,7 @@ void main() {
     test(
       'canonical install records Antigravity without a second copy',
       () async {
-        final result = await run(<String>[
-          'skill',
-          'install',
-          source,
-          '--target',
-          'antigravity',
-          '--source-kind',
-          'resource',
-          '--method',
-          'canonical',
-          '--yes',
-          '--format',
-          'json',
-          ...roots(),
-        ]);
+        final result = await install('project', method: 'canonical');
         expect(
           result,
           isA<MambaSuccessResult>(),

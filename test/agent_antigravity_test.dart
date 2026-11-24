@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:agent_resource/agent_resource.dart';
 import 'package:agent_resource/src/agent_inspection.dart';
 import 'package:agent_resource/src/services/agent_graph_service.dart';
-import 'package:agent_resource/src/services/agent_installation_service.dart';
 import 'package:agent_resource/src/services/agent_lifecycle_service.dart';
 import 'package:agent_resource/src/services/lifecycle_state_service.dart';
 import 'package:agent_resource/src/services/pack_lifecycle_service.dart';
@@ -12,8 +11,6 @@ import 'package:file/memory.dart';
 import 'package:mamba/executor.dart';
 import 'package:mamba/mamba.dart';
 import 'package:test/test.dart';
-
-import 'support/installation_test_support.dart';
 
 const _privateBody = 'ANTIGRAVITY-PRIVATE-BODY-2b17 keep me private.';
 
@@ -81,7 +78,7 @@ List<String> _lifecycleArgs() => const <String>[
   '/sandbox/state/',
 ];
 
-Executor _installationExecutor(
+Executor _lifecycleExecutor(
   fs.FileSystem fileSystem, {
   LifecycleStateService? state,
 }) {
@@ -89,12 +86,6 @@ Executor _installationExecutor(
   return createExecutor(
     fileSystem: fileSystem,
     agentLifecycle: lifecycle,
-    agentInstallation: AgentInstallationService(
-      fileSystem: fileSystem,
-      lifecycle: lifecycle,
-      interaction: ScriptedInstallationInteraction(),
-      progress: noInstallationProgress,
-    ),
   );
 }
 
@@ -481,24 +472,22 @@ void main() {
 
     for (final layout in const ['flat', 'nested']) {
       test(
-        'agent install publishes the $layout layout as a regular file',
+        'pack install publishes the $layout agent layout as a regular file',
         () async {
           await _withSandbox((fileSystem) async {
             final sourcePath = layout == 'flat'
-                ? '/sandbox/source/reviewer.md'
-                : '/sandbox/source/reviewer/agent.md';
+                ? '/sandbox/packsrc/agents/reviewer.md'
+                : '/sandbox/packsrc/agents/reviewer/agent.md';
             _write(fileSystem, sourcePath, _definition('reviewer'));
             final source = fileSystem.file(sourcePath);
-            final result = await _installationExecutor(fileSystem)
+            final result = await createExecutor(fileSystem: fileSystem)
                 .fake()
                 .execute([
-                  'agent',
+                  'pack',
                   'install',
-                  source.path,
-                  '--source-kind',
-                  'resource',
-                  '--profile',
-                  'antigravity',
+                  '/sandbox/packsrc',
+                  '--type',
+                  'agent',
                   '--target',
                   'antigravity',
                   ..._lifecycleArgs(),
@@ -507,13 +496,11 @@ void main() {
                   'json',
                 ]);
             final envelope = _successData(result);
-            final unit =
-                ((envelope['data']! as Map<Object?, Object?>)['units']!
-                            as List<Object?>)
-                        .single
-                    as Map<Object?, Object?>;
-            expect(unit['profile'], 'antigravity');
-            expect(unit['nativeName'], 'reviewer');
+            final resources =
+                (envelope['resources']! as List<Object?>)
+                    .cast<Map<Object?, Object?>>();
+            expect(resources, hasLength(1));
+            expect(resources.single['disposition'], 'installed');
             final destination = fileSystem.file(
               '/sandbox/project/.agents/agents/reviewer.md',
             );
@@ -524,28 +511,31 @@ void main() {
       );
     }
 
-    test('installation refuses a strict same-target name collision', () async {
+    test('pack install refuses a strict same-target name collision', () async {
       await _withSandbox((fileSystem) async {
         final root = '/sandbox/project/.agents/agents';
         _write(fileSystem, '$root/taken.md', _definition('reviewer'));
         _write(fileSystem, '$root/taken/agent.md', _definition('reviewer'));
-        final source = '/sandbox/source/reviewer.md';
-        _write(fileSystem, source, _definition('reviewer'));
-        final result = await _installationExecutor(fileSystem).fake().execute([
-          'agent',
-          'install',
-          source,
-          '--source-kind',
-          'resource',
-          '--profile',
-          'antigravity',
-          '--target',
-          'antigravity',
-          ..._lifecycleArgs(),
-          '--dry-run',
-          '--format',
-          'json',
-        ]);
+        _write(
+          fileSystem,
+          '/sandbox/packsrc/agents/reviewer.md',
+          _definition('reviewer'),
+        );
+        final result = await createExecutor(fileSystem: fileSystem)
+            .fake()
+            .execute([
+              'pack',
+              'install',
+              '/sandbox/packsrc',
+              '--type',
+              'agent',
+              '--target',
+              'antigravity',
+              ..._lifecycleArgs(),
+              '--yes',
+              '--format',
+              'json',
+            ]);
         expect(
           result,
           isA<MambaFailureResult>()
@@ -568,7 +558,7 @@ void main() {
           final nested = '/sandbox/project/.agents/agents/team/agent.md';
           final first = _definition('team', body: 'FIRST-BODY\n');
           _write(fileSystem, nested, first);
-          final adopted = await _installationExecutor(fileSystem)
+          final adopted = await _lifecycleExecutor(fileSystem)
               .fake()
               .execute([
                 'agent',
@@ -591,7 +581,7 @@ void main() {
           final replacement = '/sandbox/source/replacement.md';
           final second = _definition('team', body: 'SECOND-BODY\n');
           _write(fileSystem, replacement, second);
-          final replaced = await _installationExecutor(fileSystem)
+          final replaced = await _lifecycleExecutor(fileSystem)
               .fake()
               .execute([
                 'agent',
@@ -611,7 +601,7 @@ void main() {
           final backupId = replacedData['backupId']! as String;
           expect(fileSystem.file(nested).readAsStringSync(), second);
 
-          final backups = await _installationExecutor(fileSystem)
+          final backups = await _lifecycleExecutor(fileSystem)
               .fake()
               .execute([
                 'agent',
@@ -630,7 +620,7 @@ void main() {
             contains(backupId),
           );
 
-          final removed = await _installationExecutor(fileSystem)
+          final removed = await _lifecycleExecutor(fileSystem)
               .fake()
               .execute([
                 'agent',

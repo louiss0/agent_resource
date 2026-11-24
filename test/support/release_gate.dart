@@ -389,27 +389,24 @@ Review.
       incomplete,
     );
 
+    final agentPack = Directory(p.join(sandbox.path, 'agent-pack'))
+      ..createSync();
+    File(p.join(agentPack.path, 'agents', 'valid.md'))
+      ..createSync(recursive: true)
+      ..writeAsBytesSync(valid.readAsBytesSync());
     final installed = await run('built-install-positive', work, [
-      'agent',
+      'pack',
       'install',
-      valid.path,
-      '--source-kind',
-      'resource',
-      '--profile',
-      'claude',
+      agentPack.path,
+      '--type',
+      'agent',
       '--target',
       'claude',
       '--yes',
       ...context,
     ]);
     _expect(installed.exitCode == 0, 'Built installation failed.', installed);
-    final installedUnit =
-        ((_json(installed)['data']! as Map<String, Object?>)['units']!
-                    as List<Object?>)
-                .single!
-            as Map<String, Object?>;
-    final installation =
-        (installedUnit['installationIds']! as List<Object?>).single! as String;
+    final installation = _liveInstallationId(work, 'reviewer');
     final refused = await run('built-status-4', work, [
       'agent',
       'remove',
@@ -462,9 +459,7 @@ Review.
     }
 
     final installedLocation =
-        ((installedUnit['entries']! as List<Object?>).single!
-                as Map<String, Object?>)['path']!
-            as String;
+        _liveInstallation(work, 'reviewer')['location']! as String;
     final editRequest = File(p.join(sandbox.path, 'edit-request.json'))
       ..writeAsStringSync(
         jsonEncode(<String, Object?>{
@@ -684,11 +679,11 @@ description: Copy lifecycle fixture.
 Original body.
 ''');
     final skillInstalled = await run('built-skill-copy-install', work, [
-      'skill',
+      'pack',
       'install',
       '${skillSource.path}${p.separator}',
-      '--source-kind',
-      'resource',
+      '--type',
+      'skill',
       '--target',
       'claude',
       '--method',
@@ -701,7 +696,7 @@ Original body.
       'Skill copy install failed.',
       skillInstalled,
     );
-    final skillId = _installationId(skillInstalled);
+    final skillId = _liveInstallationId(work, 'release-copy');
     File(p.join(skillSource.path, 'SKILL.md')).writeAsStringSync('''---
 name: release-copy
 description: Copy lifecycle fixture.
@@ -748,9 +743,12 @@ Replacement body.
     ]);
     _expect(restored.exitCode == 0, 'Skill backup restore failed.', restored);
     _expect(
-      File(p.join(_singleEntryPath(skillInstalled), 'SKILL.md'))
-          .readAsStringSync()
-          .contains('Original body.'),
+      File(
+        p.join(
+          _liveInstallation(work, 'release-copy')['location']! as String,
+          'SKILL.md',
+        ),
+      ).readAsStringSync().contains('Original body.'),
       'Skill backup restore did not return the retained prior content.',
       restored,
     );
@@ -784,11 +782,11 @@ description: Linked lifecycle fixture.
 Linked body.
 ''');
       final linked = await run('built-skill-link-install', work, [
-        'skill',
+        'pack',
         'install',
         '${linkedSource.path}${p.separator}',
-        '--source-kind',
-        'resource',
+        '--type',
+        'skill',
         '--target',
         'claude',
         '--method',
@@ -823,15 +821,13 @@ description: Canonical lifecycle fixture.
 Canonical body.
 ''');
       final canonical = await run('built-skill-canonical-install', work, [
-        'skill',
+        'pack',
         'install',
         '${canonicalSource.path}${p.separator}',
-        '--source-kind',
-        'resource',
+        '--type',
+        'skill',
         '--target',
         'claude',
-        '--target',
-        'codex',
         '--method',
         'canonical',
         '--yes',
@@ -983,12 +979,36 @@ Future<void> _proveRestoredFailure({
   })
   run,
 }) async {
-  final source = File(p.join(sandbox.path, 'restored.md'))
-    ..writeAsStringSync('''---
+  final managed = File(
+    p.join(work.path, '.claude', 'agents', 'restored.md'),
+  )..createSync(recursive: true);
+  managed.writeAsStringSync('''---
 name: restored
 description: Restored failure fixture.
 ---
 Restored instructions.
+''');
+  final adopted = await run('built-real-status-5-setup', work, [
+    'agent',
+    'adopt',
+    managed.path,
+    '--harness',
+    'claude',
+    '--yes',
+    ...context,
+  ]);
+  _expect(
+    adopted.exitCode == 0,
+    'Status-5 adoption setup failed.',
+    adopted,
+  );
+  final installation = _liveInstallationId(work, 'restored');
+  final replacement = File(p.join(sandbox.path, 'restored-v2.md'))
+    ..writeAsStringSync('''---
+name: restored
+description: Restored failure fixture.
+---
+Replacement instructions.
 ''');
   final ledger = File(
     p.join(work.path, '.agent-resource', 'installations.json'),
@@ -1003,13 +1023,10 @@ Restored instructions.
   try {
     result = await run('built-real-status-5', work, [
       'agent',
-      'install',
-      source.path,
-      '--source-kind',
-      'resource',
-      '--profile',
-      'claude',
-      '--target',
+      'replace',
+      installation,
+      replacement.path,
+      '--harness',
       'claude',
       '--yes',
       ...context,
@@ -1025,7 +1042,7 @@ Restored instructions.
   _expect(result.stdout.isEmpty, 'Restored failure emitted stdout.', result);
   _expect(
     result.stderr.contains('installations.json') &&
-        result.stderr.contains('prior state was restored'),
+        result.stderr.contains('was restored'),
     'Status 5 was not tied to the read-only ledger commit failure.',
     result,
   );
@@ -1048,8 +1065,8 @@ Restored instructions.
     result,
   );
   _expect(
-    !File(p.join(work.path, '.claude', 'agents', 'restored.md')).existsSync(),
-    'Status 5 did not restore the original absent state.',
+    managed.readAsStringSync().contains('Restored instructions.'),
+    'Status 5 did not restore the original managed content.',
     result,
   );
 }
@@ -1066,7 +1083,10 @@ Future<void> _proveCommittedCleanupPending({
   })
   run,
 }) async {
-  final source = File(p.join(sandbox.path, 'cleanup.md'))
+  final agentPack = Directory(p.join(sandbox.path, 'status6-pack'))
+    ..createSync();
+  final source = File(p.join(agentPack.path, 'agents', 'cleanup.md'))
+    ..createSync(recursive: true)
     ..writeAsStringSync('''---
 name: cleanup
 description: Committed cleanup fixture.
@@ -1078,13 +1098,11 @@ Read-only instructions.
   _expectReadOnly(source);
   try {
     final installed = await run('built-real-status-6-setup', work, [
-      'agent',
+      'pack',
       'install',
-      source.path,
-      '--source-kind',
-      'resource',
-      '--profile',
-      'claude',
+      agentPack.path,
+      '--type',
+      'agent',
       '--target',
       'claude',
       '--yes',
@@ -1095,7 +1113,7 @@ Read-only instructions.
       'Read-only Agent setup failed.',
       installed,
     );
-    final installation = _installationId(installed);
+    final installation = _liveInstallationId(work, 'cleanup');
     final result = await run('built-real-status-6', work, [
       'agent',
       'remove',
@@ -1577,20 +1595,25 @@ Future<bool> _directoryLinkCapability(Directory sandbox) async {
   }
 }
 
-String _installationId(CliProcessResult result) =>
-    (_singleUnit(result)['installationIds']! as List<Object?>).single!
-        as String;
+Map<String, Object?> _liveInstallation(Directory work, String name) {
+  final ledger = File(
+    p.join(work.path, '.agent-resource', 'installations.json'),
+  );
+  if (!ledger.existsSync()) {
+    throw StateError('The installation ledger is missing.');
+  }
+  final data = jsonDecode(ledger.readAsStringSync()) as Map<String, Object?>;
+  final records = (data['installations']! as List<Object?>)
+      .cast<Map<String, Object?>>();
+  return records.singleWhere(
+    (record) => record['name'] == name && record['lifecycle'] == 'live',
+    orElse: () =>
+        throw StateError('No live installation named $name in the ledger.'),
+  );
+}
 
-Map<String, Object?> _singleUnit(CliProcessResult result) =>
-    ((_json(result)['data']! as Map<String, Object?>)['units']!
-                as List<Object?>)
-            .single!
-        as Map<String, Object?>;
-
-String _singleEntryPath(CliProcessResult result) =>
-    ((_singleUnit(result)['entries']! as List<Object?>).single!
-            as Map<String, Object?>)['path']!
-        as String;
+String _liveInstallationId(Directory work, String name) =>
+    _liveInstallation(work, name)['installationId']! as String;
 
 List<String> _contextArgs(Directory project, Directory home) => <String>[
   '--cwd',

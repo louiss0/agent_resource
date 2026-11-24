@@ -7,12 +7,13 @@ each plan interactively instead.
 ## 1. Install, update, and migrate a Skill
 
 ```text
-# Preview the exact Skill from a local source before any write
-agent-resource skill install ./my-skills/reviewer --source-kind resource \
+# Preview the exact Skill from a local directory before any write;
+# no manifest is required and the pack registers itself on success
+agent-resource pack install ./my-skills/reviewer --type skill \
   --target claude --scope project --method copy --dry-run
 
 # Install it
-agent-resource skill install ./my-skills/reviewer --source-kind resource \
+agent-resource pack install ./my-skills/reviewer --type skill \
   --target claude --scope project --method copy --yes
 
 # See the managed record and its installation ID

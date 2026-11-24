@@ -92,6 +92,31 @@ Future<Map<String, Object?>> runHttpsGitGate({
         host: options['hostname'] as String? ?? source.host,
         userInfo: '$username:$credential',
       );
+      // Pack sources reject embedded credentials, so the fixture declares a
+      // configured git pack without userinfo and supplies credentials through
+      // a fixture-local Git credential helper instead.
+      File(p.join(project.path, 'agent-resources.toml')).writeAsStringSync('''
+schema_version = 1
+
+[packs."tls-fixture".source]
+kind = "git"
+url = '${source.replace(host: options['hostname'] as String? ?? source.host, userInfo: '')}'
+
+[packs."tls-fixture".update]
+track = { kind = "branch", name = "HEAD" }
+
+[packs."tls-fixture".discovery]
+skills_directory = "."
+agents_directory = "agents"
+prompts_directory = "prompts"
+''');
+      final gitConfigEntries = <List<String>>[
+        if (Platform.isWindows) ['http.sslBackend', 'openssl'],
+        [
+          'credential.helper',
+          '!f() { echo username=$username; echo password=$credential; }; f',
+        ],
+      ];
       final childEnvironment = <String, String>{
         ...environment,
         'GIT_CONFIG_NOSYSTEM': '1',
@@ -99,12 +124,10 @@ Future<Map<String, Object?>> runHttpsGitGate({
         'GIT_TERMINAL_PROMPT': '0',
         'GIT_ASKPASS': '',
         'SSH_ASKPASS': '',
-        if (Platform.isWindows) ...{
-          // The fixture CA is PEM. This selects only the child Git backend;
-          // it neither installs trust nor relaxes certificate verification.
-          'GIT_CONFIG_COUNT': '1',
-          'GIT_CONFIG_KEY_0': 'http.sslBackend',
-          'GIT_CONFIG_VALUE_0': 'openssl',
+        'GIT_CONFIG_COUNT': '${gitConfigEntries.length}',
+        for (var index = 0; index < gitConfigEntries.length; index++) ...{
+          'GIT_CONFIG_KEY_$index': gitConfigEntries[index][0],
+          'GIT_CONFIG_VALUE_$index': gitConfigEntries[index][1],
         },
         if (options['trusted'] != false) 'GIT_SSL_CAINFO': ca,
       };
@@ -112,11 +135,11 @@ Future<Map<String, Object?>> runHttpsGitGate({
       final CliProcessResult result;
       try {
         result = await run(name, project, [
-          'skill',
+          'pack',
           'install',
-          uri.toString(),
-          '--source-kind',
-          'resource',
+          'tls-fixture',
+          '--type',
+          'skill',
           '--scope',
           'project',
           '--target',
@@ -160,7 +183,13 @@ Future<Map<String, Object?>> runHttpsGitGate({
       ).existsSync();
       _require(installed == success, '$name produced the wrong installation.');
       if (!success) {
-        _require(project.listSync().isEmpty, '$name wrote target state.');
+        _require(
+          project.listSync().every(
+            (entry) =>
+                p.basename(entry.path) == 'agent-resources.toml',
+          ),
+          '$name wrote target state.',
+        );
         _require(result.stdout.isEmpty, '$name wrote success output.');
       }
       final temporary = Directory(p.join(sandbox.path, 'temp'));

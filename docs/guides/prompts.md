@@ -12,8 +12,8 @@ another; there is no universal classification.
   Prompts through the native Skill installation and keeps the Skill
   ownership record and selectors.
 - **Derived native template** — Pi's conversion form is a rendered template.
-  `skill install`/`pack install --prompt-target pi` publishes a derived
-  `.pi/prompts` template recorded on the parent Skill. See
+  `pack install --prompt-target pi` publishes a derived `.pi/prompts`
+  template recorded on the parent Skill. See
   [the Skill guide](skills.md#derived-prompt-templates).
 - **Global/manual-only Prompt** — a Prompt authored with the `global`
   profile has no per-harness managed form.

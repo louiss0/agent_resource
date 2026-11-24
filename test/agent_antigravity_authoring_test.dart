@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:agent_resource/agent_resource.dart';
 import 'package:agent_resource/src/authoring/editor_process.dart';
 import 'package:agent_resource/src/services/agent_authoring_service.dart';
-import 'package:agent_resource/src/services/agent_installation_service.dart';
 import 'package:agent_resource/src/services/agent_lifecycle_service.dart';
 import 'package:agent_resource/src/services/authoring_recovery_service.dart';
 import 'package:agent_resource/src/services/editor_interaction_service.dart';
@@ -84,7 +83,6 @@ void main() {
           lifecycle: lifecycle,
         ),
         agentLifecycle: lifecycle,
-        agentInstallation: AgentInstallationService(fileSystem: fixture.fs),
         guided: GuidedAuthoringService(
           fileSystem: fixture.fs,
           terminal: () => false,
@@ -371,31 +369,28 @@ Original instructions.''');
         '--format',
         'json',
       ];
-      final installed = await executor.execute([
+      final location = fixture.fs.path.join(
+        fixture.project.path,
+        '.agents',
+        'agents',
+        'reviewer.md',
+      );
+      final managed = fixture.fs.file(location);
+      managed.parent.createSync(recursive: true);
+      managed.writeAsStringSync(source.readAsStringSync());
+      final adopted = await executor.execute([
         'agent',
-        'install',
-        source.path,
-        '--source-kind',
-        'resource',
-        '--profile',
-        'antigravity',
-        '--target',
+        'adopt',
+        location,
+        '--harness',
         'antigravity',
         '--scope',
         'project',
         '--yes',
         ...context,
       ]);
-      final installedData = _successData(installed);
-      final unit =
-          (installedData['units']! as List<Object?>).single!
-              as Map<String, Object?>;
-      final installationId =
-          (unit['installationIds']! as List<Object?>).single! as String;
-      final location =
-          ((unit['entries']! as List<Object?>).single!
-                  as Map<String, Object?>)['path']!
-              as String;
+      final adoptedData = _successData(adopted);
+      final installationId = adoptedData['installationId']! as String;
       final request =
           fixture.fs.file(fixture.fs.path.join(fixture.root.path, 'edit.json'))
             ..writeAsStringSync(

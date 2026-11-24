@@ -7,6 +7,7 @@ import 'package:mamba/mamba.dart';
 
 import 'lifecycle.dart' show LifecycleOutputFormat;
 import 'components/installation_approval.dart';
+import 'components/installation_scope.dart';
 import 'src/installation/installation_plan.dart';
 import 'src/pack/release_policy.dart';
 import 'src/services/lifecycle_state_service.dart';
@@ -41,7 +42,8 @@ final class _PackContextOptions {
   static final pack = NormalPositional(
     'pack',
     regex: RegExp(r'^\s*\S[\s\S]*$'),
-    description: 'Configured pack key, such as owner/repository.',
+    description:
+        'Configured pack key, such as owner/repository, or a local directory.',
   );
   static final scope = ChoiceOption(
     'scope',
@@ -65,9 +67,15 @@ final class PackActionCommand extends Command {
     bool Function()? stdinIsTerminal,
     bool Function()? stdoutIsTerminal,
     Future<bool> Function()? offerUserScope,
+    Future<String?> Function()? selectScope,
   }) : _offerUserScope = offerUserScope ?? _defaultOfferUserScope,
        _stdinIsTerminal = stdinIsTerminal ?? (() => stdin.hasTerminal),
        _stdoutIsTerminal = stdoutIsTerminal ?? (() => stdout.hasTerminal),
+       _selectScope =
+           selectScope ??
+           (() => const InstallationScopeComponent(
+             options: ['project', 'user'],
+           ).render()),
        _canonical = canonical,
        super(
          mandatoryPositionals: [_PackContextOptions.pack],
@@ -135,6 +143,7 @@ final class PackActionCommand extends Command {
   final Future<bool> Function() _offerUserScope;
   final bool Function() _stdinIsTerminal;
   final bool Function() _stdoutIsTerminal;
+  final Future<String?> Function() _selectScope;
   static Future<bool> _defaultOfferUserScope() =>
       const InstallationApprovalComponent(
         label: 'Project context is unavailable. Use user scope instead?',
@@ -279,15 +288,29 @@ final class PackActionCommand extends Command {
         _stdoutIsTerminal() &&
         !yes &&
         format == LifecycleOutputFormat.text;
+    final flagScope = valueOf(_PackContextOptions.scope);
+    var requestedScope = flagScope;
+    final scopePrompted =
+        interactive && requestedScope == null && mutating;
+    if (scopePrompted) {
+      final selected = await _selectScope();
+      if (selected == null) {
+        throw MambaException(
+          'Scope selection cancelled.',
+          exitCode: 7,
+        );
+      }
+      requestedScope = LifecycleScope.values.asNameMap()[selected];
+    }
     final resolvedOptions = await resolveInteractiveUserScope(
       fileSystem: _fileSystem,
       interactive: interactive,
-      scopeExplicit: valueOf(_PackContextOptions.scope) != null,
+      scopeExplicit: flagScope != null,
       offerUserScope: _offerUserScope,
       options: LifecycleOptions(
         processWorkingDirectory: _fileSystem.currentDirectory.path,
         environment: Map<String, String>.unmodifiable(Platform.environment),
-        scope: valueOf(_PackContextOptions.scope) ?? LifecycleScope.project,
+        scope: requestedScope ?? LifecycleScope.project,
         cwd: valueOf(_PackContextOptions.cwd),
         projectRoot: valueOf(_PackContextOptions.projectRoot),
         home: valueOf(_PackContextOptions.home),
@@ -322,12 +345,15 @@ final class PackActionCommand extends Command {
         pack: valueOf(_PackContextOptions.pack),
         processWorkingDirectory: resolvedOptions.processWorkingDirectory,
         environment: Map<String, String>.unmodifiable(Platform.environment),
-        scopeExplicit: valueOf(_PackContextOptions.scope) != null,
-        scope:
-            valueOf(_PackContextOptions.scope) ??
-            (resolvedOptions.scope == LifecycleScope.user
-                ? LifecycleScope.user
-                : null),
+        scopeExplicit: flagScope != null,
+        scope: flagScope != null
+            ? requestedScope
+            : scopePrompted
+            ? resolvedOptions.scope
+            : requestedScope ??
+                  (resolvedOptions.scope == LifecycleScope.user
+                      ? LifecycleScope.user
+                      : null),
         cwd: resolvedOptions.cwd,
         projectRoot: resolvedOptions.projectRoot,
         home: valueOf(_PackContextOptions.home),

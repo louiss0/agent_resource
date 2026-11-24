@@ -14,12 +14,10 @@ import 'src/services/agent_authoring_service.dart';
 import 'src/services/agent_conversion_service.dart';
 import 'src/services/agent_lifecycle_service.dart';
 import 'src/services/agent_graph_service.dart';
-import 'src/services/agent_installation_service.dart';
 import 'src/services/guided_authoring_service.dart';
 import 'src/services/lifecycle_state_service.dart';
 import 'lifecycle.dart';
 import 'agent_config_commands.dart';
-import 'agent_install.dart';
 import 'agent_create_command.dart';
 import 'agent_compose.dart';
 import 'agent_clone.dart';
@@ -52,7 +50,6 @@ final class AgentCommand extends GroupCommand {
     AgentLifecycleService? lifecycle,
     fslib.FileSystem fileSystem = const local.LocalFileSystem(),
     AgentGraphService? graph,
-    AgentInstallationService? installation,
     ParentConfigService? parentConfig,
     AgentAuthoringService? authoring,
     AgentConversionService? conversion,
@@ -64,7 +61,6 @@ final class AgentCommand extends GroupCommand {
            lifecycle,
            fileSystem,
            graph,
-           installation,
            parentConfig,
            authoring,
            conversion,
@@ -79,7 +75,6 @@ final class AgentCommand extends GroupCommand {
     AgentLifecycleService? lifecycle,
     fslib.FileSystem fileSystem,
     AgentGraphService? graph,
-    AgentInstallationService? installation,
     ParentConfigService? parentConfig,
     AgentAuthoringService? authoring,
     AgentConversionService? conversion,
@@ -89,7 +84,6 @@ final class AgentCommand extends GroupCommand {
         lifecycle ??
         AgentLifecycleService(
           fileSystem:
-              installation?.fileSystem ??
               authoring?.fileSystem ??
               conversion?.fileSystem ??
               fileSystem,
@@ -120,13 +114,6 @@ final class AgentCommand extends GroupCommand {
         graph: graph ?? AgentGraphService(fileSystem: service.fileSystem),
       ),
       AgentValidateCommand(operation, fileSystem: service.fileSystem),
-      AgentInstallCommand(
-        installation ??
-            AgentInstallationService(
-              lifecycle: service,
-              fileSystem: service.fileSystem,
-            ),
-      ),
       LifecycleActionCommand.agentAdopt(service),
       LifecycleActionCommand.agentReplace(service),
       LifecycleActionCommand.agentRemove(service),

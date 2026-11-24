@@ -557,7 +557,7 @@ final class LifecycleActionCommand extends Command {
       final service = _skill!;
       switch (_operation) {
         case _Operation.adopt:
-          return service.adopt(_skillInstall(valueOf, options));
+          return service.adopt(_skillAdoptInput(valueOf, options));
         case _Operation.replace:
           return service.replace(
             LifecycleReplaceInput(
@@ -620,7 +620,7 @@ final class LifecycleActionCommand extends Command {
             'Agent adopt requires a native-file positional.',
           );
         }
-        return service.adopt(_agentInstall(valueOf, options, source));
+        return service.adopt(_agentAdoptInput(valueOf, options, source));
       case _Operation.replace:
         final bound = valueOf(_boundRequest);
         final source = valueOf(_agentSourceFile);
@@ -746,7 +746,7 @@ final class LifecycleActionCommand extends Command {
     return _boundRole.run(request, options);
   }
 
-  SkillInstallInput _skillInstall(ValueOf valueOf, LifecycleOptions options) {
+  SkillInstallInput _skillAdoptInput(ValueOf valueOf, LifecycleOptions options) {
     final harnesses = valueOf(_skillHarnesses) ?? const <SkillHarness>[];
     return SkillInstallInput(
       options: options,
@@ -756,7 +756,7 @@ final class LifecycleActionCommand extends Command {
     );
   }
 
-  AgentInstallInput _agentInstall(
+  AgentInstallInput _agentAdoptInput(
     ValueOf valueOf,
     LifecycleOptions options,
     String source,

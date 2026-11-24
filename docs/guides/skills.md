@@ -45,37 +45,42 @@ Markdown or images may be migrated for copy or canonical installation;
 `source-link` refuses migration because its target is user-owned. The
 source-only admission result does not check a selected installation target,
 source durability, ownership, destination conflicts, or approval — run
-`skill install --dry-run` with the intended choices for those. A natively
+`pack install --dry-run` with the intended choices for those. A natively
 valid Skill can still be ineligible for a selected target or method, and the
 validation exit status reflects native validity, not admission.
 
 ## Install
 
 ```text
-agent-resource skill install [source]
-  [--resource <catalog-id> ... | --all-resources]
-  [--target claude|codex|pi|antigravity ...] [--scope project|user]
-  [--method canonical|copy|source-link] [--ref <revision>]
-  [--subpath <source-relative-path>] [--source-kind collection|resource]
-  [--prompt-target pi ...] [--dry-run] [--yes] [--format text|json]
+agent-resource pack install <pack-or-path>
+  [--type skill|agent|prompt] [--target claude|codex|pi|antigravity ...]
+  [--method canonical|copy|source-link] [--scope project|user]
+  [--prompt-target pi ...] [--only <name> ...] [--dry-run] [--yes]
+  [--format text|json]
 ```
 
-A source can be an explicit local path, Git locator, GitHub `owner/repo`
-shorthand or repository URL, direct download, or archive. `--ref` is
-Git-only; `--subpath` bounds discovery to one source-relative root. Existing
-local paths take precedence over shorthand; use `./` for an explicit local
-path.
+The positional is either a configured pack key or a local directory. A
+directory needs no `agent-resources.toml`: the pack is synthesized with
+local-track update semantics and whole-directory Skill discovery, and a
+successful install registers the pack in the
+scope's `agent-resources.toml` so `pack update`, `pack remove`, and later
+operations resolve the same records by path or by the generated
+`adhoc-…` key.
 
-Interactive installation prompts for a missing source, the installation
-scope, and required selections, displays the complete plan — including
-resolved scope, targets, method, and their configuration origins — and
-asks for approval before writes. Interactive scope selection offers
-`project` and `user`; without an interactive terminal the scope must be
-explicit. Method defaults to `canonical`.
-Unattended and JSON invocations require an explicit source, scope, targets,
-method, catalog selection where applicable, and `--yes` for the final plan.
-`--dry-run` previews without approval or management writes. `--yes` never
-selects resources and grants no force, takeover, repair, adoption, or
+A source can also be a configured pack backed by Git, a GitHub
+`owner/repo` locator, a direct download, or an archive; the pack manifest
+declares its track, catalog, and discovery roots.
+
+Interactive installation prompts for the installation scope when `--scope`
+is omitted, prompts for required selections, displays the complete plan —
+including resolved scope, targets, method, and their configuration
+origins — and asks for approval before writes. Interactive scope selection
+offers `project` and `user`; without an interactive terminal the scope must
+be explicit. Method defaults to `canonical`.
+Unattended and JSON invocations require an explicit scope, targets,
+method, catalog selection where applicable, and `--yes` for the final
+plan. `--dry-run` previews without approval or management writes. `--yes`
+never selects resources and grants no force, takeover, repair, adoption, or
 selection authority.
 
 ### Methods

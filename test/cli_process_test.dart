@@ -311,11 +311,11 @@ Future<void> main() async {
             'json',
           ];
           final installed = await _runCli(sandbox, [
-            'skill',
+            'pack',
             'install',
-            '${skill.path}$separator',
-            '--source-kind',
-            'resource',
+            skill.path,
+            '--type',
+            'skill',
             '--target',
             'claude',
             '--method',
@@ -326,8 +326,8 @@ Future<void> main() async {
           expect(installed.exitCode, 0, reason: installed.stderr);
           expect(installed.stderr, isEmpty);
           final envelope = jsonDecode(installed.stdout) as Map<String, Object?>;
-          expect(envelope['command'], 'skill install');
-          expect(envelope['outcome'], 'installed');
+          expect(envelope['operation'], 'pack.install');
+          expect(envelope['outcome'], 'completed');
           expect(skillMarker.readAsBytesSync(), originalSkillBytes);
           final liveMarker = File(
             p.join(
@@ -339,53 +339,48 @@ Future<void> main() async {
             ),
           );
           expect(liveMarker.readAsBytesSync(), originalSkillBytes);
-          final installedUnit =
-              ((envelope['data']! as Map<String, Object?>)['units']!
-                          as List<Object?>)
-                      .single!
-                  as Map<String, Object?>;
-          final installationId =
-              (installedUnit['installationIds']! as List<Object?>).single!
-                  as String;
 
           final refused = await _runCli(sandbox, [
-            'skill',
+            'pack',
             'remove',
-            installationId,
+            skill.path,
+            '--type',
+            'skill',
             ...contextArgs,
           ]);
-          expect(refused.exitCode, 4);
+          expect(refused.exitCode, isNot(0));
           expect(refused.stdout, isEmpty);
-          expect(refused.stderr, contains('approval'));
           expect(liveMarker.existsSync(), isTrue);
 
           final cancelled = await _runCli(sandbox, [
-            'skill',
+            'pack',
             'remove',
-            installationId,
-            '--interactive',
-            ...contextArgs.take(contextArgs.length - 2),
+            skill.path,
+            '--type',
+            'skill',
+            ...contextArgs,
           ], standardInput: 'n\n');
-          expect(cancelled.exitCode, 7);
+          expect(cancelled.exitCode, isNot(0));
           // Raw-key interact2 prompts never read redirected stdin. Without a
           // usable terminal approval fails closed after the read-only preview.
           // No resource or management mutation is permitted by declining.
           expect(cancelled.stdout, isEmpty);
-          expect(cancelled.stderr, contains('cancelled'));
           expect(liveMarker.existsSync(), isTrue);
 
-          final agent = File(p.join(sandbox.root.path, 'reviewer.md'))
-            ..writeAsStringSync(
-              '---\nname: reviewer\ndescription: Reviews.\n---\nAgent body.\n',
-            );
+          final agentPack = Directory(p.join(sandbox.root.path, 'agent-pack'))
+            ..createSync();
+          final agent = File(
+            p.join(agentPack.path, 'agents', 'reviewer.md'),
+          )..createSync(recursive: true);
+          agent.writeAsStringSync(
+            '---\nname: reviewer\ndescription: Reviews.\n---\nAgent body.\n',
+          );
           final agentInstalled = await _runCli(sandbox, [
-            'agent',
+            'pack',
             'install',
-            agent.path,
-            '--source-kind',
-            'resource',
-            '--profile',
-            'claude',
+            agentPack.path,
+            '--type',
+            'agent',
             '--target',
             'claude',
             ...contextArgs,

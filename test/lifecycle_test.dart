@@ -56,7 +56,6 @@ void main() {
         ).output!;
         for (final command in [
           'list',
-          'install',
           'adopt',
           'replace',
           'remove',
@@ -69,168 +68,6 @@ void main() {
         }
         expect(output, isNot(contains('discover')));
         expect(output, isNot(contains('lifecycle')));
-      });
-
-      group('install', () {
-        test('dry-run is planned and creates no artifacts', () async {
-          final sandbox = fs.systemTempDirectory.createTempSync('lifecycle-');
-          try {
-            final project = fs.directory(p.join(sandbox.path, 'project'))
-              ..createSync();
-            final home = fs.directory(p.join(sandbox.path, 'home'))
-              ..createSync();
-            final source = fs.directory(p.join(sandbox.path, 'source'))
-              ..createSync();
-            fs
-                .file(p.join(source.path, 'SKILL.md'))
-                .writeAsStringSync(
-                  '---\nname: review\ndescription: Reviews.\n---\nBody.\n',
-                );
-            final separator = p.separator;
-            final result = _success(
-              await createExecutor(fileSystem: fs).fake().execute([
-                'skill',
-                'install',
-                '${source.path}$separator',
-                '--source-kind',
-                'resource',
-                '--target',
-                'claude',
-                '--method',
-                'copy',
-                '--scope',
-                'project',
-                '--cwd',
-                '${project.path}$separator',
-                '--project-root',
-                '${project.path}$separator',
-                '--home',
-                '${home.path}$separator',
-                '--dry-run',
-                '--format',
-                'json',
-              ]),
-            );
-            final envelope = jsonDecode(result.output!) as Map<String, Object?>;
-            expect(envelope['command'], 'skill install');
-            expect(envelope['outcome'], 'planned');
-            expect(
-              fs
-                  .directory(p.join(project.path, '.agent-resource'))
-                  .existsSync(),
-              isFalse,
-            );
-            expect(
-              fs.directory(p.join(project.path, '.claude')).existsSync(),
-              isFalse,
-            );
-          } finally {
-            await sandbox.delete(recursive: true);
-          }
-        });
-
-        test(
-          'link mode is explicit and reported in a read-only plan',
-          () async {
-            final sandbox = fs.systemTempDirectory.createTempSync('lifecycle-');
-            try {
-              final project = fs.directory(p.join(sandbox.path, 'project'))
-                ..createSync();
-              final home = fs.directory(p.join(sandbox.path, 'home'))
-                ..createSync();
-              final source = fs.directory(p.join(sandbox.path, 'source'))
-                ..createSync();
-              fs
-                  .file(p.join(source.path, 'SKILL.md'))
-                  .writeAsStringSync(
-                    '---\nname: review\ndescription: Reviews.\n---\nBody.\n',
-                  );
-              final separator = p.separator;
-              final result = _success(
-                await createExecutor(fileSystem: fs).fake().execute([
-                  'skill',
-                  'install',
-                  '${source.path}$separator',
-                  '--source-kind',
-                  'resource',
-                  '--target',
-                  'claude',
-                  '--method',
-                  'source-link',
-                  '--scope',
-                  'project',
-                  '--cwd',
-                  '${project.path}$separator',
-                  '--project-root',
-                  '${project.path}$separator',
-                  '--home',
-                  '${home.path}$separator',
-                  '--dry-run',
-                  '--format',
-                  'json',
-                ]),
-              );
-              final envelope =
-                  jsonDecode(result.output!) as Map<String, Object?>;
-              expect(envelope['outcome'], 'planned');
-              final data = envelope['data']! as Map<String, Object?>;
-              final unit =
-                  (data['units']! as List<Object?>).single!
-                      as Map<String, Object?>;
-              expect(unit['method'], 'source-link');
-              final entry =
-                  (unit['entries']! as List<Object?>).single!
-                      as Map<String, Object?>;
-              expect(entry['kind'], 'link');
-              expect(entry['target'], 'claude');
-              expect(entry['linkTarget'], source.path);
-              expect(
-                entry['nativeLinkKind'],
-                anyOf('posix-directory-symlink', 'windows-directory-symlink'),
-              );
-              expect(entry['path'], contains('.claude'));
-              expect(
-                fs.directory(p.join(project.path, '.claude')).existsSync(),
-                isFalse,
-              );
-            } finally {
-              await sandbox.delete(recursive: true);
-            }
-          },
-        );
-
-        test(
-          'unknown options and retired interactive input reject before effects',
-          () async {
-            final result = await createExecutor(fileSystem: fs)
-                .fake()
-                .execute(['skill', 'install', '--not-an-input']);
-            _failure(
-              result,
-              1,
-              '--not-an-input',
-              phase: MambaExecutionPhase.parse,
-              commandPath: const ['agent_resource', 'skill', 'install'],
-            );
-
-            final conflict = await createExecutor(fileSystem: fs)
-                .fake()
-                .execute([
-                  'skill',
-                  'install',
-                  '--interactive',
-                  '--format',
-                  'json',
-                ]);
-            _failure(
-              conflict,
-              1,
-              'retired',
-              phase: MambaExecutionPhase.run,
-              commandPath: const ['agent_resource', 'skill', 'install'],
-            );
-          },
-        );
       });
 
       group('adopt', () {
@@ -311,7 +148,6 @@ void main() {
           ).output!;
           for (final command in [
             'list',
-            'install',
             'adopt',
             'replace',
             'remove',
@@ -588,20 +424,6 @@ void main() {
         });
       });
 
-      group('install', () {
-        test('native source requires explicit unattended scope', () async {
-          final result = await createExecutor(fileSystem: fs)
-              .fake()
-              .execute(['agent', 'install', 'definition.md']);
-          _failure(
-            result,
-            1,
-            '--scope',
-            phase: MambaExecutionPhase.run,
-            commandPath: const ['agent_resource', 'agent', 'install'],
-          );
-        });
-      });
     });
   });
 }

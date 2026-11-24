@@ -37,7 +37,7 @@ executed or probed.
 ## Install and lifecycle
 
 ```text
-agent-resource agent install ./reviewer.md --source-kind resource --profile claude --target claude --scope project --yes
+agent-resource pack install <pack-or-path> --type agent --target claude|codex|pi|antigravity --scope project|user --yes
 agent-resource agent adopt <native-file> --harness claude|codex|pi
 agent-resource agent replace <installation-id> <native-file>
 agent-resource agent remove <installation-id>
@@ -45,7 +45,12 @@ agent-resource agent backup list
 agent-resource agent recover [<transaction-id>]
 ```
 
-Agents are copy-only: `--profile` declares a direct file's native schema,
+Agent installation runs through `pack install`. A local directory needs no
+manifest: discovered Agent files under its `agents/` root install for the
+`--target` harness, which supplies the native profile catalog-less sources
+cannot infer. A configured pack instead declares each Agent's profile in
+its `[[catalog.agents]]` entries, and `--target` must agree with them.
+Agents are copy-only: the profile declares a direct file's native schema,
 never converts it, and the validated source basename is preserved at the
 application-owned native destination. Installation does not create links,
 register Codex roles, or edit parent configuration. Agents have no

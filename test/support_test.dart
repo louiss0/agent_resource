@@ -23,7 +23,7 @@ void main() {
       for (final resource in BoundaryResource.values) {
         expect(text, contains('${resource.wireName}:'), reason: resource.name);
       }
-      expect(text, contains('install: supported (skill install)'));
+      expect(text, contains('install: supported (pack install)'));
       expect(text, contains('install: deferred'));
       expect(text, contains('Pack-installed Prompts live under Skill'));
       expect(text, contains('one-shot publication'));
@@ -51,7 +51,7 @@ void main() {
           (skill['operations'] as Map<String, Object?>)['install']
               as Map<String, Object?>;
       expect(skillInstall['status'], 'supported');
-      expect(skillInstall['command'], 'skill install');
+      expect(skillInstall['command'], 'pack install');
     });
 
     test('rejects an undeclared option value', () async {
@@ -78,7 +78,7 @@ void main() {
       final text = await output(<String>['prompt', '--help']);
       expect(text, contains('pack install --type prompt'));
       expect(text, contains('--prompt-target'));
-      expect(text, contains('direct `prompt install` is deferred'));
+      expect(text, contains('`prompt install` is deferred'));
     });
 
     test('context help explains the one-shot injection boundary', () async {

@@ -42,8 +42,7 @@ The root help lists the same tasks with exact commands
 (`agent-resource --help`).
 
 ```text
-agent-resource skill install <source> --target claude        # install a Skill
-agent-resource pack install <pack>                           # install a Pack
+agent-resource pack install <pack-or-path> --target claude  # install a Skill or Pack
 agent-resource mcp register --name <svc> --harness claude --scope project --command <cmd>
 agent-resource context inject <name>                         # inject a Context template
 agent-resource config effective                              # resolved settings + origins
@@ -95,7 +94,7 @@ skill:
   create: supported (skill create)
   inspect: supported (skill inspect)
   validate: supported (skill validate)
-  install: supported (skill install)
+  install: supported (pack install)
   adopt: supported (skill adopt)
   update: supported (skill update)
   migrate: supported (skill migrate)
@@ -120,12 +119,12 @@ prompt:
   recover: supported (prompt conversion recover)
   edit: deferred — There is no direct prompt edit; author a replacement with prompt create or edit the parent Skill.
   sync: deferred — Pack-installed Prompts live under Skill ownership records; manage them through the Skill selectors of the pack.
-  note: Skill-backed Prompts publish through `pack install --type prompt` and derived Pi templates through `skill install`/`pack install --prompt-target`; only a direct `prompt install` is deferred. Both routes record Skill ownership.
+  note: Skill-backed Prompts publish through `pack install --type prompt` and derived Pi templates through `pack install --prompt-target`; only a direct `prompt install` is deferred. Both routes record Skill ownership.
 agent:
   create: supported (agent create)
   inspect: supported (agent inspect)
   validate: supported (agent validate)
-  install: supported (agent install)
+  install: supported (pack install)
   adopt: supported (agent adopt)
   update: deferred — Agents have no source-bound update; re-author the definition and replace the managed installation.
   migrate: deferred — agent convert republishes across harnesses; there is no installation-route migration for Agents.

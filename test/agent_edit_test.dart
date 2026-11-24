@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:agent_resource/agent_resource.dart';
 import 'package:agent_resource/src/services/agent_authoring_service.dart';
-import 'package:agent_resource/src/services/agent_installation_service.dart';
 import 'package:agent_resource/src/services/agent_lifecycle_service.dart';
 import 'package:file/file.dart';
 import 'package:file/memory.dart';
@@ -19,7 +18,6 @@ void main() {
       executor = createExecutor(
         agentAuthoring: AgentAuthoringService(fileSystem: fs),
         agentLifecycle: AgentLifecycleService(fileSystem: fs),
-        agentInstallation: AgentInstallationService(fileSystem: fs),
       ).fake();
     });
     test('plans and applies an edit through a retained-backup replacement', () async {
@@ -50,15 +48,20 @@ Original instructions.
           '--format',
           'json',
         ];
-        final installed = await executor.execute([
+        final location = fs.path.join(
+          project.path,
+          '.claude',
+          'agents',
+          'reviewer.md',
+        );
+        final managed = fs.file(location);
+        managed.parent.createSync(recursive: true);
+        managed.writeAsStringSync(source.readAsStringSync());
+        final adopted = await executor.execute([
           'agent',
-          'install',
-          source.path,
-          '--source-kind',
-          'resource',
-          '--profile',
-          'claude',
-          '--target',
+          'adopt',
+          location,
+          '--harness',
           'claude',
           '--scope',
           'project',
@@ -66,22 +69,15 @@ Original instructions.
           ...context,
         ]);
         expect(
-          installed,
+          adopted,
           isA<MambaSuccessResult>(),
-          reason: installed is MambaFailureResult ? installed.message : null,
+          reason: adopted is MambaFailureResult ? adopted.message : null,
         );
         final installation = jsonDecode(
-          (installed as MambaSuccessResult).output!,
+          (adopted as MambaSuccessResult).output!,
         ) as Map<String, Object?>;
         final installationData = installation['data']! as Map<String, Object?>;
-        final unit =
-            (installationData['units']! as List<Object?>).single!
-                as Map<String, Object?>;
-        final installationId =
-            (unit['installationIds']! as List<Object?>).single! as String;
-        final entry =
-            (unit['entries']! as List<Object?>).single! as Map<String, Object?>;
-        final location = entry['path']! as String;
+        final installationId = installationData['installationId']! as String;
         final request = fs.file(fs.path.join(sandbox.path, 'edit.json'))
           ..writeAsStringSync(
             jsonEncode(<String, Object?>{

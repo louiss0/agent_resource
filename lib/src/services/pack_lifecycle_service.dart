@@ -17,7 +17,7 @@ import 'configuration_workflow_service.dart';
 import '../conversion/derived_prompt.dart';
 import '../harness/harness_catalog.dart';
 import '../installation/installation_plan.dart';
-import '../installation/installation_request.dart'
+import '../installation/skill_target_detection.dart'
     show detectSkillInstallationTargets;
 import '../installation/installation_route.dart';
 import '../installation/resource_catalog.dart';
@@ -365,7 +365,7 @@ interface class PackLifecycleService {
     final pack = _resolvePack(request.pack!, configuration, context);
     if (pack == null) {
       throw MambaException(
-        'No configured pack matches ${request.pack} in ${configuration.configPath}.',
+        'No configured pack or local directory matches ${request.pack} in ${configuration.configPath}.',
         exitCode: PackProcessStatus.invalidInput.code,
       );
     }
@@ -479,8 +479,7 @@ interface class PackLifecycleService {
     final pack = _resolvePack(request.pack!, configuration, context);
     if (pack == null) {
       throw MambaException(
-        'No configured pack matches ${request.pack} in '
-        '${configuration.configPath}.',
+        'No configured pack or local directory matches ${request.pack} in ${configuration.configPath}.',
         exitCode: PackProcessStatus.invalidInput.code,
       );
     }
@@ -1047,7 +1046,7 @@ interface class PackLifecycleService {
     final pack = _resolvePack(request.pack!, configuration, context);
     if (pack == null) {
       throw MambaException(
-        'No configured pack matches ${request.pack} in ${configuration.configPath}.',
+        'No configured pack or local directory matches ${request.pack} in ${configuration.configPath}.',
         exitCode: PackProcessStatus.invalidInput.code,
       );
     }
@@ -1478,8 +1477,7 @@ interface class PackLifecycleService {
     final pack = _resolvePack(request.pack, configuration, context);
     if (pack == null) {
       throw MambaException(
-        'No configured pack matches ${request.pack} in '
-        '${configuration.configPath}.',
+        'No configured pack or local directory matches ${request.pack} in ${configuration.configPath}.',
         exitCode: PackProcessStatus.invalidInput.code,
       );
     }
@@ -1587,8 +1585,7 @@ interface class PackLifecycleService {
     final pack = _resolvePack(request.pack, configuration, context);
     if (pack == null) {
       throw MambaException(
-        'No configured pack matches ${request.pack} in '
-        '${configuration.configPath}.',
+        'No configured pack or local directory matches ${request.pack} in ${configuration.configPath}.',
         exitCode: PackProcessStatus.invalidInput.code,
       );
     }
@@ -2248,7 +2245,8 @@ interface class PackLifecycleService {
           ..._contextJson(request, context, configuration),
           'scopeOrigin': (request.scopeExplicit ?? (request.scope != null))
               ? 'explicit-argument'
-              : context.scope == LifecycleScope.user
+              : request.scope != null ||
+                    context.scope == LifecycleScope.user
               ? 'interactive-selection'
               : 'built-in-default',
           'preferenceOrigins': [
@@ -2550,7 +2548,8 @@ interface class PackLifecycleService {
         ..._contextJson(request, context, configuration),
         'scopeOrigin': (request.scopeExplicit ?? (request.scope != null))
             ? 'explicit-argument'
-            : context.scope == LifecycleScope.user
+            : request.scope != null ||
+                  context.scope == LifecycleScope.user
             ? 'interactive-selection'
             : 'built-in-default',
       },
@@ -4293,7 +4292,10 @@ interface class PackLifecycleService {
             for (final candidate in discovered)
               (
                 candidate.relativePath,
-                candidate.profile,
+                candidate.profile ??
+                    (request.resourceType == PackResourceType.agent
+                        ? _targetAgentProfile(request.target)
+                        : null),
                 candidate.discoveryRoot,
                 candidate.discoveryGroup,
               ),
@@ -4369,7 +4371,7 @@ interface class PackLifecycleService {
       } else {
         if (profile == null) {
           throw MambaException(
-            'Catalog-less Agent discovery cannot infer a native profile for $relative; add an explicit publisher catalog entry with profile = "claude", "codex", "pi-common", or "antigravity".',
+            'Catalog-less Agent discovery cannot infer a native profile for $relative; pass --target to select claude, codex, pi, or antigravity, or add an explicit publisher catalog entry with profile = "claude", "codex", "pi-common", or "antigravity".',
             exitCode: PackProcessStatus.invalidInput.code,
           );
         }
@@ -5272,6 +5274,7 @@ interface class PackLifecycleService {
   ) async {
     if (request.operation != PackOperation.install ||
         request.dryRun ||
+        result.resources.isEmpty ||
         !const {'completed', 'no-op', 'installed'}.contains(result.outcome) ||
         result.resources.any(
           (resource) =>
@@ -5326,15 +5329,12 @@ interface class PackLifecycleService {
         ..writeln(
           'prompts_directory = ${jsonEncode(pack.discovery.promptsDirectory)}',
         );
+      final content = '$header$existing${block.toString()}';
+      // The generated block must keep the file a valid configuration before
+      // it is written.
+      PackConfiguration.parse(content, configPath: configPath);
       await _fileSystem.directory(configDirectory).create(recursive: true);
-      await file.writeAsString('$header$existing${block.toString()}');
-      // The generated block must keep the file a valid configuration.
-      _loadPackConfiguration(
-        context: context,
-        environment: request.environment,
-        configPath: request.configPath,
-        scope: request.scope,
-      );
+      await file.writeAsString(content);
       return result;
     } on Exception catch (error) {
       return PackOperationResult(
@@ -6090,6 +6090,17 @@ interface class PackLifecycleService {
     linkOnly: linkOnly,
     changedPaths: changedPaths,
   );
+
+  /// The native Agent profile a `--target` selection names, or null when the
+  /// target is absent or not an Agent harness.
+  static NativeAgentProfile? _targetAgentProfile(String? target) =>
+      switch (target) {
+        'claude' => NativeAgentProfile.claude,
+        'codex' => NativeAgentProfile.codex,
+        'pi' => NativeAgentProfile.piCommon,
+        'antigravity' => NativeAgentProfile.antigravity,
+        _ => null,
+      };
 
   AgentHarness _harness(NativeAgentProfile profile) => switch (profile) {
     NativeAgentProfile.claude => AgentHarness.claude,
