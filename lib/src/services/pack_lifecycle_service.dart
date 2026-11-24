@@ -88,7 +88,11 @@ enum PackOperation {
 final class const PackPrompts({
   final Future<bool> Function(String label)? confirmation,
   final Future<String?> Function(String label, List<String> choices)? choice,
-  final Future<List<int>?> Function(String label, List<String> choices)?
+  final Future<List<int>?> Function(
+    String label,
+    List<String> choices, [
+    List<int>? defaults,
+  ])?
   multiChoice,
 });
 
@@ -5020,11 +5024,13 @@ interface class PackLifecycleService {
 
   Future<List<int>?> _promptMultiChoice(
     String label,
-    List<String> choices,
-  ) async {
+    List<String> choices, {
+    List<int> defaults = const <int>[],
+  }) async {
     final injected = prompts.multiChoice;
-    if (injected != null) return injected(label, choices);
+    if (injected != null) return injected(label, choices, defaults);
     return ResourceSelectorComponent(
+      defaults: defaults,
       label: '$label (Ctrl+C to cancel)',
       options: choices,
     ).render();
@@ -5561,18 +5567,51 @@ interface class PackLifecycleService {
     if (targets.isEmpty && record != null) return record.validatedProfiles;
     if (targets.isEmpty && request.interactive && !request.yes) {
       if (detectedTargets.length == 1) return [detectedTargets.single.name];
-      final choices = _skillHarnessTargetChoices();
-      final target = await _promptChoice(
-        'Skill target [${choices.join('/')}]:',
+      final harnesses = _skillHarnessTargetChoices();
+      // `global` is the shared `.agents/` storage destination: it carries no
+      // harness profile, so harnesses that already resolve to that root are
+      // dropped from a combined selection to avoid duplicate entries.
+      const globalLabel = 'global (.agents/skills)';
+      final choices = <String>[...harnesses, globalLabel];
+      final resolved = <String>[...harnesses, 'shared'];
+      final defaults = <int>[
+        for (var index = 0; index < harnesses.length; index++)
+          if (detectedTargets.any(
+            (detected) => detected.name == harnesses[index],
+          ))
+            index,
+      ];
+      final picked = await _promptMultiChoice(
+        'Skill target; select harnesses:',
         choices,
+        defaults: defaults,
       );
-      if (target == null) {
+      if (picked == null || picked.isEmpty) {
         throw MambaException(
-          'Skill target selection was cancelled; no resource was published.',
+          picked == null
+              ? 'Skill target selection was cancelled; no resource was published.'
+              : 'No Skill targets selected; no resource was published.',
           exitCode: PackProcessStatus.cancelled.code,
         );
       }
-      return [target];
+      final selected = <String>{
+        for (final index in picked) resolved[index],
+      };
+      if (selected.contains('shared')) {
+        final context = _context(request);
+        final sharedRoot = _fileSystem.path.normalize(
+          context.sharedSkillsRoot(),
+        );
+        selected.removeWhere(
+          (target) =>
+              target != 'shared' &&
+              _fileSystem.path.equals(
+                _fileSystem.path.normalize(_skillRoot(context, target)),
+                sharedRoot,
+              ),
+        );
+      }
+      return List<String>.unmodifiable(selected);
     }
     if (targets.isEmpty ||
         targets.any(

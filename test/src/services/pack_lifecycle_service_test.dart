@@ -822,7 +822,10 @@ description: Writes docs.
       );
       final service = PackLifecycleService.withDependencies(
         fileSystem: fs,
-        prompts: PackPrompts(choice: (_, _) async => 'codex'),
+        prompts: PackPrompts(
+          multiChoice: (label, choices, [defaults]) async =>
+              [choices.indexOf('codex')],
+        ),
       );
       final result = await service.execute(
         PackLifecycleRequest(
@@ -890,7 +893,10 @@ description: Writes docs.
         );
         final service = PackLifecycleService.withDependencies(
           fileSystem: fs,
-          prompts: PackPrompts(choice: (_, _) async => 'codex'),
+          prompts: PackPrompts(
+            multiChoice: (label, choices, [defaults]) async =>
+                [choices.indexOf('codex')],
+          ),
         );
         final result = await service.execute(
           PackLifecycleRequest(
@@ -931,6 +937,8 @@ description: Writes docs.
           prompts: PackPrompts(
             choice: (_, _) async =>
                 throw StateError('unexpected target prompt'),
+            multiChoice: (_, _, [defaults]) async =>
+                throw StateError('unexpected target prompt'),
           ),
         );
         final result = await service.execute(
@@ -951,6 +959,126 @@ description: Writes docs.
         expect(result.plan!.resources.single.targetOrigin, 'detection');
       },
     );
+
+    test(
+      'interactive Skill pack offers global with detected defaults',
+      () async {
+        final config = fs.file(
+          fs.path.join(project.path, 'agent-resources.toml'),
+        );
+        config.writeAsStringSync(
+          config.readAsStringSync().replaceFirst('targets = ["codex"]\n', ''),
+        );
+        fs
+            .directory('${project.path}/.claude/skills')
+            .createSync(recursive: true);
+        fs
+            .directory('${project.path}/.pi/skills')
+            .createSync(recursive: true);
+        List<String>? seenChoices;
+        List<int>? seenDefaults;
+        final service = PackLifecycleService.withDependencies(
+          fileSystem: fs,
+          prompts: PackPrompts(
+            multiChoice: (label, choices, [defaults]) async {
+              seenChoices = choices;
+              seenDefaults = defaults;
+              return [choices.indexOf('global (.agents/skills)')];
+            },
+          ),
+        );
+        final result = await service.execute(
+          PackLifecycleRequest(
+            operation: PackOperation.install,
+            resourceType: PackResourceType.skill,
+            pack: 'local/demo',
+            processWorkingDirectory: project.path,
+            scope: LifecycleScope.project,
+            cwd: project.path,
+            projectRoot: project.path,
+            home: home.path,
+            interactive: true,
+            dryRun: true,
+          ),
+        );
+        expect(seenChoices, isNotNull);
+        expect(seenChoices!.last, 'global (.agents/skills)');
+        expect(
+          seenDefaults,
+          containsAll(<int>[seenChoices!.indexOf('claude'), seenChoices!.indexOf('pi')]),
+        );
+        expect(result.plan!.resources.single.targets, ['shared']);
+      },
+    );
+
+    test(
+      'interactive Skill pack drops shared-root harnesses beside global',
+      () async {
+        final config = fs.file(
+          fs.path.join(project.path, 'agent-resources.toml'),
+        );
+        config.writeAsStringSync(
+          config.readAsStringSync().replaceFirst('targets = ["codex"]\n', ''),
+        );
+        final service = PackLifecycleService.withDependencies(
+          fileSystem: fs,
+          prompts: PackPrompts(
+            multiChoice: (label, choices, [defaults]) async => [
+              choices.indexOf('codex'),
+              choices.indexOf('global (.agents/skills)'),
+            ],
+          ),
+        );
+        final result = await service.execute(
+          PackLifecycleRequest(
+            operation: PackOperation.install,
+            resourceType: PackResourceType.skill,
+            pack: 'local/demo',
+            processWorkingDirectory: project.path,
+            scope: LifecycleScope.project,
+            cwd: project.path,
+            projectRoot: project.path,
+            home: home.path,
+            interactive: true,
+            dryRun: true,
+          ),
+        );
+        expect(result.plan!.resources.single.targets, ['shared']);
+      },
+    );
+
+    test('Skill pack installs the shared target into .agents/skills', () async {
+      final result = await PackLifecycleService(fileSystem: fs).execute(
+        PackLifecycleRequest(
+          operation: PackOperation.install,
+          resourceType: PackResourceType.skill,
+          pack: 'local/demo',
+          processWorkingDirectory: project.path,
+          scope: LifecycleScope.project,
+          cwd: project.path,
+          projectRoot: project.path,
+          home: home.path,
+          target: 'shared',
+          only: const ['reviewer'],
+          yes: true,
+        ),
+      );
+      expect(result.outcome, 'completed');
+      expect(
+        fs
+            .file(
+              fs.path.join(
+                project.path,
+                '.agents',
+                'skills',
+                'reviewer',
+                'SKILL.md',
+              ),
+            )
+            .existsSync(),
+        isTrue,
+      );
+    });
 
     test(
       'interactive Skill pack shares the canonical method default',
@@ -1832,9 +1960,9 @@ path = "skills/moved"
                 prompts.add(label);
                 return true;
               },
-              choice: (label, choices) async {
+              multiChoice: (label, choices, [defaults]) async {
                 prompts.add(label);
-                return 'claude';
+                return [choices.indexOf('claude')];
               },
             ),
           ).execute(
