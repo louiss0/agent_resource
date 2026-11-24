@@ -34,7 +34,18 @@ enum SkillHarness implements HarnessWireNamed {
   String get wireName => name;
 }
 
-enum SkillDestination { claude, codex, shared, pi, antigravity }
+enum SkillDestination {
+  claude(HarnessId.claude),
+  codex(HarnessId.codex),
+  shared(null),
+  pi(HarnessId.pi),
+  antigravity(HarnessId.antigravity);
+
+  const SkillDestination(this.harness);
+
+  /// The consuming harness this destination belongs to; `shared` has none.
+  final HarnessId? harness;
+}
 
 enum SkillMode { copy, link }
 
@@ -1698,16 +1709,16 @@ interface class SkillLifecycleService implements LifecycleResource {
   }
 
   /// The native root that requires a link to shared canonical content.
-  String? canonicalExposureRoot(LifecycleContext context, String target) =>
-      switch (target) {
-        'claude' => _root(context, SkillDestination.claude),
-        'antigravity' when context.scope == LifecycleScope.user => _root(
-          context,
-          SkillDestination.antigravity,
-        ),
-        'pi' => _root(context, SkillDestination.pi),
-        _ => null,
-      };
+  String? canonicalExposureRoot(LifecycleContext context, String target) {
+    final destination = SkillDestination.values.asNameMap()[target];
+    if (destination == null) return null;
+    final spec = _skillSpecFor(destination);
+    if (spec == null ||
+        !spec.canonicalExposureScopes.contains(context.scope)) {
+      return null;
+    }
+    return _root(context, destination);
+  }
 
   @override
   void validateAuthority(InstallationRecord record, LifecycleContext context) {
@@ -1826,7 +1837,7 @@ interface class SkillLifecycleService implements LifecycleResource {
       );
     }
     final destination = _destinationForPath(context, path);
-    final profiles = _profiles(context, destination);
+    final profiles = _profiles(destination);
     final knownConsumers = switch (destination) {
       SkillDestination.antigravity =>
         context.scope == LifecycleScope.project
@@ -1960,20 +1971,12 @@ interface class SkillLifecycleService implements LifecycleResource {
     }
   }
 
-  List<String> _profiles(
-    LifecycleContext context,
-    SkillDestination? destination,
-  ) {
+  List<String> _profiles(SkillDestination? destination) {
     // The adapter is stateless; inspection validates the baseline for every
     // requested profile. Destination-specific mandatory profiles are attached
     // by install/adopt through the same deterministic destination inference.
-    if (destination == SkillDestination.claude) return const ['claude'];
-    if (destination == SkillDestination.codex) return const ['codex'];
-    if (destination == SkillDestination.pi) return const ['pi'];
-    if (destination == SkillDestination.antigravity) {
-      return const ['antigravity'];
-    }
-    return const <String>[];
+    final harness = destination?.harness;
+    return harness == null ? const <String>[] : <String>[harness.wireName];
   }
 
   SkillDestination? _destinationForPath(LifecycleContext context, String path) {
@@ -1991,18 +1994,20 @@ interface class SkillLifecycleService implements LifecycleResource {
       HarnessCatalog.instance.requireFacet(id, HarnessFacet.skill)
           as SkillHarnessSpec;
 
+  /// The Skill facet behind [destination]; `shared` has no harness facet.
+  SkillHarnessSpec? _skillSpecFor(SkillDestination destination) {
+    final id = destination.harness;
+    return id == null ? null : _skillSpec(id);
+  }
+
   String _root(LifecycleContext context, SkillDestination destination) {
-    final id = switch (destination) {
-      SkillDestination.claude => HarnessId.claude,
-      SkillDestination.codex => HarnessId.codex,
-      SkillDestination.pi => HarnessId.pi,
-      SkillDestination.shared ||
-      SkillDestination.antigravity => HarnessId.antigravity,
-    };
-    final userScope = context.scope == LifecycleScope.user;
-    final root = destination == SkillDestination.shared
+    final spec = _skillSpecFor(destination);
+    final root = spec == null
         ? context.sharedSkillsRoot()
-        : _skillSpec(id).root(context, userScope: userScope);
+        : spec.root(
+            context,
+            userScope: context.scope == LifecycleScope.user,
+          );
     return state.io.fs.path.normalize(root);
   }
 
@@ -2011,13 +2016,7 @@ interface class SkillLifecycleService implements LifecycleResource {
       state.io.fs.path.normalize(
         state.io.fs.path.join(
           boundary,
-          switch (destination) {
-            SkillDestination.claude => '.claude',
-            SkillDestination.codex => '.codex',
-            SkillDestination.pi => '.pi',
-            SkillDestination.shared || SkillDestination.antigravity =>
-              '.agents',
-          },
+          _skillSpecFor(destination)?.projectSkillsDirectory ?? '.agents',
           'skills',
         ),
       );
@@ -2040,24 +2039,13 @@ interface class SkillLifecycleService implements LifecycleResource {
         throw MambaException('Skill ancestry exceeds 64 roots.', exitCode: 3);
       }
     }
-    final home = context.requireHome();
-    roots.add(switch (destination) {
-      SkillDestination.claude => state.io.fs.path.normalize(
-        state.io.fs.path.join(context.claudeConfigRoot(), 'skills'),
+    final spec = _skillSpecFor(destination);
+    roots.add(
+      state.io.fs.path.normalize(
+        spec?.userSkillsRoot(context) ??
+            state.io.fs.path.join(context.requireHome(), '.agents', 'skills'),
       ),
-      SkillDestination.codex => state.io.fs.path.normalize(
-        state.io.fs.path.join(context.codexRoot(), 'skills'),
-      ),
-      SkillDestination.shared => state.io.fs.path.normalize(
-        state.io.fs.path.join(home, '.agents', 'skills'),
-      ),
-      SkillDestination.pi => state.io.fs.path.normalize(
-        state.io.fs.path.join(context.piAgentRoot(), 'skills'),
-      ),
-      SkillDestination.antigravity => state.io.fs.path.normalize(
-        state.io.fs.path.join(context.geminiConfigRoot(), 'skills'),
-      ),
-    });
+    );
     return roots;
   }
 
@@ -2071,9 +2059,7 @@ interface class SkillLifecycleService implements LifecycleResource {
       );
     }
     return <String>{
-      if (destination == SkillDestination.claude) 'claude',
-      if (destination == SkillDestination.codex) 'codex',
-      if (destination == SkillDestination.pi) 'pi',
+      ?destination.harness?.wireName,
       for (final harness in requested) harness.name,
     }.toList()..sort();
   }

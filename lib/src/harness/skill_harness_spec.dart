@@ -27,6 +27,16 @@ abstract interface class SkillHarnessSpec implements HarnessFacetSpec {
   /// CLI executable names probed on `PATH` when no Skill directory exists.
   List<String> get detectionExecutables;
 
+  /// Directory name below each project boundary that holds this harness's
+  /// Skills (for example `.claude` or the shared `.agents`).
+  String get projectSkillsDirectory;
+
+  /// The harness's user-scope Skills root, independent of the active scope.
+  String userSkillsRoot(LifecycleContext context);
+
+  /// Scopes in which canonical installs expose Skills through native links.
+  Set<LifecycleScope> get canonicalExposureScopes;
+
   String root(LifecycleContext context, {required bool userScope});
 
   List<String> discoveryRoots(LifecycleContext context);
@@ -46,6 +56,8 @@ final class SkillHarnessFacet implements SkillHarnessSpec {
     this.unifiesSharedProjectRoot = false,
     this.additionalFields = const <NativeFieldSpec>[],
     this.detectionExecutables = const <String>[],
+    required this.projectSkillsDirectory,
+    this.canonicalExposureScopes = const <LifecycleScope>{},
   });
 
   @override
@@ -77,6 +89,12 @@ final class SkillHarnessFacet implements SkillHarnessSpec {
 
   @override
   final List<String> detectionExecutables;
+
+  @override
+  final String projectSkillsDirectory;
+
+  @override
+  final Set<LifecycleScope> canonicalExposureScopes;
 
   static const _license = NativeFieldSpec(
     name: 'license',
@@ -110,14 +128,16 @@ final class SkillHarnessFacet implements SkillHarnessSpec {
     description: 'Complete denied tool list.',
   );
 
+  /// The user-scope Skills root for [root]; always user-pinned so discovery
+  /// and visibility queries work in either active scope.
   String _rootFor(SkillUserRoot root, LifecycleContext context) {
-    final p = context.fs.path;
+    final path = context.fs.path;
     return switch (root) {
-      SkillUserRoot.claude => context.claudeSkillsRoot(),
-      SkillUserRoot.codex => context.codexSkillsRoot(),
-      SkillUserRoot.pi => context.piSkillsRoot(),
-      SkillUserRoot.gemini => p.join(context.geminiRoot(), 'skills'),
-      SkillUserRoot.geminiConfig => p.join(
+      SkillUserRoot.claude => path.join(context.claudeConfigRoot(), 'skills'),
+      SkillUserRoot.codex => path.join(context.codexRoot(), 'skills'),
+      SkillUserRoot.pi => path.join(context.piAgentRoot(), 'skills'),
+      SkillUserRoot.gemini => path.join(context.geminiRoot(), 'skills'),
+      SkillUserRoot.geminiConfig => path.join(
         context.geminiConfigRoot(),
         'skills',
       ),
@@ -125,11 +145,20 @@ final class SkillHarnessFacet implements SkillHarnessSpec {
   }
 
   @override
+  String userSkillsRoot(LifecycleContext context) =>
+      _rootFor(userRoot, context);
+
+  @override
   String root(LifecycleContext context, {required bool userScope}) {
-    if (!userScope && unifiesSharedProjectRoot) {
+    if (userScope) return userSkillsRoot(context);
+    if (unifiesSharedProjectRoot) {
       return context.sharedSkillsRoot();
     }
-    return _rootFor(userRoot, context);
+    return context.fs.path.join(
+      context.projectRoot,
+      projectSkillsDirectory,
+      'skills',
+    );
   }
 
   @override
@@ -180,6 +209,11 @@ const skillHarnessFacets = <HarnessId, SkillHarnessSpec>{
     projectInstallationDestination: 'claude',
     userInstallationDestination: 'claude',
     detectionExecutables: <String>['claude'],
+    projectSkillsDirectory: '.claude',
+    canonicalExposureScopes: <LifecycleScope>{
+      LifecycleScope.project,
+      LifecycleScope.user,
+    },
     additionalFields: <NativeFieldSpec>[
       ..._commonSkillFields,
       SkillHarnessFacet._disallowedTools,
@@ -192,6 +226,7 @@ const skillHarnessFacets = <HarnessId, SkillHarnessSpec>{
     projectInstallationDestination: 'shared',
     userInstallationDestination: 'shared',
     detectionExecutables: <String>['codex'],
+    projectSkillsDirectory: '.codex',
     additionalFields: _commonSkillFields,
   ),
   HarnessId.pi: SkillHarnessFacet(
@@ -201,6 +236,11 @@ const skillHarnessFacets = <HarnessId, SkillHarnessSpec>{
     projectInstallationDestination: 'pi',
     userInstallationDestination: 'pi',
     detectionExecutables: <String>['pi'],
+    projectSkillsDirectory: '.pi',
+    canonicalExposureScopes: <LifecycleScope>{
+      LifecycleScope.project,
+      LifecycleScope.user,
+    },
     additionalFields: _commonSkillFields,
   ),
   HarnessId.antigravity: SkillHarnessFacet(
@@ -210,6 +250,8 @@ const skillHarnessFacets = <HarnessId, SkillHarnessSpec>{
     projectInstallationDestination: 'shared',
     userInstallationDestination: 'antigravity',
     detectionExecutables: <String>['antigravity'],
+    projectSkillsDirectory: '.agents',
+    canonicalExposureScopes: <LifecycleScope>{LifecycleScope.user},
     userDiscoveryRoots: <SkillUserRoot>[
       SkillUserRoot.geminiConfig,
       SkillUserRoot.gemini,
