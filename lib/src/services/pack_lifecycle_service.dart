@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
@@ -257,7 +258,8 @@ interface class PackLifecycleService {
       _releaseResolver ?? const GithubReleaseResolver();
 
   Future<PackOperationResult> execute(PackLifecycleRequest request) async {
-    final result = await _execute(request);
+    var result = await _execute(request);
+    result = await _registerAdHocPack(request, result);
     if (request.operation != PackOperation.install ||
         !request.interactive ||
         request.yes ||
@@ -360,7 +362,7 @@ interface class PackLifecycleService {
     if (request.operation == PackOperation.configValidate) {
       return _validateConfiguration(request, configuration);
     }
-    final pack = configuration.findPack(request.pack!);
+    final pack = _resolvePack(request.pack!, configuration, context);
     if (pack == null) {
       throw MambaException(
         'No configured pack matches ${request.pack} in ${configuration.configPath}.',
@@ -474,7 +476,7 @@ interface class PackLifecycleService {
     }
     final context = _context(request);
     final configuration = _loadConfiguration(request, context);
-    final pack = configuration.findPack(request.pack!);
+    final pack = _resolvePack(request.pack!, configuration, context);
     if (pack == null) {
       throw MambaException(
         'No configured pack matches ${request.pack} in '
@@ -794,7 +796,7 @@ interface class PackLifecycleService {
 
     final context = _context(request);
     final configuration = _loadConfiguration(request, context);
-    final pack = configuration.findPack(request.pack!)!;
+    final pack = _resolvePack(request.pack!, configuration, context)!;
     if (!request.dryRun &&
         request.operation == PackOperation.update &&
         request.savePolicy &&
@@ -966,7 +968,7 @@ interface class PackLifecycleService {
       if (pending.isNotEmpty) {
         final context = _context(request);
         final configuration = _loadConfiguration(request, context);
-        final pack = configuration.findPack(request.pack!)!;
+        final pack = _resolvePack(request.pack!, configuration, context)!;
         final plans = [
           ...completed.map((entry) => entry.result.plan),
           ...pending.map((entry) => entry.plan),
@@ -1042,7 +1044,7 @@ interface class PackLifecycleService {
 
     final context = _context(request);
     final configuration = _loadConfiguration(request, context);
-    final pack = configuration.findPack(request.pack!);
+    final pack = _resolvePack(request.pack!, configuration, context);
     if (pack == null) {
       throw MambaException(
         'No configured pack matches ${request.pack} in ${configuration.configPath}.',
@@ -1473,7 +1475,7 @@ interface class PackLifecycleService {
       configPath: request.configPath,
       scope: request.scope,
     );
-    final pack = configuration.findPack(request.pack);
+    final pack = _resolvePack(request.pack, configuration, context);
     if (pack == null) {
       throw MambaException(
         'No configured pack matches ${request.pack} in '
@@ -1582,7 +1584,7 @@ interface class PackLifecycleService {
       configPath: request.configPath,
       scope: request.scope,
     );
-    final pack = configuration.findPack(request.pack);
+    final pack = _resolvePack(request.pack, configuration, context);
     if (pack == null) {
       throw MambaException(
         'No configured pack matches ${request.pack} in '
@@ -1782,7 +1784,12 @@ interface class PackLifecycleService {
       final declinedGroups = request.only.isEmpty
           ? _declinedGroups(context, pack.key, request.resourceType)
           : const <String>{};
-      final effectiveInstall = await _effectiveInstall(request, context);
+      final effectiveInstall = await _effectiveInstall(
+        request,
+        context,
+        configuration,
+        pack,
+      );
       final targetSetting = effectiveInstall.settings.singleWhere(
         (setting) => setting.key == EligiblePreference.installTargets.wireName,
       );
@@ -5158,8 +5165,9 @@ interface class PackLifecycleService {
   }
 
   String _catalogPath(AcquisitionWorkspace workspace, String relative) {
-    if (relative == '.' ||
-        relative.startsWith('../') ||
+    if (relative == '.') return workspace.selectedRoot;
+    if (relative.startsWith('../') ||
+        relative == '..' ||
         p.posix.isAbsolute(relative)) {
       throw MambaException(
         'Catalog path escapes the package: $relative',
@@ -5194,6 +5202,160 @@ interface class PackLifecycleService {
       }
     }
     return path;
+  }
+
+  /// Resolves the pack positional to a configured pack or an ad-hoc local
+  /// directory. An ad-hoc directory is synthesized into a local-track pack
+  /// definition so single-resource installs need no manifest. When the
+  /// directory is already declared by a configured pack, that pack wins so a
+  /// path positional and its registered key share one definition.
+  PackDefinition? _resolvePack(
+    String key,
+    PackConfiguration configuration,
+    LifecycleContext context,
+  ) {
+    final configured = configuration.findPack(key);
+    if (configured != null) return configured;
+    final adHoc = _adHocPack(key, context);
+    if (adHoc == null) return null;
+    final source = adHoc.source as LocalPackSource;
+    for (final pack in configuration.packs) {
+      if (pack.source is LocalPackSource &&
+          _fileSystem.path.equals(
+            (pack.source as LocalPackSource).path,
+            source.path,
+          )) {
+        return pack;
+      }
+    }
+    return adHoc;
+  }
+
+  /// The synthesized definition of an ad-hoc local pack source, or null when
+  /// [source] is not an existing directory.
+  PackDefinition? _adHocPack(String source, LifecycleContext context) {
+    final candidate = _fileSystem.path.isAbsolute(source)
+        ? source
+        : _fileSystem.path.join(context.cwd, source);
+    final normalized = _fileSystem.path.normalize(candidate);
+    if (_fileSystem.typeSync(normalized) != FileSystemEntityType.directory) {
+      return null;
+    }
+    return PackDefinition(
+      key: _adHocPackKey(normalized),
+      source: LocalPackSource(path: normalized),
+      install: const PackInstall(targets: <String>[]),
+      update: const PackUpdate(track: LocalTrack()),
+      resources: PackResources.empty,
+      discovery: const PackDiscovery(
+        skillsDirectory: '.',
+        agentsDirectory: 'agents',
+        promptsDirectory: 'prompts',
+      ),
+    );
+  }
+
+  /// The deterministic pack key of an ad-hoc local source. The same path
+  /// always resolves to the same key, so later pack operations on the same
+  /// path find the recorded installations.
+  static String _adHocPackKey(String path) =>
+      'adhoc-${sha256.convert(utf8.encode(path)).toString().substring(0, 16)}';
+
+  /// Registers a successfully installed ad-hoc pack in the scope's
+  /// configuration so later pack operations can manage it. Registration is
+  /// skipped when the source is already declared by another configured pack
+  /// or when the pack key is already present. Failures surface as warnings;
+  /// the installation itself already succeeded.
+  Future<PackOperationResult> _registerAdHocPack(
+    PackLifecycleRequest request,
+    PackOperationResult result,
+  ) async {
+    if (request.operation != PackOperation.install ||
+        request.dryRun ||
+        !const {'completed', 'no-op', 'installed'}.contains(result.outcome) ||
+        result.resources.any(
+          (resource) =>
+              resource.disposition == PackDisposition.failed ||
+              resource.disposition == PackDisposition.notAttempted,
+        )) {
+      return result;
+    }
+    final key = request.pack;
+    if (key == null) return result;
+    try {
+      final context = _context(request);
+      final configuration = _loadConfiguration(request, context);
+      if (configuration.findPack(key) != null) return result;
+      final pack = _adHocPack(key, context);
+      if (pack == null || configuration.findPack(pack.key) != null) {
+        return result;
+      }
+      final source = pack.source as LocalPackSource;
+      final configPath = configuration.configPath;
+      final configDirectory = _fileSystem.path.dirname(configPath);
+      for (final declared in configuration.packs) {
+        if (declared.source is LocalPackSource &&
+            _fileSystem.path.equals(
+              (declared.source as LocalPackSource).path,
+              source.path,
+            )) {
+          return result;
+        }
+      }
+      final storedPath = _fileSystem.path.isWithin(configDirectory, source.path)
+          ? _fileSystem.path.relative(source.path, from: configDirectory)
+          : source.path;
+      final file = _fileSystem.file(configPath);
+      final existing = file.existsSync() ? await file.readAsString() : '';
+      final header = existing.trim().isEmpty ? 'schema_version = 1\n\n' : '';
+      final block = StringBuffer()
+        ..writeln(
+          existing.isNotEmpty && !existing.endsWith('\n') ? '\n' : '',
+        )
+        ..writeln('[packs.${jsonEncode(pack.key)}.source]')
+        ..writeln('kind = "local"')
+        ..writeln('path = ${jsonEncode(storedPath)}')
+        ..writeln()
+        ..writeln('[packs.${jsonEncode(pack.key)}.discovery]')
+        ..writeln(
+          'skills_directory = ${jsonEncode(pack.discovery.skillsDirectory)}',
+        )
+        ..writeln(
+          'agents_directory = ${jsonEncode(pack.discovery.agentsDirectory)}',
+        )
+        ..writeln(
+          'prompts_directory = ${jsonEncode(pack.discovery.promptsDirectory)}',
+        );
+      await _fileSystem.directory(configDirectory).create(recursive: true);
+      await file.writeAsString('$header$existing${block.toString()}');
+      // The generated block must keep the file a valid configuration.
+      _loadPackConfiguration(
+        context: context,
+        environment: request.environment,
+        configPath: request.configPath,
+        scope: request.scope,
+      );
+      return result;
+    } on Exception catch (error) {
+      return PackOperationResult(
+        operation: result.operation,
+        outcome: result.outcome,
+        context: result.context,
+        source: result.source,
+        resources: result.resources,
+        warnings: [
+          ...result.warnings,
+          PackWarning(
+            id: 'pack-registration-failed',
+            message:
+                'Installation succeeded, but the pack was not registered in '
+                'the configuration: $error',
+          ),
+        ],
+        dryRun: result.dryRun,
+        plan: result.plan,
+      );
+    }
   }
 
   PackConfiguration _loadConfiguration(
@@ -5350,6 +5512,8 @@ interface class PackLifecycleService {
   Future<ConfigurationWorkflowResult> _effectiveInstall(
     PackLifecycleRequest request,
     LifecycleContext context,
+    PackConfiguration configuration,
+    PackDefinition pack,
   ) =>
       ConfigurationWorkflowService(
         fileSystem: _fileSystem,
@@ -5365,7 +5529,9 @@ interface class PackLifecycleService {
           projectRoot: context.projectRoot,
           home: context.home,
           configPath: request.configPath,
-          packKey: request.pack,
+          // An ad-hoc pack has no configured install overrides until its
+          // registration is written after the installation.
+          packKey: configuration.findPack(pack.key) == null ? null : pack.key,
           explicitTargets: [if (request.target != null) request.target!],
           explicitMethod: request.operation == PackOperation.install
               ? request.method

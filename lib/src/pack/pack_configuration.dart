@@ -363,8 +363,14 @@ final class PackConfiguration {
       }
     }
 
+    // An absent configuration file is an empty configuration: pack
+    // operations must work without a manifest, and ad-hoc pack sources are
+    // registered into the file after a successful installation.
+    final source = fs.file(configPath).existsSync()
+        ? _readConfig(fs, configPath)
+        : 'schema_version = 1\n';
     return _parse(
-      _readConfig(fs, configPath),
+      source,
       configPath: configPath,
       scope: scope,
       inheritedPreferences: inherited,
