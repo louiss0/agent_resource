@@ -65,7 +65,8 @@ local-track update semantics and whole-directory Skill discovery, and a
 successful install registers the pack in the
 scope's `agent-resources.toml` so `pack update`, `pack remove`, and later
 operations resolve the same records by path or by the generated
-`adhoc-…` key.
+`adhoc-…` key. `--only` requires exactly one `--type` selection, so a
+Skill filter reads `--type skill --only <name>`.
 
 A source can also be a configured pack backed by Git, a GitHub
 `owner/repo` locator, a direct download, or an archive; the pack manifest

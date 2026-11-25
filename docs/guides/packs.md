@@ -15,18 +15,19 @@ agent-resource pack validate <pack> [--type skill|agent|prompt] [--only <name> .
 agent-resource pack discover <pack> [--type skill|agent|prompt] [--target claude|codex|pi]
 agent-resource pack install <pack> [--type skill|agent|prompt] [--only <name> ...] [--prompt-target pi ...]
 agent-resource pack update <pack> [--type skill|agent] [--only <name> ...]
-agent-resource pack migrate <pack> --only <name> [--dry-run]
-agent-resource pack remove <pack> --only <name> [--only <name> ...]
-agent-resource pack source associate <pack> --only <name> [--only <name> ...]
+agent-resource pack migrate <pack> --type skill --only <name> [--dry-run]
+agent-resource pack remove <pack> --type skill|agent --only <name> [--only <name> ...]
+agent-resource pack source associate <pack> --type skill|agent --only <name> [--only <name> ...]
 agent-resource pack source change <pack> --to <configured-pack>
-agent-resource pack rollback <pack> --only <name> --snapshot <recorded-ref>
+agent-resource pack rollback <pack> --type skill|agent --only <name> --snapshot <recorded-ref>
 agent-resource pack cleanup <pack> [--only <name> ...]
 ```
 
 Canonical operations default to the Skill and Agent types; `--type prompt`
 applies to `pack validate`, `pack discover`, and `pack install`. `--only`
-uses native names, not catalog IDs or installation IDs. Unknown names and
-cross-type ambiguous selections are rejected before publication.
+requires exactly one `--type` selection and uses native names, not catalog
+IDs or installation IDs. Unknown names and ambiguous selections are
+rejected before publication.
 
 `pack discover` is read-only: it reports the configured pack's candidates
 and per-consumer Prompt views — including each Skill candidate's

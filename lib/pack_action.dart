@@ -161,17 +161,18 @@ final class PackActionCommand extends Command {
   static final _only = RepeatableStringOption(
     'only',
     regex: RegExp(r'^\s*\S[\s\S]*$'),
-    description: 'Filter by native item name.',
+    description: 'Filter by native item name; requires exactly one --type.',
   );
   static final _requiredOnly = RepeatableStringOption.required(
     'only',
     regex: RegExp(r'^\s*\S[\s\S]*$'),
-    description: 'Filter by native item name.',
+    description: 'Filter by native item name; requires exactly one --type.',
   );
   static final _rollbackOnly = RepeatableStringOption.required(
     'only',
     regex: RegExp(r'^\s*\S[\s\S]*$'),
-    description: 'Select exactly one native item.',
+    description:
+        'Select exactly one native item; requires exactly one --type.',
   );
   static final _type = RepeatableChoiceOption(
     'type',
@@ -334,6 +335,15 @@ final class PackActionCommand extends Command {
       PackOperation.sourceAssociate => valueOf(_requiredOnly),
       _ => valueOf(_only) ?? const <String>[],
     };
+    if (_canonical && only.isNotEmpty) {
+      final selectedTypes = valueOf(_type);
+      if (selectedTypes == null || selectedTypes.length != 1) {
+        throw MambaException(
+          '--only requires exactly one --type selection.',
+          exitCode: 4,
+        );
+      }
+    }
     final result = await _service.execute(
       PackLifecycleRequest(
         operation: _operation,

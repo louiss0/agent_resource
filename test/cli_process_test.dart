@@ -496,6 +496,8 @@ track = { kind = "local" }
             'install',
             'local/demo',
             ...context,
+            '--type',
+            'skill',
             '--only',
             'missing',
             '--yes',

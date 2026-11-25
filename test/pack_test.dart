@@ -109,13 +109,15 @@ void main() {
       ]) {
         group(operation, () {
           test(
-            'passes both types by default and preserves item filter',
+            'passes the selected type and preserves the item filter',
             () async {
               final service = RecordingPackService();
               await createExecutor(packLifecycle: service).fake().execute([
                 'pack',
                 operation,
                 'owner/repo',
+                '--type',
+                'skill',
                 '--only',
                 'reviewer',
                 if (operation == 'rollback') ...['--snapshot', 'snapshot-ref'],
@@ -123,12 +125,35 @@ void main() {
               ]);
               expect(service.requests.single.resourceTypes, [
                 PackResourceType.skill,
-                PackResourceType.agent,
               ]);
               expect(service.requests.single.only, ['reviewer']);
               expect(service.requests.single.includeNew, isFalse);
             },
           );
+          if (operation != 'rollback') {
+            test('rejects --only without a --type selection', () async {
+              final service = RecordingPackService();
+              final result = await createExecutor(
+                packLifecycle: service,
+              ).fake().execute([
+                'pack',
+                operation,
+                'owner/repo',
+                '--only',
+                'reviewer',
+                if (operation != 'validate') '--yes',
+              ]);
+              expect(
+                result,
+                isA<MambaFailureResult>().having(
+                  (value) => value.message,
+                  'message',
+                  contains('--only requires exactly one --type selection.'),
+                ),
+              );
+              expect(service.requests, isEmpty);
+            });
+          }
         });
       }
       group('update', () {
@@ -253,13 +278,14 @@ void main() {
                 if (operation == 'change') ...['--to', 'owner/other'],
                 '--type',
                 'skill',
-                '--type',
-                'agent',
+                if (operation != 'associate') ...['--type', 'agent'],
               ]);
-              expect(service.requests.single.resourceTypes, [
-                PackResourceType.skill,
-                PackResourceType.agent,
-              ]);
+              expect(
+                service.requests.single.resourceTypes,
+                operation == 'associate'
+                    ? [PackResourceType.skill]
+                    : [PackResourceType.skill, PackResourceType.agent],
+              );
             });
           });
         }
@@ -271,8 +297,6 @@ void main() {
             'pack',
             'install',
             'owner/repo',
-            '--only',
-            'reviewer',
             '--yes',
           ]);
           expect(service.requests.single.resourceTypes, [
@@ -479,9 +503,11 @@ track = { kind = "local" }
           expect(projectFileExists('.claude/agents/writer.md'), isTrue);
         });
 
-        test('routes a native name to its source type', () async {
+        test('routes a native name to its declared type', () async {
           final envelope = await runSuccessfully([
             ...invocation('install'),
+            '--type',
+            'agent',
             '--only',
             'writer',
           ]);
@@ -549,19 +575,26 @@ profile = "claude"
           expect(projectFileExists('.agents/skills/unknown/SKILL.md'), isFalse);
         });
 
-        test('removes selected names from both types', () async {
+        test('removes selected names once per declared type', () async {
           await runSuccessfully(invocation('install'));
 
-          final envelope = await runSuccessfully([
+          final skillsEnvelope = await runSuccessfully([
             ...invocation('remove'),
+            '--type',
+            'skill',
             '--only',
             'reviewer',
+          ]);
+          final agentsEnvelope = await runSuccessfully([
+            ...invocation('remove'),
+            '--type',
+            'agent',
             '--only',
             'writer',
           ]);
 
-          expect(envelope['operation'], 'pack.remove');
-          expect(envelope['resources'], hasLength(2));
+          expect(skillsEnvelope['operation'], 'pack.remove');
+          expect(agentsEnvelope['operation'], 'pack.remove');
           expect(
             projectFileExists('.agents/skills/reviewer/SKILL.md'),
             isFalse,
@@ -569,7 +602,7 @@ profile = "claude"
           expect(projectFileExists('.claude/agents/writer.md'), isFalse);
         });
 
-        test('rejects an ambiguous name before removing either type', () async {
+        test('rejects an untyped selection across both types', () async {
           agentFile.writeAsStringSync('''
 ---
 name: reviewer
@@ -588,7 +621,7 @@ Review changes.
             isA<MambaFailureResult>().having(
               (value) => value.message,
               'message',
-              contains('Ambiguous native name(s) across selected types'),
+              contains('--only requires exactly one --type selection.'),
             ),
           );
           expect(projectFileExists('.agents/skills/reviewer/SKILL.md'), isTrue);
