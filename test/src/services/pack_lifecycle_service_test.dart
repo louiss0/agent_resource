@@ -961,7 +961,7 @@ description: Writes docs.
     );
 
     test(
-      'interactive Skill pack offers global with detected defaults',
+      'interactive Skill pack offers shared with detected defaults',
       () async {
         final config = fs.file(
           fs.path.join(project.path, 'agent-resources.toml'),
@@ -983,7 +983,7 @@ description: Writes docs.
             multiChoice: (label, choices, [defaults]) async {
               seenChoices = choices;
               seenDefaults = defaults;
-              return [choices.indexOf('global (.agents/skills)')];
+              return [choices.indexOf('shared (.agents/skills)')];
             },
           ),
         );
@@ -1002,7 +1002,7 @@ description: Writes docs.
           ),
         );
         expect(seenChoices, isNotNull);
-        expect(seenChoices!.last, 'global (.agents/skills)');
+        expect(seenChoices!.last, 'shared (.agents/skills)');
         expect(
           seenDefaults,
           containsAll(<int>[seenChoices!.indexOf('claude'), seenChoices!.indexOf('pi')]),
@@ -1012,7 +1012,7 @@ description: Writes docs.
     );
 
     test(
-      'interactive Skill pack drops shared-root harnesses beside global',
+      'interactive Skill pack drops shared-root harnesses beside shared',
       () async {
         final config = fs.file(
           fs.path.join(project.path, 'agent-resources.toml'),
@@ -1025,7 +1025,7 @@ description: Writes docs.
           prompts: PackPrompts(
             multiChoice: (label, choices, [defaults]) async => [
               choices.indexOf('codex'),
-              choices.indexOf('global (.agents/skills)'),
+              choices.indexOf('shared (.agents/skills)'),
             ],
           ),
         );
@@ -2964,6 +2964,119 @@ description: Writes docs.
         (explicit.source['prunedSnapshotRefs']! as List<Object?>),
         contains(edited['ref']),
       );
+    });
+
+    group('admission selection', () {
+      void addBrokenSkill() {
+        fs
+            .file(fs.path.join(source.path, 'agent-resources.toml'))
+            .writeAsStringSync('''
+schema_version = 1
+[[catalog.skills]]
+path = "skills/reviewer"
+[[catalog.skills]]
+path = "skills/broken"
+[[catalog.agents]]
+path = "agents/reviewer.md"
+profile = "claude"
+''');
+        final broken = fs.directory(
+          fs.path.join(source.path, 'skills', 'broken'),
+        )..createSync(recursive: true);
+        fs
+            .file(fs.path.join(broken.path, 'SKILL.md'))
+            .writeAsStringSync('''---
+name: broken
+description: Broken skill.
+---
+Body.
+''');
+        fs
+            .file(fs.path.join(broken.path, 'template.sh'))
+            .writeAsStringSync('#!/bin/sh\n');
+      }
+
+      test('an unselected admission failure does not block install', () async {
+        addBrokenSkill();
+        final result = await PackLifecycleService(fileSystem: fs).execute(
+          request(
+            PackOperation.install,
+            PackResourceType.skill,
+            only: ['reviewer'],
+          ),
+        );
+        expect(result.outcome, isNot('failed'));
+        expect(
+          fs
+              .file(
+                fs.path.join(
+                  project.path,
+                  '.agents',
+                  'skills',
+                  'reviewer',
+                  'SKILL.md',
+                ),
+              )
+              .existsSync(),
+          isTrue,
+        );
+      });
+
+      test('a selected admission failure is reported', () async {
+        addBrokenSkill();
+        await expectLater(
+          PackLifecycleService(fileSystem: fs).execute(
+            request(
+              PackOperation.install,
+              PackResourceType.skill,
+              only: ['broken'],
+            ),
+          ),
+          throwsA(
+            isA<MambaException>().having(
+              (error) => error.message,
+              'message',
+              contains('loose Skill root file'),
+            ),
+          ),
+        );
+      });
+    });
+
+    group('ad-hoc remote sources', () {
+      test('owner/repository resolves past pack lookup to acquisition', () async {
+        final remote = PackLifecycleRequest(
+          operation: PackOperation.install,
+          resourceType: PackResourceType.skill,
+          resourceTypes: const [],
+          pack: 'owner/repo',
+          processWorkingDirectory: sandbox.path,
+          environment: {
+            'HOME': home.path,
+            'USERPROFILE': home.path,
+            'APPDATA': fs.path.join(home.path, 'AppData', 'Roaming'),
+            'LOCALAPPDATA': fs.path.join(home.path, 'AppData', 'Local'),
+          },
+          scope: LifecycleScope.project,
+          cwd: project.path,
+          projectRoot: project.path,
+          home: home.path,
+          method: 'copy',
+          target: 'codex',
+          dryRun: false,
+          yes: true,
+        );
+        await expectLater(
+          PackLifecycleService(fileSystem: fs).execute(remote),
+          throwsA(
+            isA<MambaException>().having(
+              (error) => error.message,
+              'message',
+              isNot(contains('No configured pack or source matches')),
+            ),
+          ),
+        );
+      });
     });
   });
 

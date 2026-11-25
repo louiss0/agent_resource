@@ -407,7 +407,7 @@ track = { kind = "local" }
           ).fake().execute([
             'pack',
             'install',
-            'local/demo',
+            'missing-pack',
             '--type',
             'skill',
             '--scope',
@@ -425,7 +425,7 @@ track = { kind = "local" }
             isA<MambaFailureResult>().having(
               (value) => value.message,
               'message',
-              contains('No configured pack or local directory matches'),
+              contains('No configured pack or source matches'),
             ),
           );
           expect(fs.file('/project/agent-resources.toml').existsSync(), isFalse);

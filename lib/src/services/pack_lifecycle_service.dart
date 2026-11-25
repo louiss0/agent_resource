@@ -369,7 +369,7 @@ interface class PackLifecycleService {
     final pack = _resolvePack(request.pack!, configuration, context);
     if (pack == null) {
       throw MambaException(
-        'No configured pack or local directory matches ${request.pack} in ${configuration.configPath}.',
+        'No configured pack or source matches ${request.pack} in ${configuration.configPath}.',
         exitCode: PackProcessStatus.invalidInput.code,
       );
     }
@@ -483,7 +483,7 @@ interface class PackLifecycleService {
     final pack = _resolvePack(request.pack!, configuration, context);
     if (pack == null) {
       throw MambaException(
-        'No configured pack or local directory matches ${request.pack} in ${configuration.configPath}.',
+        'No configured pack or source matches ${request.pack} in ${configuration.configPath}.',
         exitCode: PackProcessStatus.invalidInput.code,
       );
     }
@@ -1050,7 +1050,7 @@ interface class PackLifecycleService {
     final pack = _resolvePack(request.pack!, configuration, context);
     if (pack == null) {
       throw MambaException(
-        'No configured pack or local directory matches ${request.pack} in ${configuration.configPath}.',
+        'No configured pack or source matches ${request.pack} in ${configuration.configPath}.',
         exitCode: PackProcessStatus.invalidInput.code,
       );
     }
@@ -1481,7 +1481,7 @@ interface class PackLifecycleService {
     final pack = _resolvePack(request.pack, configuration, context);
     if (pack == null) {
       throw MambaException(
-        'No configured pack or local directory matches ${request.pack} in ${configuration.configPath}.',
+        'No configured pack or source matches ${request.pack} in ${configuration.configPath}.',
         exitCode: PackProcessStatus.invalidInput.code,
       );
     }
@@ -1589,7 +1589,7 @@ interface class PackLifecycleService {
     final pack = _resolvePack(request.pack, configuration, context);
     if (pack == null) {
       throw MambaException(
-        'No configured pack or local directory matches ${request.pack} in ${configuration.configPath}.',
+        'No configured pack or source matches ${request.pack} in ${configuration.configPath}.',
         exitCode: PackProcessStatus.invalidInput.code,
       );
     }
@@ -1871,6 +1871,15 @@ interface class PackLifecycleService {
               message:
                   'Skill group ${candidate.discoveryGroup} was not selected; its resources were skipped.',
             ),
+          );
+        }
+      }
+      for (final candidate in selected) {
+        final admissionError = candidate.admissionError;
+        if (admissionError != null) {
+          throw MambaException(
+            admissionError,
+            exitCode: PackProcessStatus.invalidInput.code,
           );
         }
       }
@@ -3336,6 +3345,13 @@ interface class PackLifecycleService {
           exitCode: PackProcessStatus.invalidInput.code,
         );
       }
+      final admissionError = candidate.admissionError;
+      if (admissionError != null) {
+        throw MambaException(
+          admissionError,
+          exitCode: PackProcessStatus.invalidInput.code,
+        );
+      }
       final oldRoute = selected.first.installationRoute!;
       final targets =
           (request.target == null
@@ -3956,9 +3972,56 @@ interface class PackLifecycleService {
           ),
       ];
     }
-    final relativeRoot = _isSkillFamily(type)
-        ? pack.discovery.skillsDirectory
-        : pack.discovery.agentsDirectory;
+    if (_isSkillFamily(type)) {
+      // A root-level discovery (`.`) also probes the conventional `skills/`
+      // directory when the source root itself yields no Skill.
+      final directories = pack.discovery.skillsDirectory == '.'
+          ? const <String>['.', 'skills']
+          : <String>[pack.discovery.skillsDirectory];
+      for (var index = 0; index < directories.length; index++) {
+        final relativeRoot = directories[index];
+        final root = _validationSourcePath(workspace, relativeRoot);
+        final rootType = skillEntityType(
+          root,
+          followLinks: false,
+          fs: _fileSystem,
+        );
+        if (rootType == FileSystemEntityType.notFound) continue;
+        if (rootType != FileSystemEntityType.directory) {
+          if (index == 0) {
+            throw MambaException(
+              'Pack discovery root must be a real directory: '
+              '${ValidationDiagnostics.escape(relativeRoot)}.',
+              exitCode: PackProcessStatus.invalidInput.code,
+            );
+          }
+          continue;
+        }
+        final offerings = await discoverSkillSource(
+          root: root,
+          relativeRoot: relativeRoot,
+          refuseLinkedEntries: true,
+          subject: 'Pack',
+          budgetExitCode: PackProcessStatus.invalidInput.code,
+          linkExitCode: PackProcessStatus.invalidInput.code,
+          fileSystem: _fileSystem,
+        );
+        if (offerings.isEmpty) continue;
+        return [
+          for (final offering in offerings)
+            _PackValidationCandidate(
+              type: type,
+              relativePath: offering.path,
+              path: _validationSourcePath(workspace, offering.path),
+              profile: null,
+              discoveryRoot: offering.discoveryRoot,
+              discoveryGroup: offering.discoveryGroup,
+            ),
+        ];
+      }
+      return const [];
+    }
+    final relativeRoot = pack.discovery.agentsDirectory;
     final root = _validationSourcePath(workspace, relativeRoot);
     final rootType = skillEntityType(root, followLinks: false, fs: _fileSystem);
     if (rootType == FileSystemEntityType.notFound) return const [];
@@ -3968,28 +4031,6 @@ interface class PackLifecycleService {
         '${ValidationDiagnostics.escape(relativeRoot)}.',
         exitCode: PackProcessStatus.invalidInput.code,
       );
-    }
-    if (_isSkillFamily(type)) {
-      final offerings = await discoverSkillSource(
-        root: root,
-        relativeRoot: relativeRoot,
-        refuseLinkedEntries: true,
-        subject: 'Pack',
-        budgetExitCode: PackProcessStatus.invalidInput.code,
-        linkExitCode: PackProcessStatus.invalidInput.code,
-        fileSystem: _fileSystem,
-      );
-      return [
-        for (final offering in offerings)
-          _PackValidationCandidate(
-            type: type,
-            relativePath: offering.path,
-            path: _validationSourcePath(workspace, offering.path),
-            profile: null,
-            discoveryRoot: offering.discoveryRoot,
-            discoveryGroup: offering.discoveryGroup,
-          ),
-      ];
     }
     final result = <_PackValidationCandidate>[];
     var entries = 0;
@@ -4320,6 +4361,7 @@ interface class PackLifecycleService {
       var extraFolders = <String>{};
       var candidatePath = path;
       StagedSkill? staged;
+      String? admissionError;
       if (request.resourceType == PackResourceType.skill) {
         final entityType = skillEntityType(
           path,
@@ -4352,7 +4394,14 @@ interface class PackLifecycleService {
             extraFolders,
             requestedFolders: requestedFolders[name] ?? const <String>{},
           );
-          _admission.inspect(candidatePath, approvedExtraFolders: extraFolders);
+          try {
+            _admission.inspect(
+              candidatePath,
+              approvedExtraFolders: extraFolders,
+            );
+          } on MambaException catch (error) {
+            admissionError = error.message;
+          }
         }
         if (staged != null && staged.movedMarkdown.isNotEmpty) {
           warnings?.add(
@@ -4441,6 +4490,7 @@ interface class PackLifecycleService {
           ],
           extraFolders: extraFolders,
           origin: origin,
+          admissionError: admissionError,
           discoveryRoot: discoveryRoot,
           discoveryGroup: discoveryGroup,
         ),
@@ -5212,11 +5262,12 @@ interface class PackLifecycleService {
     return path;
   }
 
-  /// Resolves the pack positional to a configured pack or an ad-hoc local
-  /// directory. An ad-hoc directory is synthesized into a local-track pack
-  /// definition so single-resource installs need no manifest. When the
-  /// directory is already declared by a configured pack, that pack wins so a
-  /// path positional and its registered key share one definition.
+  /// Resolves the pack positional to a configured pack or an ad-hoc source.
+  /// An ad-hoc source — a local directory, a GitHub repository, a Git URL,
+  /// or an HTTPS download — is synthesized into a pack definition so
+  /// single-resource installs need no manifest. When the source is already
+  /// declared by a configured pack, that pack wins so a positional and its
+  /// registered key share one definition.
   PackDefinition? _resolvePack(
     String key,
     PackConfiguration configuration,
@@ -5226,34 +5277,39 @@ interface class PackLifecycleService {
     if (configured != null) return configured;
     final adHoc = _adHocPack(key, context);
     if (adHoc == null) return null;
-    final source = adHoc.source as LocalPackSource;
     for (final pack in configuration.packs) {
-      if (pack.source is LocalPackSource &&
-          _fileSystem.path.equals(
-            (pack.source as LocalPackSource).path,
-            source.path,
-          )) {
-        return pack;
-      }
+      if (_samePackSource(pack.source, adHoc.source)) return pack;
     }
     return adHoc;
   }
 
-  /// The synthesized definition of an ad-hoc local pack source, or null when
-  /// [source] is not an existing directory.
+  /// Whether two pack sources name the same acquisition origin.
+  bool _samePackSource(PackSource first, PackSource second) =>
+      switch ((first, second)) {
+        (LocalPackSource a, LocalPackSource b) => _fileSystem.path.equals(
+          a.path,
+          b.path,
+        ),
+        (GitHubPackSource a, GitHubPackSource b) =>
+          a.host.toLowerCase() == b.host.toLowerCase() &&
+              a.repository.toLowerCase() == b.repository.toLowerCase(),
+        (GitPackSource a, GitPackSource b) => a.url == b.url,
+        (DownloadPackSource a, DownloadPackSource b) => a.url == b.url,
+        _ => false,
+      };
+
+  /// The synthesized definition of an ad-hoc pack source, or null when
+  /// [source] is neither an existing directory nor a supported remote
+  /// locator. Remote classification mirrors the acquisition provider: a
+  /// local directory wins over the `owner/repository` GitHub shorthand.
   PackDefinition? _adHocPack(String source, LifecycleContext context) {
-    final candidate = _fileSystem.path.isAbsolute(source)
-        ? source
-        : _fileSystem.path.join(context.cwd, source);
-    final normalized = _fileSystem.path.normalize(candidate);
-    if (_fileSystem.typeSync(normalized) != FileSystemEntityType.directory) {
-      return null;
-    }
+    final packSource = _adHocSource(source, context);
+    if (packSource == null) return null;
     return PackDefinition(
-      key: _adHocPackKey(normalized),
-      source: LocalPackSource(path: normalized),
+      key: _adHocPackKey(packSource),
+      source: packSource,
       install: const PackInstall(targets: <String>[]),
-      update: const PackUpdate(track: LocalTrack()),
+      update: _adHocTrack(packSource),
       resources: PackResources.empty,
       discovery: const PackDiscovery(
         skillsDirectory: '.',
@@ -5263,11 +5319,102 @@ interface class PackLifecycleService {
     );
   }
 
-  /// The deterministic pack key of an ad-hoc local source. The same path
-  /// always resolves to the same key, so later pack operations on the same
-  /// path find the recorded installations.
-  static String _adHocPackKey(String path) =>
-      'adhoc-${sha256.convert(utf8.encode(path)).toString().substring(0, 16)}';
+  /// The pack source an ad-hoc positional names, or null when it is not an
+  /// existing directory, GitHub repository, Git URL, or HTTPS download.
+  PackSource? _adHocSource(String source, LifecycleContext context) {
+    final candidate = _fileSystem.path.isAbsolute(source)
+        ? source
+        : _fileSystem.path.join(context.cwd, source);
+    final normalized = _fileSystem.path.normalize(candidate);
+    if (_fileSystem.typeSync(normalized) == FileSystemEntityType.directory) {
+      return LocalPackSource(path: normalized);
+    }
+    final shorthand = RegExp(
+      r'^[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*$',
+    ).hasMatch(source);
+    if (shorthand) {
+      return GitHubPackSource(host: 'github.com', repository: source);
+    }
+    if (RegExp(r'^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+:.+$').hasMatch(source)) {
+      return GitPackSource(url: source);
+    }
+    final uri = Uri.tryParse(source);
+    if (uri == null) return null;
+    if (uri.scheme == 'https' && uri.host.toLowerCase() == 'github.com') {
+      final segments = uri.pathSegments
+          .where((part) => part.isNotEmpty)
+          .toList();
+      if (segments.length == 2 &&
+          !uri.path.contains('//') &&
+          !uri.hasQuery &&
+          !uri.hasFragment) {
+        final repository =
+            '${segments[0]}/${segments[1].replaceAll(RegExp(r'\.git$'), '')}';
+        if (_validAdHocRepository(repository)) {
+          return GitHubPackSource(
+            host: 'github.com',
+            repository: repository,
+          );
+        }
+      }
+    }
+    if (uri.scheme == 'git' ||
+        uri.scheme == 'ssh' ||
+        uri.scheme == 'git+https' ||
+        (uri.scheme == 'https' && uri.path.endsWith('.git'))) {
+      return GitPackSource(
+        url: uri.scheme == 'git+https'
+            ? uri.replace(scheme: 'https').toString()
+            : source,
+      );
+    }
+    if (uri.scheme == 'http' || uri.scheme == 'https') {
+      return DownloadPackSource(url: source);
+    }
+    return null;
+  }
+
+  /// Whether [repository] has the `owner/repository` shape a GitHub source
+  /// declaration accepts.
+  static bool _validAdHocRepository(String repository) {
+    final parts = repository.split('/');
+    return parts.length == 2 &&
+        parts.every(
+          (part) =>
+              part.isNotEmpty &&
+              part != '.' &&
+              part != '..' &&
+              RegExp(r'^[A-Za-z0-9_.-]+$').hasMatch(part),
+        );
+  }
+
+  /// The update track an ad-hoc source tracks by default. Git sources follow
+  /// HEAD; downloads re-resolve the locator.
+  PackUpdate _adHocTrack(PackSource source) => switch (source) {
+    GitHubPackSource() || GitPackSource() => const PackUpdate(
+      track: BranchTrack('HEAD'),
+    ),
+    DownloadPackSource() => const PackUpdate(track: DownloadTrack()),
+    _ => const PackUpdate(track: LocalTrack()),
+  };
+
+  /// The deterministic pack key of an ad-hoc source. The same source always
+  /// resolves to the same key, so later pack operations on the same source
+  /// find the recorded installations. A GitHub repository keeps its
+  /// `owner/repository` identity because source declarations must match the
+  /// pack key; other sources hash their canonical locator.
+  static String _adHocPackKey(PackSource source) => switch (source) {
+    GitHubPackSource github =>
+      github.host.toLowerCase() == 'github.com'
+          ? github.repository.toLowerCase()
+          : '${github.host}/${github.repository}'.toLowerCase(),
+    LocalPackSource local => _adHocHash(local.path),
+    GitPackSource git => _adHocHash(git.url),
+    DownloadPackSource download => _adHocHash(download.url),
+  };
+
+  static String _adHocHash(String identity) =>
+      'adhoc-${sha256.convert(utf8.encode(identity)).toString().substring(0, 16)}';
 
   /// Registers a successfully installed ad-hoc pack in the scope's
   /// configuration so later pack operations can manage it. Registration is
@@ -5299,33 +5446,40 @@ interface class PackLifecycleService {
       if (pack == null || configuration.findPack(pack.key) != null) {
         return result;
       }
-      final source = pack.source as LocalPackSource;
+      final source = pack.source;
       final configPath = configuration.configPath;
       final configDirectory = _fileSystem.path.dirname(configPath);
       for (final declared in configuration.packs) {
-        if (declared.source is LocalPackSource &&
-            _fileSystem.path.equals(
-              (declared.source as LocalPackSource).path,
-              source.path,
-            )) {
-          return result;
-        }
+        if (_samePackSource(declared.source, source)) return result;
       }
-      final storedPath = _fileSystem.path.isWithin(configDirectory, source.path)
-          ? _fileSystem.path.relative(source.path, from: configDirectory)
-          : source.path;
+      final storedPath = source is LocalPackSource
+          ? _fileSystem.path.isWithin(configDirectory, source.path)
+                ? _fileSystem.path.relative(source.path, from: configDirectory)
+                : source.path
+          : null;
       final file = _fileSystem.file(configPath);
       final existing = file.existsSync() ? await file.readAsString() : '';
       final header = existing.trim().isEmpty ? 'schema_version = 1\n\n' : '';
+      String table(String section) =>
+          '[packs.${jsonEncode(pack.key)}.$section]';
       final block = StringBuffer()
         ..writeln(
           existing.isNotEmpty && !existing.endsWith('\n') ? '\n' : '',
         )
-        ..writeln('[packs.${jsonEncode(pack.key)}.source]')
-        ..writeln('kind = "local"')
-        ..writeln('path = ${jsonEncode(storedPath)}')
+        ..writeln(table('source'))
+        ..write(switch (source) {
+          LocalPackSource() => 'kind = "local"\n'
+              'path = ${jsonEncode(storedPath)}\n',
+          GitHubPackSource github => 'kind = "github"\n'
+              'host = ${jsonEncode(github.host)}\n'
+              'repository = ${jsonEncode(github.repository)}\n',
+          GitPackSource git => 'kind = "git"\n'
+              'url = ${jsonEncode(git.url)}\n',
+          DownloadPackSource download => 'kind = "download"\n'
+              'url = ${jsonEncode(download.url)}\n',
+        })
         ..writeln()
-        ..writeln('[packs.${jsonEncode(pack.key)}.discovery]')
+        ..writeln(table('discovery'))
         ..writeln(
           'skills_directory = ${jsonEncode(pack.discovery.skillsDirectory)}',
         )
@@ -5335,6 +5489,12 @@ interface class PackLifecycleService {
         ..writeln(
           'prompts_directory = ${jsonEncode(pack.discovery.promptsDirectory)}',
         );
+      if (source is GitHubPackSource || source is GitPackSource) {
+        block
+          ..writeln()
+          ..writeln(table('update'))
+          ..writeln('track = { kind = "branch", name = "HEAD" }');
+      }
       final content = '$header$existing${block.toString()}';
       // The generated block must keep the file a valid configuration before
       // it is written.
@@ -5568,11 +5728,11 @@ interface class PackLifecycleService {
     if (targets.isEmpty && request.interactive && !request.yes) {
       if (detectedTargets.length == 1) return [detectedTargets.single.name];
       final harnesses = _skillHarnessTargetChoices();
-      // `global` is the shared `.agents/` storage destination: it carries no
-      // harness profile, so harnesses that already resolve to that root are
-      // dropped from a combined selection to avoid duplicate entries.
-      const globalLabel = 'global (.agents/skills)';
-      final choices = <String>[...harnesses, globalLabel];
+      // `shared` is the `.agents/` storage destination: it carries no harness
+      // profile, so harnesses that already resolve to that root are dropped
+      // from a combined selection to avoid duplicate entries.
+      const sharedLabel = 'shared (.agents/skills)';
+      final choices = <String>[...harnesses, sharedLabel];
       final resolved = <String>[...harnesses, 'shared'];
       final defaults = <int>[
         for (var index = 0; index < harnesses.length; index++)
@@ -6803,6 +6963,7 @@ final class _PackCandidate {
     required this.digest,
     required this.extraFolders,
     required this.origin,
+    this.admissionError,
     this.discoveryRoot,
     this.discoveryGroup,
     this.historicalInstallation,
@@ -6820,6 +6981,7 @@ final class _PackCandidate {
   final String digest;
   final Set<String> extraFolders;
   final Map<String, Object?> origin;
+  final String? admissionError;
   final String? discoveryRoot;
   final String? discoveryGroup;
   final InstallationRecord? historicalInstallation;

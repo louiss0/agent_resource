@@ -5,6 +5,7 @@ import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
 import '../installation/prompt_source_discovery.dart';
+import '../installation/resource_catalog.dart';
 import '../installation/skill_source_discovery.dart';
 import '../pack/pack_configuration.dart';
 import '../pack/pack_discovery.dart';
@@ -71,41 +72,57 @@ interface class PackDiscoveryService {
       }
       return result;
     }
-    final skillsRoot = _catalogPath(workspace, pack.discovery.skillsDirectory);
-    final skillsRootType = skillEntityType(
-      skillsRoot,
-      followLinks: false,
-      fs: _fileSystem,
-    );
-    if (skillsRootType != FileSystemEntityType.notFound) {
+    // A root-level discovery (`.`) also probes the conventional `skills/`
+    // directory when the source root itself yields no Skill: collection
+    // sources commonly nest Skills below `skills/<group>/<name>/`.
+    final skillsDirectories = pack.discovery.skillsDirectory == '.'
+        ? const <String>['.', 'skills']
+        : <String>[pack.discovery.skillsDirectory];
+    List<SkillOffering>? skillOfferings;
+    for (var index = 0; index < skillsDirectories.length; index++) {
+      final directory = skillsDirectories[index];
+      final skillsRoot = _catalogPath(workspace, directory);
+      final skillsRootType = skillEntityType(
+        skillsRoot,
+        followLinks: false,
+        fs: _fileSystem,
+      );
+      if (skillsRootType == FileSystemEntityType.notFound) continue;
       if (skillsRootType != FileSystemEntityType.directory) {
-        throw MambaException(
-          'Pack discovery root must be a real directory: '
-          '${ValidationDiagnostics.escape(pack.discovery.skillsDirectory)}.',
-          exitCode: 2,
-        );
+        if (index == 0) {
+          throw MambaException(
+            'Pack discovery root must be a real directory: '
+            '${ValidationDiagnostics.escape(directory)}.',
+            exitCode: 2,
+          );
+        }
+        continue;
       }
-      final skillOfferings = await discoverSkillSource(
+      final offerings = await discoverSkillSource(
         root: skillsRoot,
-        relativeRoot: pack.discovery.skillsDirectory,
+        relativeRoot: directory,
         refuseLinkedEntries: true,
         subject: 'Pack',
         budgetExitCode: 2,
         linkExitCode: 2,
         fileSystem: _fileSystem,
       );
-      for (final offering in skillOfferings) {
-        result.add(
-          await _scopeCandidate(
-            kind: PackDiscoveryKind.skill,
-            id: offering.path,
-            path: _catalogPath(workspace, offering.path),
-            target: target,
-            discoveryRoot: offering.discoveryRoot,
-            discoveryGroup: offering.discoveryGroup,
-          ),
-        );
+      if (offerings.isNotEmpty) {
+        skillOfferings = offerings;
+        break;
       }
+    }
+    for (final offering in skillOfferings ?? const <SkillOffering>[]) {
+      result.add(
+        await _scopeCandidate(
+          kind: PackDiscoveryKind.skill,
+          id: offering.path,
+          path: _catalogPath(workspace, offering.path),
+          target: target,
+          discoveryRoot: offering.discoveryRoot,
+          discoveryGroup: offering.discoveryGroup,
+        ),
+      );
     }
     final promptsRoot = _catalogPath(
       workspace,
