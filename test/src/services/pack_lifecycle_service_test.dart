@@ -3044,6 +3044,52 @@ Body.
     });
 
     group('ad-hoc remote sources', () {
+      test('catalog-less Agent discovery resolves --only names', () async {
+        final agentSource = fs.directory(
+          fs.path.join(sandbox.path, 'agent-source'),
+        )..createSync();
+        fs
+            .file(fs.path.join(agentSource.path, 'agents', 'reviewer.md'))
+            .createSync(recursive: true);
+        fs
+            .file(fs.path.join(agentSource.path, 'agents', 'reviewer.md'))
+            .writeAsStringSync('''---
+name: reviewer
+description: Reviews code.
+---
+Review changes.
+''');
+        final remote = PackLifecycleRequest(
+          operation: PackOperation.install,
+          resourceType: PackResourceType.agent,
+          resourceTypes: const [],
+          pack: agentSource.path,
+          processWorkingDirectory: sandbox.path,
+          environment: {
+            'HOME': home.path,
+            'USERPROFILE': home.path,
+            'APPDATA': fs.path.join(home.path, 'AppData', 'Roaming'),
+            'LOCALAPPDATA': fs.path.join(home.path, 'AppData', 'Local'),
+          },
+          scope: LifecycleScope.project,
+          cwd: project.path,
+          projectRoot: project.path,
+          home: home.path,
+          only: const ['reviewer'],
+          target: 'claude',
+          dryRun: false,
+          yes: true,
+        );
+        final result = await PackLifecycleService(
+          fileSystem: fs,
+        ).execute(remote);
+        expect(result.outcome, isNot('failed'));
+        expect(
+          result.resources.single.name,
+          'reviewer',
+        );
+      });
+
       test('owner/repository resolves past pack lookup to acquisition', () async {
         final remote = PackLifecycleRequest(
           operation: PackOperation.install,

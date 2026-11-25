@@ -1116,6 +1116,7 @@ interface class PackLifecycleService {
             acquired.workspace,
             pack,
             type,
+            agentProfile: _targetAgentProfile(request.target),
           )) {
             final inspected = _inspectPackResource(candidate, pack);
             final name = inspected.name;
@@ -1231,6 +1232,7 @@ interface class PackLifecycleService {
           workspace,
           pack,
           type,
+          agentProfile: _targetAgentProfile(request.target),
         )) {
           inspected.add(_inspectPackResource(candidate, pack));
         }
@@ -1627,6 +1629,7 @@ interface class PackLifecycleService {
         workspace,
         pack,
         PackResourceType.agent,
+        agentProfile: _targetAgentProfile(request.target),
       );
       final discovered = [
         for (final candidate in agents)
@@ -3928,8 +3931,9 @@ interface class PackLifecycleService {
   Future<List<_PackValidationCandidate>> _validationCandidates(
     AcquisitionWorkspace workspace,
     PackDefinition pack,
-    PackResourceType type,
-  ) async {
+    PackResourceType type, {
+    NativeAgentProfile? agentProfile,
+  }) async {
     final catalogPath = _fileSystem.path.join(
       workspace.selectedRoot,
       packConfigurationFileName,
@@ -4085,7 +4089,7 @@ interface class PackLifecycleService {
               type: type,
               relativePath: childRelative,
               path: child.path,
-              profile: null,
+              profile: agentProfile,
             ),
           );
           if (result.length > 1000) {
@@ -4298,7 +4302,12 @@ interface class PackLifecycleService {
     List<PackWarning>? warnings,
   }) async {
     final discovered = catalog == null
-        ? await _validationCandidates(workspace, pack, request.resourceType)
+        ? await _validationCandidates(
+            workspace,
+            pack,
+            request.resourceType,
+            agentProfile: _targetAgentProfile(request.target),
+          )
         : const <_PackValidationCandidate>[];
     final paths = request.promptSelection
         ? [
