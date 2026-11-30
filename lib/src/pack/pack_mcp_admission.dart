@@ -8,6 +8,7 @@ import '../harness/harness_catalog.dart';
 import '../mcp/mcp_native.dart';
 import '../mcp/mcp_ownership_ledger.dart';
 import '../mcp/mcp_types.dart';
+import '../plugin/plugin_boundary.dart';
 import '../services/mcp_validation_service.dart';
 import '../validation/validation_diagnostics.dart';
 import 'pack_mcp_declaration.dart';
@@ -150,11 +151,23 @@ interface class PackMcpAdmissionService {
   /// Bounded, read-only native discovery (story 37). Only the fixed
   /// project-level files directly under [sourceRoot] are read; links are
   /// refused, and the shared reader enforces the byte/depth/node caps.
+  ///
+  /// A native file inside a Plugin boundary (a Plugin marker on the source
+  /// root or on a directory above the file) is a Plugin internal, never a
+  /// standalone MCP registration, so it is not read.
   Map<McpHarness, Set<String>> discoverNative(String sourceRoot) {
     final result = <McpHarness, Set<String>>{};
     for (final harness in McpHarness.values) {
       final spec = HarnessCatalog.instance.mcpSpec(harness);
       if (!spec.supportedScopes.contains(McpScope.project)) continue;
+      if (enclosingPluginRoot(
+            sourceRoot: sourceRoot,
+            relativePath: spec.projectSegments.join('/'),
+            fileSystem: fileSystem,
+          ) !=
+          null) {
+        continue;
+      }
       final path = _boundedPath(sourceRoot, spec.projectSegments);
       final entries = _reader.read(
         McpNativeLocation(

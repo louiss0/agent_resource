@@ -1,4 +1,5 @@
 import 'package:agent_resource/src/services/lifecycle_state_service.dart';
+import 'package:agent_resource/src/pack/pack_discovery.dart';
 import 'package:agent_resource/src/services/pack_lifecycle_service.dart';
 import 'package:agent_resource/src/services/prompt_inspection_service.dart';
 import 'package:file/file.dart' as fslib;
@@ -368,6 +369,286 @@ description: A skill discovery would find.
             contains('catalog.plugins[0].path'),
           ),
         ),
+      );
+    });
+
+    group('Plugin boundaries', () {
+      /// Writes a Plugin marker. Boundary detection never parses it, so the
+      /// default content is deliberately not a valid manifest.
+      void writePluginMarker(String relative, {String content = '{ invalid'}) {
+        fs.file(
+            fs.path.joinAll([
+              source.path,
+              if (relative != '.') ...relative.split('/'),
+              'plugin.json',
+            ]),
+          )
+          ..createSync(recursive: true)
+          ..writeAsStringSync(content);
+      }
+
+      void writeFile(String relative, String content) {
+        fs.file(fs.path.joinAll([source.path, ...relative.split('/')]))
+          ..createSync(recursive: true)
+          ..writeAsStringSync(content);
+      }
+
+      const agent = '''
+---
+name: reviewer
+description: Reviews code.
+---
+Review changes.
+''';
+
+      String skill(String name) =>
+          '---\nname: $name\ndescription: The $name skill.\n---\n# $name\n';
+
+      List<String> ids(PackDiscoveryReport report) => [
+        for (final candidate in report.candidates) candidate.id,
+      ];
+
+      test(
+        'an encountered Plugin marker hides its Skills from discovery',
+        () async {
+          writePluginMarker('skills/review-kit');
+          writeSkill('skills/review-kit/inner', skill('inner'));
+          writeSkill('skills/standalone', skill('standalone'));
+          final service = PackLifecycleService.withDependencies(fileSystem: fs);
+
+          final report = await service.discover(
+            request(types: const [PackResourceType.skill]),
+          );
+
+          expect(ids(report), ['skills/standalone']);
+        },
+      );
+
+      test('Pack validation never sees Plugin-owned Skills', () async {
+        writePluginMarker('skills/review-kit');
+        writeSkill('skills/review-kit/inner', skill('inner'));
+        writeSkill('skills/standalone', skill('standalone'));
+        final service = PackLifecycleService.withDependencies(fileSystem: fs);
+
+        final result = await service.execute(
+          PackLifecycleRequest(
+            operation: PackOperation.validate,
+            resourceType: PackResourceType.skill,
+            pack: 'local/demo',
+            processWorkingDirectory: sandbox.path,
+            environment: {
+              'HOME': home.path,
+              'USERPROFILE': home.path,
+              'APPDATA': fs.path.join(home.path, 'AppData', 'Roaming'),
+              'LOCALAPPDATA': fs.path.join(home.path, 'AppData', 'Local'),
+            },
+            scope: LifecycleScope.project,
+            cwd: project.path,
+            projectRoot: project.path,
+            home: home.path,
+            target: 'claude',
+            method: 'copy',
+            dryRun: true,
+            yes: true,
+          ),
+        );
+
+        expect(result.resources.map((resource) => resource.name), [
+          'standalone',
+        ]);
+      });
+
+      test('a Plugin root that is itself a Skill package is hidden', () async {
+        writePluginMarker('skills/review-kit');
+        writeSkill('skills/review-kit', skill('review-kit'));
+        writeSkill('skills/standalone', skill('standalone'));
+        final service = PackLifecycleService.withDependencies(fileSystem: fs);
+
+        final report = await service.discover(
+          request(types: const [PackResourceType.skill]),
+        );
+
+        expect(ids(report), ['skills/standalone']);
+      });
+
+      test('a root Plugin marker hides every standalone resource', () async {
+        writePluginMarker('.');
+        writeSkill('skills/inner', skill('inner'));
+        writeFile('agents/reviewer.md', agent);
+        writeFile('prompts/assistant.md', '# Assistant\n');
+        final service = PackLifecycleService.withDependencies(fileSystem: fs);
+
+        final report = await service.discover(request());
+
+        expect(report.candidates, isEmpty);
+      });
+
+      test('an encountered Plugin marker hides its Agents', () async {
+        writePluginMarker('agents/review-kit');
+        writeFile('agents/review-kit/reviewer.md', agent);
+        writeFile('agents/review-kit/nested/deep.md', agent);
+        writeFile('agents/solo.md', agent);
+        final service = PackLifecycleService.withDependencies(fileSystem: fs);
+
+        final report = await service.discover(
+          request(types: const [PackResourceType.agent]),
+        );
+
+        expect(ids(report), ['agents/solo.md']);
+      });
+
+      test('an encountered Plugin marker hides its Prompts', () async {
+        writePluginMarker('prompts/review-kit');
+        writeFile('prompts/review-kit/inner.md', '# Inner\n');
+        writeSkill('prompts/review-kit', skill('review-kit'));
+        writeFile('prompts/solo.md', '# Solo\n');
+        final service = PackLifecycleService.withDependencies(fileSystem: fs);
+
+        final report = await service.discover(
+          request(types: const [PackResourceType.prompt]),
+        );
+
+        expect(ids(report), ['prompts/solo.md']);
+      });
+
+      test(
+        'a discovery root inside a Plugin boundary yields nothing',
+        () async {
+          fs
+              .file(fs.path.join(project.path, 'agent-resources.toml'))
+              .writeAsStringSync('''
+schema_version = 1
+[cli.install]
+targets = ["claude"]
+[packs."local/demo".discovery]
+skills_directory = "kit/skills"
+agents_directory = "kit/agents"
+prompts_directory = "kit/prompts"
+[packs."local/demo".source]
+kind = "local"
+path = "../source"
+[packs."local/demo".update]
+track = { kind = "local" }
+''');
+          writePluginMarker('kit');
+          writeSkill('kit/skills/inner', skill('inner'));
+          writeFile('kit/agents/reviewer.md', agent);
+          writeFile('kit/prompts/assistant.md', '# Assistant\n');
+          final service = PackLifecycleService.withDependencies(fileSystem: fs);
+
+          final report = await service.discover(request());
+
+          expect(report.candidates, isEmpty);
+        },
+      );
+
+      test(
+        'a linked Plugin boundary is never descended to find links',
+        () async {
+          writePluginMarker('skills/review-kit');
+          fs
+              .link(fs.path.join(source.path, 'skills', 'review-kit', 'alias'))
+              .createSync(fs.path.join(source.path, 'skills', 'standalone'));
+          writeSkill('skills/standalone', skill('standalone'));
+          final service = PackLifecycleService.withDependencies(fileSystem: fs);
+
+          final report = await service.discover(
+            request(types: const [PackResourceType.skill]),
+          );
+
+          expect(ids(report), ['skills/standalone']);
+        },
+      );
+
+      test(
+        'a declared standalone path inside a declared Plugin root conflicts',
+        () async {
+          writeCatalog('''
+schema_version = 1
+[[catalog.skills]]
+path = "plugins/review-kit/skills/inner"
+[[catalog.plugins]]
+path = "plugins/review-kit"
+''');
+          writePluginMarker('plugins/review-kit');
+          writeSkill('plugins/review-kit/skills/inner', skill('inner'));
+          final service = PackLifecycleService.withDependencies(fileSystem: fs);
+
+          await expectLater(
+            service.discover(request()),
+            throwsA(
+              isA<MambaException>().having(
+                (error) => error.message,
+                'diagnostic',
+                allOf(
+                  contains('catalog.skills[0].path'),
+                  contains('catalog.plugins[0].path'),
+                ),
+              ),
+            ),
+          );
+        },
+      );
+
+      test(
+        'a declared standalone path inside an encountered marker conflicts',
+        () async {
+          writeCatalog('''
+schema_version = 1
+[[catalog.agents]]
+path = "kit/agents/reviewer.md"
+profile = "claude"
+''');
+          writePluginMarker('kit');
+          writeFile('kit/agents/reviewer.md', agent);
+          final service = PackLifecycleService.withDependencies(fileSystem: fs);
+
+          await expectLater(
+            service.discover(request()),
+            throwsA(
+              isA<MambaException>().having(
+                (error) => error.message,
+                'diagnostic',
+                allOf(contains('catalog.agents[0].path'), contains('"kit"')),
+              ),
+            ),
+          );
+        },
+      );
+
+      test(
+        'native MCP files inside a root Plugin boundary are not discovered',
+        () async {
+          writePluginMarker('.');
+          writeFile(
+            '.mcp.json',
+            '{"mcpServers": {"internal": {"command": "node"}}}',
+          );
+          final service = PackLifecycleService.withDependencies(fileSystem: fs);
+
+          final report = await service.discover(
+            request(types: const [PackResourceType.mcp]),
+          );
+
+          expect(report.candidates, isEmpty);
+        },
+      );
+
+      test(
+        'native MCP files of a Pack without Plugins are unchanged',
+        () async {
+          writeFile(
+            '.mcp.json',
+            '{"mcpServers": {"standalone": {"command": "node"}}}',
+          );
+          final service = PackLifecycleService.withDependencies(fileSystem: fs);
+
+          final report = await service.discover(
+            request(types: const [PackResourceType.mcp]),
+          );
+
+          expect(ids(report), ['standalone']);
+        },
       );
     });
 

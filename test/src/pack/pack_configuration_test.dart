@@ -1042,6 +1042,83 @@ path = 7
         }
       });
 
+      test('a standalone declaration inside a Plugin root is a conflict', () {
+        final issues = pluginIssues(r'''
+[[catalog.skills]]
+path = "skills/review"
+[[catalog.skills]]
+path = "plugins/kit/skills/inner"
+[[catalog.agents]]
+path = "plugins/kit/agents/reviewer.md"
+profile = "claude"
+[[catalog.prompts]]
+path = "plugins/kit"
+profile = "codex"
+[[catalog.plugins]]
+path = "plugins/kit"
+''');
+
+        expect(issues.map((issue) => issue.keyPath), [
+          'catalog.skills[1].path',
+          'catalog.agents[0].path',
+          'catalog.prompts[0].path',
+        ]);
+        for (final issue in issues) {
+          expect(issue.message, contains('"plugins/kit"'));
+          expect(issue.message, contains('catalog.plugins[0].path'));
+          expect(issue.message, contains('conflict'));
+        }
+      });
+
+      test('a root Plugin conflicts with every standalone declaration', () {
+        final issues = pluginIssues(r'''
+[[catalog.skills]]
+path = "skills/review"
+[[catalog.plugins]]
+path = "."
+''');
+
+        expect(issues.single.keyPath, 'catalog.skills[0].path');
+      });
+
+      test('a sibling with a shared name prefix is not a conflict', () {
+        final configuration = PackConfiguration.parse(r'''
+schema_version = 1
+[[catalog.skills]]
+path = "plugins/kit-two/skill"
+[[catalog.plugins]]
+path = "plugins/kit"
+''');
+
+        expect(
+          configuration.catalog.skills.single.path,
+          'plugins/kit-two/skill',
+        );
+      });
+
+      test('a scoped selection checks only the sections it reads', () {
+        const body = '''
+[[catalog.skills]]
+path = "skills/review"
+[[catalog.agents]]
+path = "plugins/kit/reviewer.md"
+profile = "claude"
+[[catalog.plugins]]
+path = "plugins/kit"
+''';
+
+        expect(pluginPaths(body, scope: PackCatalogSection.skills), [
+          'plugins/kit',
+        ]);
+        expect(
+          pluginIssues(
+            body,
+            scope: PackCatalogSection.agents,
+          ).map((issue) => issue.keyPath),
+          ['catalog.agents[0].path'],
+        );
+      });
+
       test('an explicit MCP selection never reads the Plugin section', () {
         final catalog = PackConfiguration.parse(r'''
 schema_version = 1
