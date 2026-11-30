@@ -306,6 +306,71 @@ description: An undeclared skill.
       ]);
     });
 
+    test(
+      'declared Plugin roots leave Skill and Agent discovery unchanged',
+      () async {
+        writeCatalog('''
+schema_version = 1
+[[catalog.skills]]
+path = "skills/declared"
+[[catalog.plugins]]
+path = "plugins/review-kit"
+''');
+        writeSkill('skills/declared', '''
+---
+name: declared
+description: A declared skill.
+---
+# Declared
+''');
+        writeSkill('plugins/review-kit/skills/inner', '''
+---
+name: inner
+description: A Plugin-owned skill.
+---
+# Inner
+''');
+        final service = PackLifecycleService.withDependencies(fileSystem: fs);
+
+        final report = await service.discover(request());
+        final agents = await service.discover(
+          request(types: const [PackResourceType.agent]),
+        );
+
+        expect(report.candidates.map((candidate) => candidate.id).toList(), [
+          'skills/declared',
+        ]);
+        expect(agents.candidates, isEmpty);
+      },
+    );
+
+    test('an invalid Plugin root refuses instead of falling back', () async {
+      writeCatalog('''
+schema_version = 1
+[[catalog.plugins]]
+path = "../outside"
+''');
+      writeSkill('skills/discoverable', '''
+---
+name: discoverable
+description: A skill discovery would find.
+---
+# Discoverable
+''');
+      final service = PackLifecycleService.withDependencies(fileSystem: fs);
+
+      await expectLater(
+        service.discover(request()),
+        throwsA(
+          isA<MambaException>().having(
+            (error) => error.message,
+            'diagnostic',
+            contains('catalog.plugins[0].path'),
+          ),
+        ),
+      );
+    });
+
     test('a conflicting catalog declaration is refused', () async {
       writeCatalog('''
 schema_version = 1
