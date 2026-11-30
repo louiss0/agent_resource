@@ -823,8 +823,9 @@ description: Writes docs.
       final service = PackLifecycleService.withDependencies(
         fileSystem: fs,
         prompts: PackPrompts(
-          multiChoice: (label, choices, [defaults]) async =>
-              [choices.indexOf('codex')],
+          multiChoice: (label, choices, [defaults]) async => [
+            choices.indexOf('codex'),
+          ],
         ),
       );
       final result = await service.execute(
@@ -894,8 +895,9 @@ description: Writes docs.
         final service = PackLifecycleService.withDependencies(
           fileSystem: fs,
           prompts: PackPrompts(
-            multiChoice: (label, choices, [defaults]) async =>
-                [choices.indexOf('codex')],
+            multiChoice: (label, choices, [defaults]) async => [
+              choices.indexOf('codex'),
+            ],
           ),
         );
         final result = await service.execute(
@@ -972,9 +974,7 @@ description: Writes docs.
         fs
             .directory('${project.path}/.claude/skills')
             .createSync(recursive: true);
-        fs
-            .directory('${project.path}/.pi/skills')
-            .createSync(recursive: true);
+        fs.directory('${project.path}/.pi/skills').createSync(recursive: true);
         List<String>? seenChoices;
         List<int>? seenDefaults;
         final service = PackLifecycleService.withDependencies(
@@ -1005,7 +1005,10 @@ description: Writes docs.
         expect(seenChoices!.last, 'shared (.agents/skills)');
         expect(
           seenDefaults,
-          containsAll(<int>[seenChoices!.indexOf('claude'), seenChoices!.indexOf('pi')]),
+          containsAll(<int>[
+            seenChoices!.indexOf('claude'),
+            seenChoices!.indexOf('pi'),
+          ]),
         );
         expect(result.plan!.resources.single.targets, ['shared']);
       },
@@ -2983,9 +2986,7 @@ profile = "claude"
         final broken = fs.directory(
           fs.path.join(source.path, 'skills', 'broken'),
         )..createSync(recursive: true);
-        fs
-            .file(fs.path.join(broken.path, 'SKILL.md'))
-            .writeAsStringSync('''---
+        fs.file(fs.path.join(broken.path, 'SKILL.md')).writeAsStringSync('''---
 name: broken
 description: Broken skill.
 ---
@@ -3080,49 +3081,48 @@ Review changes.
           dryRun: false,
           yes: true,
         );
-        final result = await PackLifecycleService(
-          fileSystem: fs,
-        ).execute(remote);
+        final result = await PackLifecycleService(fileSystem: fs)
+            .execute(remote);
         expect(result.outcome, isNot('failed'));
-        expect(
-          result.resources.single.name,
-          'reviewer',
-        );
+        expect(result.resources.single.name, 'reviewer');
       });
 
-      test('owner/repository resolves past pack lookup to acquisition', () async {
-        final remote = PackLifecycleRequest(
-          operation: PackOperation.install,
-          resourceType: PackResourceType.skill,
-          resourceTypes: const [],
-          pack: 'owner/repo',
-          processWorkingDirectory: sandbox.path,
-          environment: {
-            'HOME': home.path,
-            'USERPROFILE': home.path,
-            'APPDATA': fs.path.join(home.path, 'AppData', 'Roaming'),
-            'LOCALAPPDATA': fs.path.join(home.path, 'AppData', 'Local'),
-          },
-          scope: LifecycleScope.project,
-          cwd: project.path,
-          projectRoot: project.path,
-          home: home.path,
-          method: 'copy',
-          target: 'codex',
-          dryRun: false,
-          yes: true,
-        );
-        await expectLater(
-          PackLifecycleService(fileSystem: fs).execute(remote),
-          throwsA(
-            isA<MambaException>().having(
-              (error) => error.message,
-              'message',
-              isNot(contains('No configured pack or source matches')),
+      test(
+        'owner/repository resolves past pack lookup to acquisition',
+        () async {
+          final remote = PackLifecycleRequest(
+            operation: PackOperation.install,
+            resourceType: PackResourceType.skill,
+            resourceTypes: const [],
+            pack: 'owner/repo',
+            processWorkingDirectory: sandbox.path,
+            environment: {
+              'HOME': home.path,
+              'USERPROFILE': home.path,
+              'APPDATA': fs.path.join(home.path, 'AppData', 'Roaming'),
+              'LOCALAPPDATA': fs.path.join(home.path, 'AppData', 'Local'),
+            },
+            scope: LifecycleScope.project,
+            cwd: project.path,
+            projectRoot: project.path,
+            home: home.path,
+            method: 'copy',
+            target: 'codex',
+            dryRun: false,
+            yes: true,
+          );
+          await expectLater(
+            PackLifecycleService(fileSystem: fs).execute(remote),
+            throwsA(
+              isA<MambaException>().having(
+                (error) => error.message,
+                'message',
+                isNot(contains('No configured pack or source matches')),
+              ),
             ),
-          ),
-        );
-      });
+          );
+        },
+      );
     });
   });
 

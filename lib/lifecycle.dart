@@ -746,7 +746,10 @@ final class LifecycleActionCommand extends Command {
     return _boundRole.run(request, options);
   }
 
-  SkillInstallInput _skillAdoptInput(ValueOf valueOf, LifecycleOptions options) {
+  SkillInstallInput _skillAdoptInput(
+    ValueOf valueOf,
+    LifecycleOptions options,
+  ) {
     final harnesses = valueOf(_skillHarnesses) ?? const <SkillHarness>[];
     return SkillInstallInput(
       options: options,

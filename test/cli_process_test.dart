@@ -369,9 +369,8 @@ Future<void> main() async {
 
           final agentPack = Directory(p.join(sandbox.root.path, 'agent-pack'))
             ..createSync();
-          final agent = File(
-            p.join(agentPack.path, 'agents', 'reviewer.md'),
-          )..createSync(recursive: true);
+          final agent = File(p.join(agentPack.path, 'agents', 'reviewer.md'))
+            ..createSync(recursive: true);
           agent.writeAsStringSync(
             '---\nname: reviewer\ndescription: Reviews.\n---\nAgent body.\n',
           );

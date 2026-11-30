@@ -646,6 +646,7 @@ final _packSchema = z.object({
       .object({
         'skills_directory': z.string().optional(),
         'agents_directory': z.string().optional(),
+        'plugins_directory': z.string().optional(),
       })
       .makeStrict()
       .optional(),
@@ -1285,8 +1286,16 @@ final class _Parser {
       'skills_directory',
       'agents_directory',
       'prompts_directory',
+      'plugins_directory',
     });
     return PackDiscovery(
+      pluginsDirectory: discovery.containsKey('plugins_directory')
+          ? _safeRelativeString(
+              discovery['plugins_directory'],
+              '$path.plugins_directory',
+              allowRoot: true,
+            )
+          : null,
       skillsDirectory: discovery.containsKey('skills_directory')
           ? _safeRelativeString(
                   discovery['skills_directory'],
@@ -1968,6 +1977,7 @@ final class PackDiscovery {
     this.skillsDirectory = 'skills',
     this.agentsDirectory = 'agents',
     this.promptsDirectory = 'prompts',
+    this.pluginsDirectory,
   });
 
   static const defaults = PackDiscovery();
@@ -1977,4 +1987,9 @@ final class PackDiscovery {
 
   /// The root of the standalone and skill-backed Prompt sources.
   final String promptsDirectory;
+
+  /// The operator-chosen Plugin discovery root of a catalog-less Pack, or
+  /// null when none was chosen and discovery starts at the Pack source root.
+  /// A declared Pack catalog refuses a chosen root.
+  final String? pluginsDirectory;
 }

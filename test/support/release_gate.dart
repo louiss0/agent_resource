@@ -979,9 +979,8 @@ Future<void> _proveRestoredFailure({
   })
   run,
 }) async {
-  final managed = File(
-    p.join(work.path, '.claude', 'agents', 'restored.md'),
-  )..createSync(recursive: true);
+  final managed = File(p.join(work.path, '.claude', 'agents', 'restored.md'))
+    ..createSync(recursive: true);
   managed.writeAsStringSync('''---
 name: restored
 description: Restored failure fixture.
@@ -997,11 +996,7 @@ Restored instructions.
     '--yes',
     ...context,
   ]);
-  _expect(
-    adopted.exitCode == 0,
-    'Status-5 adoption setup failed.',
-    adopted,
-  );
+  _expect(adopted.exitCode == 0, 'Status-5 adoption setup failed.', adopted);
   final installation = _liveInstallationId(work, 'restored');
   final replacement = File(p.join(sandbox.path, 'restored-v2.md'))
     ..writeAsStringSync('''---

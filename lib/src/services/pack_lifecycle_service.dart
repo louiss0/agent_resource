@@ -40,6 +40,8 @@ import '../pack/github_release_resolver.dart';
 import '../pack/pack_change_set.dart';
 import '../pack/pack_configuration.dart';
 import '../pack/pack_discovery.dart';
+import '../plugin/plugin_candidate_discovery.dart';
+import '../plugin/plugin_catalog_source.dart';
 import '../pack/pack_mcp_admission.dart';
 import '../pack/pack_mcp_declaration.dart'
     show mcpPackCollisionReviewRequired, mcpPackTargetUnsupported;
@@ -62,12 +64,16 @@ import 'skill_lifecycle_service.dart';
 
 const _legacyRecoveryExitCode = 6;
 
-enum PackResourceType { skill, agent, prompt, mcp }
+/// The resource kinds of a Pack.
+///
+/// MCP and Plugin are opt-in kinds: neither is ever part of
+/// [packDefaultResourceTypes] or of an untyped discovery.
+enum PackResourceType { skill, agent, prompt, mcp, plugin }
 
 /// The resource types an untyped pack operation selects.
 ///
 /// An untyped installation retains the Skill and Agent native form defaults.
-/// It never opts into the Prompt selection.
+/// It never opts into the Prompt, MCP or Plugin selections.
 const List<PackResourceType> packDefaultResourceTypes = <PackResourceType>[
   PackResourceType.skill,
   PackResourceType.agent,
@@ -355,6 +361,13 @@ interface class PackLifecycleService {
   Future<PackOperationResult> _execute(PackLifecycleRequest request) async {
     _validateRequest(request);
     final requestedTypes = _requestResourceTypes(request);
+    if (requestedTypes.contains(PackResourceType.plugin)) {
+      throw MambaException(
+        'Portable Plugin ${request.operation.name} is not yet available; '
+        'review Plugin candidates with `pack discover --type plugin`.',
+        exitCode: PackProcessStatus.invalidInput.code,
+      );
+    }
     if (requestedTypes.contains(PackResourceType.mcp)) {
       return _executeMcpPackRequest(request, requestedTypes);
     }
@@ -1555,12 +1568,99 @@ interface class PackLifecycleService {
     }
   }
 
+  /// Inventories the Portable Plugin candidates of a pack source.
+  ///
+  /// Plugin discovery is an explicit opt-in that cannot be combined with
+  /// other kinds. It validates each candidate statically and never writes.
+  Future<PackDiscoveryReport> _discoverPlugins(
+    PackDiscoveryRequest request,
+  ) async {
+    if (request.types.length > 1) {
+      throw MambaException(
+        '--type plugin cannot be combined with other resource types.',
+        exitCode: PackProcessStatus.invalidInput.code,
+      );
+    }
+    final context = _resolveContext(
+      processWorkingDirectory: request.processWorkingDirectory,
+      environment: request.environment,
+      scope: request.scope,
+      cwd: request.cwd,
+      projectRoot: request.projectRoot,
+      home: request.home,
+      geminiDir: request.geminiDir,
+      stateDir: request.stateDir,
+    );
+    final configuration = _loadPackConfiguration(
+      context: context,
+      environment: request.environment,
+      configPath: request.configPath,
+      scope: request.scope,
+    );
+    final pack = _resolvePack(request.pack, configuration, context);
+    if (pack == null) {
+      throw MambaException(
+        'No configured pack or source matches ${request.pack} in ${configuration.configPath}.',
+        exitCode: PackProcessStatus.invalidInput.code,
+      );
+    }
+    final acquired = await _acquire(
+      pack,
+      configuration,
+      request: PackLifecycleRequest(
+        operation: PackOperation.install,
+        resourceType: PackResourceType.plugin,
+        pack: request.pack,
+        processWorkingDirectory: request.processWorkingDirectory,
+        environment: request.environment,
+        scope: request.scope,
+        cwd: request.cwd,
+        projectRoot: request.projectRoot,
+        home: request.home,
+        geminiDir: request.geminiDir,
+        stateDir: request.stateDir,
+        configPath: request.configPath,
+        dryRun: true,
+        yes: true,
+      ),
+    );
+    final workspace = acquired.workspace;
+    try {
+      final source = resolvePluginCandidateSource(
+        _readSourceCatalog(workspace, type: PackResourceType.plugin),
+        discoveryRoot: pack.discovery.pluginsDirectory,
+      );
+      final plugins = PluginCandidateDiscovery(fileSystem: _fileSystem)
+          .discover(workspace.selectedRoot, source);
+      return PackDiscoveryReport(
+        pack: pack.key,
+        source: _sourceJson(pack, workspace.provenance),
+        candidates: [
+          for (final plugin in plugins)
+            PackDiscoveryCandidate(
+              id: plugin.root,
+              path: plugin.path,
+              kind: PackDiscoveryKind.plugin,
+              form: PackDiscoveryForm.portablePlugin,
+              plugin: plugin,
+            ),
+        ],
+        types: const <String>['plugin'],
+      );
+    } finally {
+      await workspace.close();
+    }
+  }
+
   /// Discovers the candidates of a pack source without changing any state.
   ///
   /// The discovery is a bounded read-only view. It reports every source once
   /// with its per-consumer Prompt views, and it never writes management
   /// state, enrolls a membership or advances an inventory.
   Future<PackDiscoveryReport> discover(PackDiscoveryRequest request) async {
+    if (request.types.contains(PackResourceType.plugin)) {
+      return _discoverPlugins(request);
+    }
     if (request.types.contains(PackResourceType.mcp)) {
       return _discoverMcp(request);
     }
@@ -2262,8 +2362,7 @@ interface class PackLifecycleService {
           ..._contextJson(request, context, configuration),
           'scopeOrigin': (request.scopeExplicit ?? (request.scope != null))
               ? 'explicit-argument'
-              : request.scope != null ||
-                    context.scope == LifecycleScope.user
+              : request.scope != null || context.scope == LifecycleScope.user
               ? 'interactive-selection'
               : 'built-in-default',
           'preferenceOrigins': [
@@ -2565,8 +2664,7 @@ interface class PackLifecycleService {
         ..._contextJson(request, context, configuration),
         'scopeOrigin': (request.scopeExplicit ?? (request.scope != null))
             ? 'explicit-argument'
-            : request.scope != null ||
-                  context.scope == LifecycleScope.user
+            : request.scope != null || context.scope == LifecycleScope.user
             ? 'interactive-selection'
             : 'built-in-default',
       },
@@ -3965,6 +4063,10 @@ interface class PackLifecycleService {
       // MCP never reaches the native skill/agent validation pipeline; the
       // MCP admission gate handles it before candidate discovery.
       PackResourceType.mcp => throw StateError('MCP is handled by the gate.'),
+      // Plugins never reach the native skill/agent validation pipeline.
+      PackResourceType.plugin => throw StateError(
+        'Plugins are handled by Plugin discovery.',
+      ),
     };
     if (catalog?.declared == true) {
       return [
@@ -5236,7 +5338,7 @@ interface class PackLifecycleService {
           PackResourceType.prompt => PackCatalogSection.prompts,
           PackResourceType.agent => PackCatalogSection.agents,
           PackResourceType.mcp => PackCatalogSection.mcp,
-          null => PackCatalogSection.all,
+          PackResourceType.plugin || null => PackCatalogSection.all,
         },
       ).catalog;
     } on PackConfigurationException catch (error) {
@@ -5422,10 +5524,7 @@ interface class PackLifecycleService {
         final repository =
             '${segments[0]}/${segments[1].replaceAll(RegExp(r'\.git$'), '')}';
         if (_validAdHocRepository(repository)) {
-          return GitHubPackSource(
-            host: 'github.com',
-            repository: repository,
-          );
+          return GitHubPackSource(host: 'github.com', repository: repository);
         }
       }
     }
