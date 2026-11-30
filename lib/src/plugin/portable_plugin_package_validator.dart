@@ -11,6 +11,7 @@ import '../validation/validation_diagnostics.dart';
 import 'portable_plugin_package_report.dart';
 
 const _maxJsonBytes = 1048576;
+const _maxLinkHops = 40;
 
 const _manifestStringFields = {
   'version',
@@ -165,8 +166,7 @@ final class _Validation {
   bool _contained(String relativePath) {
     if (_escapes.contains(relativePath)) return false;
     final absolute = fs.path.join(root, relativePath);
-    final resolved = _resolve(absolute);
-    if (resolved == null || _within(resolved)) return true;
+    if (_within(_resolve(absolute))) return true;
     _escapes.add(relativePath);
     _error(
       'PLUGIN_PATH_ESCAPE',
@@ -176,21 +176,33 @@ final class _Validation {
     return false;
   }
 
-  /// Resolves [absolute] through every link, or lexically through a dangling
-  /// final link. Returns null when nothing exists at the path.
-  String? _resolve(String absolute) {
+  /// Resolves [absolute] through every existing link. Missing trailing
+  /// segments are appended to their deepest resolved ancestor, and dangling
+  /// links are followed lexically, so a path that does not exist yet is still
+  /// judged by where it would land.
+  String _resolve(String absolute, [int hops = 0]) {
+    final path = fs.path;
     if (fs.typeSync(absolute) != FileSystemEntityType.notFound) {
-      return fs.file(absolute).resolveSymbolicLinksSync();
+      try {
+        return fs.file(absolute).resolveSymbolicLinksSync();
+      } on FileSystemException {
+        // Fall back to lexical resolution, for example on a link loop.
+      }
     }
+    final parent = path.dirname(absolute);
+    if (parent == absolute) return absolute;
+    final resolvedParent = _resolve(parent, hops);
     if (fs.typeSync(absolute, followLinks: false) !=
-        FileSystemEntityType.link) {
-      return null;
+            FileSystemEntityType.link ||
+        hops >= _maxLinkHops) {
+      return path.join(resolvedParent, path.basename(absolute));
     }
     final target = fs.link(absolute).targetSync();
-    final parent = _resolve(fs.path.dirname(absolute));
-    if (parent == null) return null;
-    return fs.path.normalize(
-      fs.path.isAbsolute(target) ? target : fs.path.join(parent, target),
+    return _resolve(
+      path.normalize(
+        path.isAbsolute(target) ? target : path.join(resolvedParent, target),
+      ),
+      hops + 1,
     );
   }
 
@@ -396,6 +408,10 @@ final class _Validation {
         FileSystemEntityType.notFound) {
       return;
     }
+    if (!_contained(mcpPath)) {
+      mcpState = PortablePluginMcpState.invalid;
+      return;
+    }
     final before = _errorCount;
     final config = _readJsonObject(
       mcpPath,
@@ -583,8 +599,7 @@ final class _Validation {
     var contained =
         fs.path.equals(root, absolute) || fs.path.isWithin(root, absolute);
     if (contained) {
-      final resolved = _resolve(absolute);
-      contained = resolved == null || _within(resolved);
+      contained = _within(_resolve(absolute));
     }
     if (!contained) {
       _error(

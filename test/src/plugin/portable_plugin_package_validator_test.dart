@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:agent_resource/src/plugin/portable_plugin_package_report.dart';
 import 'package:agent_resource/src/plugin/portable_plugin_package_validator.dart';
 import 'package:agent_resource/src/skill_validation.dart';
+import 'package:mamba/mamba.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -284,6 +285,576 @@ void main() {
     }
   });
 
+  group('skills', () {
+    setUp(() => _writeJson(p.join(root, 'plugin.json'), _manifest()));
+
+    test('treats an absent skills directory as no Skills', () {
+      final report = _validator.validate(root);
+
+      expect(report.valid, isTrue);
+      expect(report.skills, isEmpty);
+    });
+
+    test('inventories immediate children with SKILL.md, sorted', () {
+      _writeSkill(root, 'zeta');
+      _writeSkill(root, 'alpha');
+      _writeText(p.join(root, 'skills', 'alpha', 'references', 'a.md'), '');
+
+      final report = _validator.validate(root);
+
+      expect(report.valid, isTrue, reason: _codes(report).join(', '));
+      expect(
+        [for (final skill in report.skills) (skill.name, skill.path)],
+        [('alpha', 'skills/alpha'), ('zeta', 'skills/zeta')],
+      );
+    });
+
+    test('does not search deeper descendants', () {
+      _writeSkill(p.join(root, 'skills', 'group'), 'nested');
+
+      final report = _validator.validate(root);
+
+      expect(report.skills, isEmpty);
+      expect(_codes(report), ['PLUGIN_SKILL_MARKER_MISSING']);
+      expect(report.valid, isTrue);
+    });
+
+    test('ignores files directly inside skills', () {
+      _writeText(p.join(root, 'skills', 'README.md'), '');
+
+      final report = _validator.validate(root);
+
+      expect(report.skills, isEmpty);
+      expect(report.diagnostics, isEmpty);
+    });
+
+    test('does not count a SKILL.md that is not a regular file', () {
+      Directory(p.join(root, 'skills', 'odd', 'SKILL.md'))
+          .createSync(recursive: true);
+
+      final report = _validator.validate(root);
+
+      expect(report.skills, isEmpty);
+      expect(_codes(report), ['PLUGIN_SKILL_MARKER_TYPE']);
+    });
+
+    test('refuses a skills path that is not a directory', () {
+      _writeText(p.join(root, 'skills'), '');
+
+      final report = _validator.validate(root);
+
+      expect(_errorCodes(report), ['PLUGIN_SKILLS_TYPE']);
+    });
+
+    test('follows a SKILL.md link that stays inside the root', () {
+      _writeText(p.join(root, 'shared', 'SKILL.md'), '---\n---\n');
+      Directory(p.join(root, 'skills', 'linked')).createSync(recursive: true);
+      Link(p.join(root, 'skills', 'linked', 'SKILL.md'))
+          .createSync('../../shared/SKILL.md');
+
+      final report = _validator.validate(root);
+
+      expect(report.valid, isTrue, reason: _codes(report).join(', '));
+      expect([for (final skill in report.skills) skill.name], ['linked']);
+    });
+  });
+
+  group('mcp.json', () {
+    setUp(() => _writeJson(p.join(root, 'plugin.json'), _manifest()));
+
+    Map<String, Object?> mcp(Object? servers) => <String, Object?>{
+      r'$schema': portablePluginMcpSchema,
+      'mcpServers': servers,
+    };
+
+    PortablePluginPackageReport validateMcp(Object? config) {
+      _writeJson(p.join(root, 'mcp.json'), config);
+      return _validator.validate(root);
+    }
+
+    test('reports absent', () {
+      final report = _validator.validate(root);
+
+      expect(report.mcpState, PortablePluginMcpState.absent);
+      expect(report.mcpServerNames, isEmpty);
+    });
+
+    test('reports empty for an empty mcpServers object', () {
+      final report = validateMcp(mcp(<String, Object?>{}));
+
+      expect(report.valid, isTrue, reason: _codes(report).join(', '));
+      expect(report.mcpState, PortablePluginMcpState.empty);
+    });
+
+    test('reports non-empty with sorted server names', () {
+      final report = validateMcp(
+        mcp({
+          'remote': {
+            'type': 'streamable-http',
+            'url': 'https://example.com/mcp',
+            'headers': {'X-Tenant': 'public'},
+          },
+          'legacy': {'type': 'sse', 'url': 'http://127.0.0.1:8080/sse'},
+          'local': {
+            'type': 'stdio',
+            'command': 'npx',
+            'args': ['--data', r'${PLUGIN_DATA}/x'],
+            'env': {'CONFIG': r'${PLUGIN_ROOT}/config.json'},
+            'cwd': r'${PLUGIN_ROOT}',
+          },
+          'bundled': {
+            'type': 'stdio',
+            'command': './bin/server',
+            'cwd': './data',
+          },
+          'loopback': {'type': 'streamable-http', 'url': 'http://localhost/'},
+        }),
+      );
+
+      expect(report.valid, isTrue, reason: _codes(report).join(', '));
+      expect(report.mcpState, PortablePluginMcpState.nonEmpty);
+      expect(report.mcpServerNames, [
+        'bundled',
+        'legacy',
+        'local',
+        'loopback',
+        'remote',
+      ]);
+    });
+
+    for (final (description, config, code) in <(String, Object?, String)>[
+      ('malformed JSON', null, 'PLUGIN_MCP_JSON'),
+      ('a non-object document', <Object?>[], 'PLUGIN_MCP_OBJECT'),
+      (
+        'a missing schema',
+        {'mcpServers': <String, Object?>{}},
+        'PLUGIN_MCP_SCHEMA_MISSING',
+      ),
+      (
+        'an unsupported schema version',
+        {
+          r'$schema': 'https://agent-plugins.org/schemas/1.1.0/mcp.schema.json',
+          'mcpServers': <String, Object?>{},
+        },
+        'PLUGIN_MCP_SCHEMA_UNSUPPORTED',
+      ),
+      (
+        'the manifest schema in mcp.json',
+        {
+          r'$schema': portablePluginManifestSchema,
+          'mcpServers': <String, Object?>{},
+        },
+        'PLUGIN_MCP_SCHEMA_UNSUPPORTED',
+      ),
+      (
+        'missing mcpServers',
+        {r'$schema': portablePluginMcpSchema},
+        'PLUGIN_MCP_SERVERS_MISSING',
+      ),
+      (
+        'a non-object mcpServers',
+        {r'$schema': portablePluginMcpSchema, 'mcpServers': <Object?>[]},
+        'PLUGIN_MCP_SERVERS_TYPE',
+      ),
+      (
+        'an unknown top-level field',
+        {
+          r'$schema': portablePluginMcpSchema,
+          'mcpServers': <String, Object?>{},
+          'servers': <String, Object?>{},
+        },
+        'PLUGIN_MCP_UNKNOWN_FIELD',
+      ),
+    ]) {
+      test('reports invalid for $description', () {
+        if (config == null) {
+          _writeText(p.join(root, 'mcp.json'), '{');
+        } else {
+          _writeJson(p.join(root, 'mcp.json'), config);
+        }
+
+        final report = _validator.validate(root);
+
+        expect(report.mcpState, PortablePluginMcpState.invalid);
+        expect(report.valid, isFalse);
+        expect(_errorCodes(report), [code]);
+      });
+    }
+
+    test('reports invalid when mcp.json is not a regular file', () {
+      Directory(p.join(root, 'mcp.json')).createSync();
+
+      final report = _validator.validate(root);
+
+      expect(report.mcpState, PortablePluginMcpState.invalid);
+      expect(_errorCodes(report), ['PLUGIN_MCP_TYPE']);
+    });
+
+    test('reports a version mismatch with plugin.json', () {
+      _writeJson(p.join(root, 'plugin.json'), {
+        r'$schema':
+            'https://agent-plugins.org/schemas/1.1.0/plugin.schema.json',
+        'name': 'demo-plugin',
+      });
+
+      final report = validateMcp(mcp(<String, Object?>{}));
+
+      expect(report.mcpState, PortablePluginMcpState.invalid);
+      expect(_errorCodes(report), [
+        'PLUGIN_SCHEMA_UNSUPPORTED',
+        'PLUGIN_MCP_SCHEMA_MISMATCH',
+      ]);
+    });
+
+    for (final (description, server) in <(String, Object?)>[
+      ('a non-object entry', 'npx'),
+      ('a missing type', {'command': 'npx'}),
+      ('an unknown type', {'type': 'websocket', 'url': 'wss://a.example'}),
+      ('a missing stdio command', {'type': 'stdio'}),
+      ('an empty stdio command', {'type': 'stdio', 'command': ''}),
+      ('a path command without ./', {'type': 'stdio', 'command': 'bin/x'}),
+      (
+        'a field from another variant',
+        {'type': 'stdio', 'command': 'npx', 'url': 'https://example.com'},
+      ),
+      (
+        'non-string args',
+        {
+          'type': 'stdio',
+          'command': 'npx',
+          'args': [1],
+        },
+      ),
+      (
+        'a reserved env name',
+        {
+          'type': 'stdio',
+          'command': 'npx',
+          'env': {'PLUGIN_ROOT': '/'},
+        },
+      ),
+      (
+        'a non-string env value',
+        {
+          'type': 'stdio',
+          'command': 'npx',
+          'env': {'A': 1},
+        },
+      ),
+      ('an unrooted cwd', {'type': 'stdio', 'command': 'npx', 'cwd': 'data'}),
+      ('a missing url', {'type': 'streamable-http'}),
+      ('a non-HTTP url', {'type': 'sse', 'url': 'ftp://example.com'}),
+      (
+        'plain HTTP to a remote host',
+        {'type': 'streamable-http', 'url': 'http://example.com/mcp'},
+      ),
+      (
+        'url user information',
+        {'type': 'streamable-http', 'url': 'https://user@example.com/mcp'},
+      ),
+      (
+        'a url fragment',
+        {'type': 'streamable-http', 'url': 'https://example.com/mcp#x'},
+      ),
+      (
+        'duplicate header casing',
+        {
+          'type': 'streamable-http',
+          'url': 'https://example.com/mcp',
+          'headers': {'X-A': '1', 'x-a': '2'},
+        },
+      ),
+      (
+        'an invalid header name',
+        {
+          'type': 'streamable-http',
+          'url': 'https://example.com/mcp',
+          'headers': {'X A': '1'},
+        },
+      ),
+      (
+        'a stdio field on a remote server',
+        {
+          'type': 'streamable-http',
+          'url': 'https://example.com/mcp',
+          'command': 'npx',
+        },
+      ),
+    ]) {
+      test('reports invalid for $description', () {
+        final report = validateMcp(mcp({'server': server}));
+
+        expect(report.mcpState, PortablePluginMcpState.invalid);
+        expect(report.mcpServerNames, ['server']);
+        expect(_errorCodes(report).toSet(), {'PLUGIN_MCP_SERVER_INVALID'});
+        expect(report.diagnostics.first.field, startsWith('mcp.json:'));
+      });
+    }
+
+    for (final (field, value) in <(String, String)>[
+      ('command', './../outside'),
+      ('cwd', './../outside'),
+      ('cwd', r'${PLUGIN_ROOT}/../outside'),
+    ]) {
+      test('diagnoses a $field "$value" that escapes the root', () {
+        final report = validateMcp(
+          mcp({
+            'server': {'type': 'stdio', 'command': 'npx', field: value},
+          }),
+        );
+
+        expect(report.mcpState, PortablePluginMcpState.invalid);
+        expect(_errorCodes(report), ['PLUGIN_MCP_PATH_ESCAPE']);
+      });
+    }
+
+    test('diagnoses a command that escapes through a link', () {
+      Link(p.join(root, 'bin')).createSync(sandbox);
+
+      final report = validateMcp(
+        mcp({
+          'server': {'type': 'stdio', 'command': './bin/server'},
+        }),
+      );
+
+      expect(report.mcpState, PortablePluginMcpState.invalid);
+      expect(_errorCodes(report), [
+        'PLUGIN_PATH_ESCAPE',
+        'PLUGIN_MCP_PATH_ESCAPE',
+      ]);
+    });
+  });
+
+  group('extensions', () {
+    test('reports manifest namespaces without interpreting them', () {
+      _writeJson(p.join(root, 'plugin.json'), {
+        ..._manifest(),
+        'extensions': {
+          'com.example.client': {
+            'hooks': 'anything',
+            'nested': {'deep': true},
+          },
+          'dev.agent-resource': <String, Object?>{},
+        },
+      });
+
+      final report = _validator.validate(root);
+
+      expect(report.valid, isTrue, reason: _codes(report).join(', '));
+      expect(
+        [
+          for (final namespace in report.extensionNamespaces)
+            namespace.toJson(),
+        ],
+        [
+          {
+            'namespace': 'com.example.client',
+            'sources': ['manifest'],
+          },
+          {
+            'namespace': 'dev.agent-resource',
+            'sources': ['manifest'],
+          },
+        ],
+      );
+    });
+
+    test('reports top-level extension directories and merges sources', () {
+      _writeJson(p.join(root, 'plugin.json'), {
+        ..._manifest(),
+        'extensions': {'com.example.client': <String, Object?>{}},
+      });
+      _writeText(p.join(root, 'com.example.client', 'hooks', 'h.json'), '{}');
+      _writeText(p.join(root, 'io.other.tool', 'x'), '');
+      _writeText(p.join(root, 'CHANGELOG.md'), '');
+      Directory(p.join(root, '.github')).createSync();
+      Directory(p.join(root, 'docs')).createSync();
+
+      final report = _validator.validate(root);
+
+      expect(report.valid, isTrue, reason: _codes(report).join(', '));
+      expect(
+        [
+          for (final namespace in report.extensionNamespaces)
+            namespace.toJson(),
+        ],
+        [
+          {
+            'namespace': 'com.example.client',
+            'sources': ['manifest', 'directory'],
+          },
+          {
+            'namespace': 'io.other.tool',
+            'sources': ['directory'],
+          },
+        ],
+      );
+    });
+
+    for (final namespace in ['example', 'hooks', '.com.example', 'com..x']) {
+      test('refuses the non-reverse-domain namespace "$namespace"', () {
+        _writeJson(p.join(root, 'plugin.json'), {
+          ..._manifest(),
+          'extensions': {namespace: <String, Object?>{}},
+        });
+
+        final report = _validator.validate(root);
+
+        expect(_errorCodes(report), ['PLUGIN_EXTENSION_NAMESPACE_INVALID']);
+        expect(report.extensionNamespaces, isEmpty);
+      });
+    }
+  });
+
+  group('containment', () {
+    test('refuses a plugin.json link that resolves outside the root', () {
+      _writeJson(p.join(sandbox, 'plugin.json'), _manifest());
+      Link(p.join(root, 'plugin.json')).createSync('../plugin.json');
+
+      final report = _validator.validate(root);
+
+      expect(report.valid, isFalse);
+      expect(_errorCodes(report), ['PLUGIN_PATH_ESCAPE']);
+      expect(report.diagnostics.single.field, 'plugin.json');
+      expect(report.manifestName, isNull);
+    });
+
+    test('follows a plugin.json link that stays inside the root', () {
+      _writeJson(p.join(root, 'meta', 'manifest.json'), _manifest());
+      Link(p.join(root, 'plugin.json')).createSync('meta/manifest.json');
+
+      final report = _validator.validate(root);
+
+      expect(report.valid, isTrue, reason: _codes(report).join(', '));
+      expect(report.manifestName, 'demo-plugin');
+    });
+
+    test('refuses a skills link that resolves outside the root', () {
+      _writeJson(p.join(root, 'plugin.json'), _manifest());
+      _writeSkill(p.join(sandbox, 'elsewhere'), 'stolen');
+      Link(p.join(root, 'skills')).createSync(p.join(sandbox, 'elsewhere'));
+
+      final report = _validator.validate(root);
+
+      expect(_errorCodes(report), ['PLUGIN_PATH_ESCAPE']);
+      expect(report.diagnostics.single.field, 'skills');
+      expect(report.skills, isEmpty);
+    });
+
+    test('skips a Skill whose directory link escapes the root', () {
+      _writeJson(p.join(root, 'plugin.json'), _manifest());
+      _writeSkill(root, 'kept');
+      _writeSkill(sandbox, 'stolen');
+      Link(p.join(root, 'skills', 'stolen'))
+          .createSync(p.join(sandbox, 'skills', 'stolen'));
+
+      final report = _validator.validate(root);
+
+      expect(_errorCodes(report), ['PLUGIN_PATH_ESCAPE']);
+      expect(report.diagnostics.single.field, 'skills/stolen');
+      expect([for (final skill in report.skills) skill.name], ['kept']);
+    });
+
+    test('skips a Skill whose SKILL.md link escapes the root', () {
+      _writeJson(p.join(root, 'plugin.json'), _manifest());
+      _writeText(p.join(sandbox, 'SKILL.md'), '---\n---\n');
+      Directory(p.join(root, 'skills', 'stolen')).createSync(recursive: true);
+      Link(p.join(root, 'skills', 'stolen', 'SKILL.md'))
+          .createSync('../../../SKILL.md');
+
+      final report = _validator.validate(root);
+
+      expect(_errorCodes(report), ['PLUGIN_PATH_ESCAPE']);
+      expect(report.diagnostics.single.field, 'skills/stolen/SKILL.md');
+      expect(report.skills, isEmpty);
+    });
+
+    test('refuses an mcp.json link that resolves outside the root', () {
+      _writeJson(p.join(root, 'plugin.json'), _manifest());
+      _writeJson(p.join(sandbox, 'mcp.json'), {
+        r'$schema': portablePluginMcpSchema,
+        'mcpServers': <String, Object?>{},
+      });
+      Link(p.join(root, 'mcp.json')).createSync('../mcp.json');
+
+      final report = _validator.validate(root);
+
+      expect(_errorCodes(report), ['PLUGIN_PATH_ESCAPE']);
+      expect(report.mcpState, PortablePluginMcpState.invalid);
+    });
+
+    test('refuses an extension directory link that escapes the root', () {
+      _writeJson(p.join(root, 'plugin.json'), _manifest());
+      Link(p.join(root, 'com.example.client')).createSync(sandbox);
+
+      final report = _validator.validate(root);
+
+      expect(_errorCodes(report), ['PLUGIN_PATH_ESCAPE']);
+      expect(report.extensionNamespaces, isEmpty);
+    });
+
+    test('refuses any nested package link that escapes the root', () {
+      _writeJson(p.join(root, 'plugin.json'), _manifest());
+      _writeSkill(root, 'alpha');
+      Link(p.join(root, 'skills', 'alpha', 'references', 'secret'))
+          .createSync('/etc/hostname', recursive: true);
+
+      final report = _validator.validate(root);
+
+      expect(_errorCodes(report), ['PLUGIN_PATH_ESCAPE']);
+      expect(report.diagnostics.single.field, 'skills/alpha/references/secret');
+    });
+
+    test('refuses a dangling link whose target is outside the root', () {
+      _writeJson(p.join(root, 'plugin.json'), _manifest());
+      Link(p.join(root, 'ghost')).createSync('../missing/target');
+
+      final report = _validator.validate(root);
+
+      expect(_errorCodes(report), ['PLUGIN_PATH_ESCAPE']);
+      expect(report.diagnostics.single.field, 'ghost');
+    });
+
+    test('accepts links that stay inside the root', () {
+      _writeJson(p.join(root, 'plugin.json'), _manifest());
+      _writeSkill(root, 'alpha');
+      Link(p.join(root, 'skills', 'beta')).createSync('alpha');
+      Link(p.join(root, 'self')).createSync('.');
+      Link(p.join(root, 'pending')).createSync('not-yet');
+
+      final report = _validator.validate(root);
+
+      expect(report.valid, isTrue, reason: _codes(report).join(', '));
+      expect(
+        [for (final skill in report.skills) skill.name],
+        ['alpha', 'beta'],
+      );
+    });
+
+    test('tolerates a link loop inside the root', () {
+      _writeJson(p.join(root, 'plugin.json'), _manifest());
+      Link(p.join(root, 'loop-a')).createSync('loop-b');
+      Link(p.join(root, 'loop-b')).createSync('loop-a');
+
+      final report = _validator.validate(root);
+
+      expect(report.valid, isTrue, reason: _codes(report).join(', '));
+    });
+
+    test('validates a root reached through a link against its target', () {
+      _writeJson(p.join(root, 'plugin.json'), _manifest());
+      _writeSkill(root, 'alpha');
+      final alias = p.join(sandbox, 'alias');
+      Link(alias).createSync(root);
+
+      final report = _validator.validate(alias);
+
+      expect(report.valid, isTrue, reason: _codes(report).join(', '));
+      expect(report.root, alias);
+      expect([for (final skill in report.skills) skill.name], ['alpha']);
+    });
+  });
+
   group('validation', () {
     test('never writes to the package', () {
       _writeJson(p.join(root, 'plugin.json'), {..._manifest(), 'hooks': 1});
@@ -295,6 +866,10 @@ void main() {
       _validator.validate(root);
 
       expect(_snapshot(root), before);
+    });
+
+    test('refuses a blank root before reading anything', () {
+      expect(() => _validator.validate('  '), throwsA(isA<MambaException>()));
     });
 
     test('reports a missing root as invalid', () {
