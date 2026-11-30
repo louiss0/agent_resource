@@ -7,6 +7,39 @@ Agent Resource manages resources consumed by AI coding harnesses while preservin
 **Resource**:
 A skill, prompt, agent definition, MCP server configuration, plugin, or context file that a coding harness can consume.
 
+**Portable Plugin**:
+A package conforming to a published Agent Plugins specification. It is distinct from a source Pack and from a harness-native plugin format.
+
+**Plugin discovery root**:
+The selected directory of a catalog-less Pack in which to look for Portable Plugins. It is an inventory boundary, not necessarily the root of a Plugin package.
+
+**Plugin cutover**:
+The optional retirement of the original resources after migration to a Portable Plugin, distinct from creating the package.
+
+**Reviewed migration snapshot**:
+The exact remote source content and evidence bound to a Plugin migration review. It is not an installation snapshot or an update source.
+
+**Plugin availability**:
+The presence of a Portable Plugin package and marketplace registration for a consuming harness to discover. Availability establishes neither client installation, enablement, loading, nor authentication.
+
+**Client installation handoff**:
+An explicit delegation to a consuming harness's own installation mechanism so that the harness may materialize and manage a Portable Plugin in its client-owned state. It is not direct manipulation of that state nor proof of runtime activation.
+
+**Project enablement entry**:
+The exact project configuration setting that declares whether a local-marketplace Plugin is enabled for a trusted project. It is a selected configuration unit, not ownership of the containing file or proof of effective precedence.
+
+**Harness-specific publication**:
+The copy and registration state Agent Resource creates for one consuming harness. It establishes neither usability in another harness nor client installation or runtime activation.
+
+**Compatible portable subset**:
+The portable Plugin behavior a selected harness is qualified to consume without conversion. It is a compatibility boundary, not a claim of full Agent Plugins conformance.
+
+**Direct filesystem activation**:
+A harness installation mode in which placing a Plugin in a discovery root can make it active without a separate enablement step. Such placement is activation, not mere availability.
+
+**Shared activation**:
+Plugin content or configuration placed in repository scope with the intent that collaborators may receive or activate it. It is distinct from activation on the installing user's machine.
+
 **Prompt**:
 Reusable instructions intended for explicit user invocation rather than automatic model selection through a harness's normal skill-invocation mechanism. A Prompt's argument and execution semantics depend on its applicable profile.
 
