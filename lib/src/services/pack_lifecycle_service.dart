@@ -48,6 +48,7 @@ import '../pack/pack_skill_migration_review.dart';
 import '../pack/pack_state.dart';
 import '../pack/release_policy.dart' as release_policy;
 import '../pack/skill_admission.dart';
+import '../plugin/plugin_boundary.dart';
 import '../skill_files.dart';
 import '../skill_validation.dart';
 import '../validation/validation_diagnostics.dart';
@@ -4001,6 +4002,9 @@ interface class PackLifecycleService {
           }
           continue;
         }
+        // A discovery root inside a Plugin boundary holds Plugin internals,
+        // never standalone Skills.
+        if (_insidePluginBoundary(workspace, relativeRoot)) continue;
         final offerings = await discoverSkillSource(
           root: root,
           relativeRoot: relativeRoot,
@@ -4036,6 +4040,9 @@ interface class PackLifecycleService {
         exitCode: PackProcessStatus.invalidInput.code,
       );
     }
+    // An Agent discovery root inside a Plugin boundary holds Plugin
+    // internals, never standalone Agents.
+    if (_insidePluginBoundary(workspace, relativeRoot)) return const [];
     final result = <_PackValidationCandidate>[];
     var entries = 0;
     Future<void> visit(
@@ -4078,6 +4085,8 @@ interface class PackLifecycleService {
           );
         }
         if (childType == FileSystemEntityType.directory) {
+          // A Plugin marker is a package boundary: never descend into it.
+          if (hasPluginMarker(child.path, fileSystem: _fileSystem)) continue;
           await visit(child as fslib.Directory, childRelative, depth + 1);
         } else if (childType == FileSystemEntityType.file &&
             const {
@@ -4105,6 +4114,17 @@ interface class PackLifecycleService {
     await visit(_fileSystem.directory(root), relativeRoot, 0);
     return result;
   }
+
+  /// Whether the Pack-relative discovery root [relative] lies within a Plugin
+  /// boundary: a Plugin marker on the root itself or on any directory between
+  /// it and the Pack source root.
+  bool _insidePluginBoundary(AcquisitionWorkspace workspace, String relative) =>
+      enclosingPluginRoot(
+        sourceRoot: workspace.selectedRoot,
+        relativePath: relative,
+        fileSystem: _fileSystem,
+      ) !=
+      null;
 
   String _validationSourcePath(
     AcquisitionWorkspace workspace,
@@ -5206,8 +5226,9 @@ interface class PackLifecycleService {
         exitCode: PackProcessStatus.invalidInput.code,
       );
     }
+    final SourceCatalog catalog;
     try {
-      return PackConfiguration.parse(
+      catalog = PackConfiguration.parse(
         utf8.decode(bytes, allowMalformed: false),
         configPath: path,
         catalogScope: switch (type) {
@@ -5229,6 +5250,47 @@ interface class PackLifecycleService {
         exitCode: PackProcessStatus.invalidInput.code,
       );
     }
+    _refuseEncounteredPluginOwnership(workspace, catalog, path);
+    return catalog;
+  }
+
+  /// Refuses a declared standalone Skill, Agent or Prompt that lies within an
+  /// encountered Plugin boundary: a Plugin marker on the declared path or on
+  /// a directory above it. Declared Plugin roots are already checked by the
+  /// catalog parser. Only the marker is detected; the Plugin is never parsed.
+  void _refuseEncounteredPluginOwnership(
+    AcquisitionWorkspace workspace,
+    SourceCatalog catalog,
+    String catalogPath,
+  ) {
+    if (!catalog.declared) return;
+    final declarations = [
+      for (final (index, entry) in catalog.skills.indexed)
+        ('catalog.skills[$index].path', entry.path),
+      for (final (index, entry) in catalog.agents.indexed)
+        ('catalog.agents[$index].path', entry.path),
+      for (final (index, entry) in catalog.prompts.indexed)
+        ('catalog.prompts[$index].path', entry.path),
+    ];
+    final conflicts = <String>[];
+    for (final (issuePath, relative) in declarations) {
+      final root = enclosingPluginRoot(
+        sourceRoot: workspace.selectedRoot,
+        relativePath: relative,
+        fileSystem: _fileSystem,
+      );
+      if (root == null) continue;
+      conflicts.add(
+        '$issuePath: conflicts with the Plugin root ${jsonEncode(root)} '
+        'marked by its $pluginMarkerFileName: a Plugin owns every path '
+        'inside it, so it cannot also be declared as a standalone resource',
+      );
+    }
+    if (conflicts.isEmpty) return;
+    throw MambaException(
+      'Invalid publisher catalog $catalogPath: ${conflicts.join('\n')}',
+      exitCode: PackProcessStatus.invalidInput.code,
+    );
   }
 
   String _catalogPath(AcquisitionWorkspace workspace, String relative) {
@@ -5400,9 +5462,8 @@ interface class PackLifecycleService {
   /// The update track an ad-hoc source tracks by default. Git sources follow
   /// HEAD; downloads re-resolve the locator.
   PackUpdate _adHocTrack(PackSource source) => switch (source) {
-    GitHubPackSource() || GitPackSource() => const PackUpdate(
-      track: BranchTrack('HEAD'),
-    ),
+    GitHubPackSource() ||
+    GitPackSource() => const PackUpdate(track: BranchTrack('HEAD')),
     DownloadPackSource() => const PackUpdate(track: DownloadTrack()),
     _ => const PackUpdate(track: LocalTrack()),
   };
@@ -5472,20 +5533,22 @@ interface class PackLifecycleService {
       String table(String section) =>
           '[packs.${jsonEncode(pack.key)}.$section]';
       final block = StringBuffer()
-        ..writeln(
-          existing.isNotEmpty && !existing.endsWith('\n') ? '\n' : '',
-        )
+        ..writeln(existing.isNotEmpty && !existing.endsWith('\n') ? '\n' : '')
         ..writeln(table('source'))
         ..write(switch (source) {
-          LocalPackSource() => 'kind = "local"\n'
-              'path = ${jsonEncode(storedPath)}\n',
-          GitHubPackSource github => 'kind = "github"\n'
-              'host = ${jsonEncode(github.host)}\n'
-              'repository = ${jsonEncode(github.repository)}\n',
-          GitPackSource git => 'kind = "git"\n'
-              'url = ${jsonEncode(git.url)}\n',
-          DownloadPackSource download => 'kind = "download"\n'
-              'url = ${jsonEncode(download.url)}\n',
+          LocalPackSource() =>
+            'kind = "local"\n'
+                'path = ${jsonEncode(storedPath)}\n',
+          GitHubPackSource github =>
+            'kind = "github"\n'
+                'host = ${jsonEncode(github.host)}\n'
+                'repository = ${jsonEncode(github.repository)}\n',
+          GitPackSource git =>
+            'kind = "git"\n'
+                'url = ${jsonEncode(git.url)}\n',
+          DownloadPackSource download =>
+            'kind = "download"\n'
+                'url = ${jsonEncode(download.url)}\n',
         })
         ..writeln()
         ..writeln(table('discovery'))
@@ -5763,9 +5826,7 @@ interface class PackLifecycleService {
           exitCode: PackProcessStatus.cancelled.code,
         );
       }
-      final selected = <String>{
-        for (final index in picked) resolved[index],
-      };
+      final selected = <String>{for (final index in picked) resolved[index]};
       if (selected.contains('shared')) {
         final context = _context(request);
         final sharedRoot = _fileSystem.path.normalize(

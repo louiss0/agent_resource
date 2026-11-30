@@ -852,6 +852,12 @@ final class _Parser {
   final CliPreferences inheritedPreferences;
   final List<PackConfigurationIssue> issues = [];
 
+  /// The parsed standalone catalog paths with their issue paths.
+  final List<(String, String)> _standaloneDeclarations = [];
+
+  /// The accepted declared Plugin roots with their entry issue paths.
+  final List<(String, String)> _pluginRoots = [];
+
   PackConfiguration parse(
     Map<String, dynamic> document,
     PackConfigurationScope scope, {
@@ -1486,6 +1492,7 @@ final class _Parser {
     final plugins = List<PluginCatalogEntry>.unmodifiable(
       _parsePluginCatalog(catalog['plugins']),
     );
+    _checkPluginOwnership();
     final declaredPaths = <String>{
       for (final entry in skills) entry.path,
       for (final entry in prompts) entry.path,
@@ -1516,7 +1523,7 @@ final class _Parser {
       return [];
     }
     final result = <PluginCatalogEntry>[];
-    final accepted = <(String, String)>[];
+    final accepted = _pluginRoots;
     for (var index = 0; index < value.length; index++) {
       final path = 'catalog.plugins[$index]';
       final entry = _map(value[index], path);
@@ -1537,6 +1544,25 @@ final class _Parser {
       result.add(PluginCatalogEntry(entryPath));
     }
     return result;
+  }
+
+  /// Refuses every standalone Skill, Agent or Prompt declaration that lies
+  /// within a declared Plugin root. A Plugin owns its internals: a component
+  /// is never dual-owned by the Plugin and a standalone entry, and it is never
+  /// extracted from the package.
+  void _checkPluginOwnership() {
+    for (final (declared, declaredPath) in _standaloneDeclarations) {
+      for (final (root, rootPath) in _pluginRoots) {
+        if (!_withinPluginRoot(root, declared)) continue;
+        _error(
+          declaredPath,
+          'conflicts with the Plugin root ${_quote(root)} at $rootPath.path: '
+          'a Plugin owns every path inside it, so it cannot also be declared '
+          'as a standalone resource',
+        );
+        break;
+      }
+    }
   }
 
   String? _pluginRootConflict(String root, List<(String, String)> accepted) {
@@ -1622,6 +1648,7 @@ final class _Parser {
       if (!paths.add(entryPath)) {
         _error('$path.path', 'duplicates a Skill catalog path');
       }
+      _standaloneDeclarations.add((entryPath, '$path.path'));
       result.add(SkillCatalogEntry(entryPath));
     }
     return result;
@@ -1656,6 +1683,7 @@ final class _Parser {
         _error('$path.profile', 'must be exactly claude, codex, or pi');
         continue;
       }
+      _standaloneDeclarations.add((entryPath, '$path.path'));
       result.add(PromptCatalogEntry(path: entryPath, profile: profile));
     }
     return result;
@@ -1697,6 +1725,7 @@ final class _Parser {
       if (!paths.add(entryPath)) {
         _error('$path.path', 'duplicates an Agent catalog path');
       }
+      _standaloneDeclarations.add((entryPath, '$path.path'));
       result.add(AgentCatalogEntry(path: entryPath, profile: nativeProfile));
     }
     return result;
@@ -1915,6 +1944,11 @@ bool _safeRelative(String path, {bool allowRoot = false}) {
         (segment) => segment.isNotEmpty && segment != '.' && segment != '..',
       );
 }
+
+/// Whether the safe source-relative [path] is the Plugin [root] itself or
+/// lies inside it.
+bool _withinPluginRoot(String root, String path) =>
+    root == path || _containsPath(root, path);
 
 /// Whether the safe source-relative [descendant] lies strictly inside
 /// [ancestor]. The source root (`.`) contains every other path.
