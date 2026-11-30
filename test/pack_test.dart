@@ -133,16 +133,16 @@ void main() {
           if (operation != 'rollback') {
             test('rejects --only without a --type selection', () async {
               final service = RecordingPackService();
-              final result = await createExecutor(
-                packLifecycle: service,
-              ).fake().execute([
-                'pack',
-                operation,
-                'owner/repo',
-                '--only',
-                'reviewer',
-                if (operation != 'validate') '--yes',
-              ]);
+              final result = await createExecutor(packLifecycle: service)
+                  .fake()
+                  .execute([
+                    'pack',
+                    operation,
+                    'owner/repo',
+                    '--only',
+                    'reviewer',
+                    if (operation != 'validate') '--yes',
+                  ]);
               expect(
                 result,
                 isA<MambaFailureResult>().having(
@@ -263,6 +263,44 @@ void main() {
           expect(result, isA<MambaFailureResult>());
           expect(service.discoveries, isEmpty);
         });
+        test('selects Plugins only for an explicit --type plugin', () async {
+          final service = RecordingPackService();
+          final executor = createExecutor(packLifecycle: service).fake();
+          final typed = await executor.execute([
+            'pack',
+            'discover',
+            'owner/repo',
+            '--type',
+            'plugin',
+          ]);
+          final untyped = await executor.execute([
+            'pack',
+            'discover',
+            'owner/repo',
+          ]);
+          expect(typed, isA<MambaSuccessResult>());
+          expect(untyped, isA<MambaSuccessResult>());
+          expect(service.requests, isEmpty);
+          expect(service.discoveries.map((request) => request.types), [
+            [PackResourceType.plugin],
+            isEmpty,
+          ]);
+        });
+        test('pack install does not accept --type plugin yet', () async {
+          final service = RecordingPackService();
+          final result = await createExecutor(packLifecycle: service)
+              .fake()
+              .execute([
+                'pack',
+                'install',
+                'owner/repo',
+                '--type',
+                'plugin',
+                '--yes',
+              ]);
+          expect(result, isA<MambaFailureResult>());
+          expect(service.requests, isEmpty);
+        });
       });
       group('source', () {
         for (final operation in ['associate', 'change']) {
@@ -293,12 +331,9 @@ void main() {
       group('MCP opt-in (story 33)', () {
         test('excludes MCP from the default resource types', () async {
           final service = RecordingPackService();
-          await createExecutor(packLifecycle: service).fake().execute([
-            'pack',
-            'install',
-            'owner/repo',
-            '--yes',
-          ]);
+          await createExecutor(packLifecycle: service)
+              .fake()
+              .execute(['pack', 'install', 'owner/repo', '--yes']);
           expect(service.requests.single.resourceTypes, [
             PackResourceType.skill,
             PackResourceType.agent,

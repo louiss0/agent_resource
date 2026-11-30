@@ -210,6 +210,46 @@ agents_directory = "custom/agents"
       );
     });
 
+    test('a Plugin discovery root is chosen only when configured', () {
+      final config = PackConfiguration.parse('''
+schema_version = 1
+[packs."default".source]
+kind = "local"
+path = "default"
+[packs."custom".source]
+kind = "local"
+path = "custom"
+[packs."custom".discovery]
+plugins_directory = "vendor/plugins"
+[packs."root".source]
+kind = "local"
+path = "root"
+[packs."root".discovery]
+plugins_directory = "."
+''');
+      expect(config.findPack('default')!.discovery.pluginsDirectory, isNull);
+      expect(
+        config.findPack('custom')!.discovery.pluginsDirectory,
+        'vendor/plugins',
+      );
+      expect(config.findPack('root')!.discovery.pluginsDirectory, '.');
+      for (final value in ['../escape', '/absolute', 'a//b', '']) {
+        final error = _parseError('''
+schema_version = 1
+[packs."local".source]
+kind = "local"
+path = "pack"
+[packs."local".discovery]
+plugins_directory = '$value'
+''');
+        expect(
+          error.issues.map((issue) => issue.keyPath),
+          contains('packs."local".discovery.plugins_directory'),
+          reason: value,
+        );
+      }
+    });
+
     test('rejects unsafe discovery paths and unknown fields', () {
       for (final value in [
         '',

@@ -130,8 +130,7 @@ void main() {
 
       expect(output, contains('Common first tasks:'));
       const tasks = <String, String>{
-        'Install a Pack or Skill':
-            'agent-resource pack install <pack-or-path>',
+        'Install a Pack or Skill': 'agent-resource pack install <pack-or-path>',
         'Add an MCP registration': 'agent-resource mcp register --name <svc> --harness claude --scope project',
         'Inject a Context template': 'agent-resource context inject <name>',
         'Show effective preferences': 'agent-resource config effective',

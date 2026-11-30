@@ -47,15 +47,12 @@ void main() {
 
     test('pi is a Skill installation target with harness-owned roots', () {
       final catalog = HarnessCatalog.instance;
-      expect(
-        catalog.skillInstallationTargets,
-        <HarnessId>[
-          HarnessId.claude,
-          HarnessId.codex,
-          HarnessId.pi,
-          HarnessId.antigravity,
-        ],
-      );
+      expect(catalog.skillInstallationTargets, <HarnessId>[
+        HarnessId.claude,
+        HarnessId.codex,
+        HarnessId.pi,
+        HarnessId.antigravity,
+      ]);
       final pi = catalog.requireSkillInstallation(HarnessId.pi);
       expect(pi.installationRoot, SkillInstallationRoot.harness);
       expect(pi.projectInstallationDestination, 'pi');

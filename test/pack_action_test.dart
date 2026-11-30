@@ -331,105 +331,113 @@ track = { kind = "local" }
           ]);
         });
 
-        test('installs an ad-hoc directory and registers its configuration', () async {
-          final fs = MemoryFileSystem(style: FileSystemStyle.posix);
-          fs.directory('/project').createSync();
-          fs.directory('/home').createSync();
-          fs.directory('/source/my-skill').createSync(recursive: true);
-          fs
-              .file('/source/my-skill/SKILL.md')
-              .writeAsStringSync(
-                '---\nname: my-skill\ndescription: Test.\n---\nBody.\n',
-              );
-          PackLifecycleService service() =>
-              PackLifecycleService(fileSystem: fs);
-          List<String> args(String operation, String pack) => [
-            'pack',
-            operation,
-            pack,
-            '--type',
-            'skill',
-            '--scope',
-            'project',
-            '--cwd',
-            '/project/',
-            '--project-root',
-            '/project/',
-            '--home',
-            '/home/',
-            '--yes',
-          ];
+        test(
+          'installs an ad-hoc directory and registers its configuration',
+          () async {
+            final fs = MemoryFileSystem(style: FileSystemStyle.posix);
+            fs.directory('/project').createSync();
+            fs.directory('/home').createSync();
+            fs.directory('/source/my-skill').createSync(recursive: true);
+            fs
+                .file('/source/my-skill/SKILL.md')
+                .writeAsStringSync(
+                  '---\nname: my-skill\ndescription: Test.\n---\nBody.\n',
+                );
+            PackLifecycleService service() =>
+                PackLifecycleService(fileSystem: fs);
+            List<String> args(String operation, String pack) => [
+              'pack',
+              operation,
+              pack,
+              '--type',
+              'skill',
+              '--scope',
+              'project',
+              '--cwd',
+              '/project/',
+              '--project-root',
+              '/project/',
+              '--home',
+              '/home/',
+              '--yes',
+            ];
 
-          Executor executor() => createExecutor(
-            fileSystem: fs,
-            packLifecycle: service(),
-          );
-          final installed = await executor().fake().execute([
-                ...args('install', '/source/my-skill'),
-                '--target',
-                'claude',
-                '--method',
-                'copy',
-              ]);
-          expect(
-            installed,
-            isA<MambaSuccessResult>(),
-            reason: installed is MambaFailureResult
-                ? installed.message
-                : null,
-          );
+            Executor executor() =>
+                createExecutor(fileSystem: fs, packLifecycle: service());
+            final installed = await executor().fake().execute([
+              ...args('install', '/source/my-skill'),
+              '--target',
+              'claude',
+              '--method',
+              'copy',
+            ]);
+            expect(
+              installed,
+              isA<MambaSuccessResult>(),
+              reason: installed is MambaFailureResult
+                  ? installed.message
+                  : null,
+            );
 
-          final config = fs
-              .file('/project/agent-resources.toml')
-              .readAsStringSync();
-          expect(config, contains('schema_version = 1'));
-          expect(config, contains('[packs."adhoc-'));
-          expect(config, contains('kind = "local"'));
-          expect(config, contains('skills_directory = "."'));
+            final config = fs
+                .file('/project/agent-resources.toml')
+                .readAsStringSync();
+            expect(config, contains('schema_version = 1'));
+            expect(config, contains('[packs."adhoc-'));
+            expect(config, contains('kind = "local"'));
+            expect(config, contains('skills_directory = "."'));
 
-          final updated = await executor().fake().execute(
-            args('update', '/source/my-skill'),
-          );
-          expect(
-            updated,
-            isA<MambaSuccessResult>(),
-            reason: updated is MambaFailureResult ? updated.message : null,
-          );
-        });
+            final updated = await executor().fake().execute(
+              args('update', '/source/my-skill'),
+            );
+            expect(
+              updated,
+              isA<MambaSuccessResult>(),
+              reason: updated is MambaFailureResult ? updated.message : null,
+            );
+          },
+        );
 
-        test('still refuses an unmatched pack key without a manifest', () async {
-          final fs = MemoryFileSystem(style: FileSystemStyle.posix);
-          fs.directory('/project').createSync();
-          fs.directory('/home').createSync();
-          final result = await createExecutor(
-            fileSystem: fs,
-            packLifecycle: PackLifecycleService(fileSystem: fs),
-          ).fake().execute([
-            'pack',
-            'install',
-            'missing-pack',
-            '--type',
-            'skill',
-            '--scope',
-            'project',
-            '--cwd',
-            '/project/',
-            '--project-root',
-            '/project/',
-            '--home',
-            '/home/',
-            '--yes',
-          ]);
-          expect(
-            result,
-            isA<MambaFailureResult>().having(
-              (value) => value.message,
-              'message',
-              contains('No configured pack or source matches'),
-            ),
-          );
-          expect(fs.file('/project/agent-resources.toml').existsSync(), isFalse);
-        });
+        test(
+          'still refuses an unmatched pack key without a manifest',
+          () async {
+            final fs = MemoryFileSystem(style: FileSystemStyle.posix);
+            fs.directory('/project').createSync();
+            fs.directory('/home').createSync();
+            final result =
+                await createExecutor(
+                  fileSystem: fs,
+                  packLifecycle: PackLifecycleService(fileSystem: fs),
+                ).fake().execute([
+                  'pack',
+                  'install',
+                  'missing-pack',
+                  '--type',
+                  'skill',
+                  '--scope',
+                  'project',
+                  '--cwd',
+                  '/project/',
+                  '--project-root',
+                  '/project/',
+                  '--home',
+                  '/home/',
+                  '--yes',
+                ]);
+            expect(
+              result,
+              isA<MambaFailureResult>().having(
+                (value) => value.message,
+                'message',
+                contains('No configured pack or source matches'),
+              ),
+            );
+            expect(
+              fs.file('/project/agent-resources.toml').existsSync(),
+              isFalse,
+            );
+          },
+        );
 
         test('rejects unknown options before calling the lifecycle', () async {
           final service = RecordingPackService();
