@@ -832,6 +832,306 @@ env = { GITHUB_TOKEN = "ghp_supersecretvalue" }
         expect(configuration.catalog.mcp, isEmpty);
       });
     });
+
+    group('declared Plugin catalog', () {
+      List<String> pluginPaths(String body, {PackCatalogSection? scope}) =>
+          PackConfiguration.parse(
+            'schema_version = 1\n$body',
+            catalogScope: scope,
+          ).catalog.plugins.map((entry) => entry.path).toList();
+
+      List<PackConfigurationIssue> pluginIssues(
+        String body, {
+        PackCatalogSection? scope,
+      }) {
+        try {
+          PackConfiguration.parse(
+            'schema_version = 1\n$body',
+            catalogScope: scope,
+          );
+        } on PackConfigurationException catch (error) {
+          return error.issues;
+        }
+        fail('Expected the Plugin catalog to be refused.');
+      }
+
+      test('parses repeatable Plugin roots alongside other sections', () {
+        final configuration = PackConfiguration.parse(r'''
+schema_version = 1
+[[catalog.skills]]
+path = "skills/review"
+[[catalog.agents]]
+path = "agents/reviewer.md"
+profile = "claude"
+[[catalog.prompts]]
+path = "prompts/ship.md"
+profile = "codex"
+[[catalog.plugins]]
+path = "plugins/review-kit"
+[[catalog.plugins]]
+path = "plugins/ship-kit"
+''');
+
+        expect(configuration.catalog.declared, isTrue);
+        expect(configuration.catalog.plugins.map((entry) => entry.path), [
+          'plugins/review-kit',
+          'plugins/ship-kit',
+        ]);
+        expect(configuration.catalog.skills.single.path, 'skills/review');
+        expect(configuration.catalog.agents.single.path, 'agents/reviewer.md');
+        expect(configuration.catalog.prompts.single.path, 'prompts/ship.md');
+      });
+
+      test('accepts the Pack source root as a single Plugin root', () {
+        expect(pluginPaths('[[catalog.plugins]]\npath = "."\n'), ['.']);
+      });
+
+      test('an omitted or empty Plugin section still declares the catalog', () {
+        final omitted = PackConfiguration.parse(r'''
+schema_version = 1
+[[catalog.skills]]
+path = "skills/review"
+''').catalog;
+        final empty = PackConfiguration.parse(r'''
+schema_version = 1
+[catalog]
+plugins = []
+''').catalog;
+
+        expect(omitted.declared, isTrue);
+        expect(omitted.plugins, isEmpty);
+        expect(empty.declared, isTrue);
+        expect(empty.plugins, isEmpty);
+      });
+
+      test('a configuration without a catalog declares nothing', () {
+        final catalog = PackConfiguration.parse('schema_version = 1\n').catalog;
+
+        expect(catalog.declared, isFalse);
+        expect(catalog.plugins, isEmpty);
+      });
+
+      test('refuses duplicate Plugin roots at the later entry', () {
+        final issues = pluginIssues(r'''
+[[catalog.plugins]]
+path = "plugins/review-kit"
+[[catalog.plugins]]
+path = "plugins/review-kit"
+''');
+
+        expect(issues.map((issue) => issue.keyPath), [
+          'catalog.plugins[1].path',
+        ]);
+        expect(issues.single.message, contains('catalog.plugins[0].path'));
+        expect(issues.single.message, contains('duplicates'));
+      });
+
+      test('refuses nested and overlapping Plugin roots in either order', () {
+        final issues = pluginIssues(r'''
+[[catalog.plugins]]
+path = "plugins/kit"
+[[catalog.plugins]]
+path = "plugins/kit/inner"
+[[catalog.plugins]]
+path = "plugins"
+[[catalog.plugins]]
+path = "plugins/kit-two"
+''');
+
+        expect(issues.map((issue) => issue.keyPath), [
+          'catalog.plugins[1].path',
+          'catalog.plugins[2].path',
+        ]);
+        expect(issues[0].message, contains('nested inside'));
+        expect(issues[0].message, contains('"plugins/kit"'));
+        expect(issues[1].message, contains('contains'));
+      });
+
+      test('the source root overlaps every other Plugin root', () {
+        final issues = pluginIssues(r'''
+[[catalog.plugins]]
+path = "plugins/kit"
+[[catalog.plugins]]
+path = "."
+''');
+
+        expect(issues.single.keyPath, 'catalog.plugins[1].path');
+        expect(issues.single.message, contains('contains'));
+      });
+
+      test('refuses absolute and uncontained Plugin roots', () {
+        final issues = pluginIssues(r'''
+[[catalog.plugins]]
+path = "/opt/plugins/kit"
+[[catalog.plugins]]
+path = "../outside"
+[[catalog.plugins]]
+path = "plugins/../../outside"
+[[catalog.plugins]]
+path = 'C:\plugins\kit'
+[[catalog.plugins]]
+path = "plugins/kit/"
+[[catalog.plugins]]
+path = ""
+''');
+
+        expect(issues.map((issue) => issue.keyPath), [
+          for (var index = 0; index < 6; index++)
+            'catalog.plugins[$index].path',
+        ]);
+        expect(
+          issues.map((issue) => issue.message).toSet().single,
+          'must be a safe forward-slash source-relative path',
+        );
+      });
+
+      test('refuses unknown keys, missing paths and malformed entries', () {
+        final issues = pluginIssues(r'''
+[[catalog.plugins]]
+path = "plugins/kit"
+name = "kit"
+[[catalog.plugins]]
+profile = "codex"
+[[catalog.plugins]]
+path = 7
+''');
+        final paths = issues.map((issue) => issue.keyPath).toList();
+
+        expect(
+          paths,
+          containsAll([
+            'catalog.plugins[0].name',
+            'catalog.plugins[1].profile',
+            'catalog.plugins[1].path',
+            'catalog.plugins[2].path',
+          ]),
+        );
+        expect(
+          issues
+              .where((issue) => issue.keyPath == 'catalog.plugins[0].name')
+              .map((issue) => issue.message),
+          contains('unknown field'),
+        );
+      });
+
+      test('refuses a Plugin section that is not an array of tables', () {
+        final issues = pluginIssues('[catalog]\nplugins = "plugins/kit"\n');
+
+        expect(
+          issues.map((issue) => issue.keyPath),
+          everyElement('catalog.plugins'),
+        );
+        expect(
+          issues.map((issue) => issue.message),
+          contains('must be an array of entry tables'),
+        );
+      });
+
+      test('reads Plugin roots for every non-MCP catalog selection', () {
+        const body = '[[catalog.plugins]]\npath = "plugins/kit"\n';
+        for (final scope in [
+          null,
+          PackCatalogSection.all,
+          PackCatalogSection.skills,
+          PackCatalogSection.agents,
+          PackCatalogSection.prompts,
+        ]) {
+          expect(pluginPaths(body, scope: scope), [
+            'plugins/kit',
+          ], reason: '$scope');
+        }
+      });
+
+      test('an explicit MCP selection never reads the Plugin section', () {
+        final catalog = PackConfiguration.parse(r'''
+schema_version = 1
+[[catalog.plugins]]
+path = "/absolute"
+unknown = true
+[[catalog.mcp]]
+name = "github"
+command = "npx"
+''', catalogScope: PackCatalogSection.mcp).catalog;
+
+        expect(catalog.plugins, isEmpty);
+        expect(catalog.mcp.single.name, 'github');
+      });
+    });
+
+    group('existing catalog sections with Plugin support (regression)', () {
+      test('Skill, Agent and Prompt scopes keep their section isolation', () {
+        const source = r'''
+schema_version = 1
+[[catalog.skills]]
+path = "skills/review"
+[[catalog.agents]]
+path = "agents/reviewer.md"
+profile = "codex"
+[[catalog.prompts]]
+path = "prompts/ship.md"
+[[catalog.plugins]]
+path = "plugins/kit"
+''';
+        final skills = PackConfiguration.parse(
+          source,
+          catalogScope: PackCatalogSection.skills,
+        ).catalog;
+        final agents = PackConfiguration.parse(
+          source,
+          catalogScope: PackCatalogSection.agents,
+        ).catalog;
+        final prompts = PackConfiguration.parse(
+          source,
+          catalogScope: PackCatalogSection.prompts,
+        ).catalog;
+
+        expect(skills.skills.single.path, 'skills/review');
+        expect(skills.agents, isEmpty);
+        expect(skills.prompts, isEmpty);
+        expect(agents.skills, isEmpty);
+        expect(agents.agents.single.path, 'agents/reviewer.md');
+        expect(agents.prompts, isEmpty);
+        expect(prompts.skills.single.path, 'skills/review');
+        expect(prompts.agents, isEmpty);
+        expect(prompts.prompts.single.path, 'prompts/ship.md');
+        for (final catalog in [skills, agents, prompts]) {
+          expect(catalog.mcp, isEmpty);
+        }
+      });
+
+      test('existing sections still refuse an empty array', () {
+        final error = _parseError(
+          'schema_version = 1\n[catalog]\nskills = []\n',
+        );
+
+        expect(error.issues.single.keyPath, 'catalog.skills');
+        expect(
+          error.issues.single.message,
+          'Must contain at least one item when present.',
+        );
+      });
+
+      test('unknown catalog sections are still refused', () {
+        final error = _parseError(
+          'schema_version = 1\n[[catalog.hooks]]\npath = "hooks"\n',
+        );
+
+        expect(error.issues.map((issue) => issue.keyPath), ['catalog.hooks']);
+        expect(error.issues.single.message, 'unknown field');
+      });
+
+      test('a Skill and Prompt path collision is still refused', () {
+        final error = _parseError(r'''
+schema_version = 1
+[[catalog.skills]]
+path = "shared"
+[[catalog.prompts]]
+path = "shared"
+''');
+
+        expect(error.issues.single.keyPath, 'catalog');
+      });
+    });
   });
 }
 
