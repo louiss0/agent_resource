@@ -617,6 +617,63 @@ profile = "claude"
       );
 
       test(
+        'a declared Skill that contains an encountered marker conflicts',
+        () async {
+          writeCatalog('''
+schema_version = 1
+[[catalog.skills]]
+path = "skills/review"
+''');
+          writeSkill('skills/review', skill('review'));
+          writePluginMarker('skills/review/assets/kit');
+          writeFile('skills/review/assets/kit/agents/reviewer.md', agent);
+          final service = PackLifecycleService.withDependencies(fileSystem: fs);
+
+          await expectLater(
+            service.discover(request()),
+            throwsA(
+              isA<MambaException>().having(
+                (error) => error.message,
+                'diagnostic',
+                allOf(
+                  contains('catalog.skills[0].path'),
+                  contains('"skills/review/assets/kit"'),
+                ),
+              ),
+            ),
+          );
+        },
+      );
+
+      test(
+        'a declared Prompt directory that contains a marker conflicts',
+        () async {
+          writeCatalog('''
+schema_version = 1
+[[catalog.prompts]]
+path = "prompts/kit"
+''');
+          writeFile('prompts/kit/assistant.md', '# Assistant\n');
+          writePluginMarker('prompts/kit/bundled');
+          final service = PackLifecycleService.withDependencies(fileSystem: fs);
+
+          await expectLater(
+            service.discover(request()),
+            throwsA(
+              isA<MambaException>().having(
+                (error) => error.message,
+                'diagnostic',
+                allOf(
+                  contains('catalog.prompts[0].path'),
+                  contains('"prompts/kit/bundled"'),
+                ),
+              ),
+            ),
+          );
+        },
+      );
+
+      test(
         'native MCP files inside a root Plugin boundary are not discovered',
         () async {
           writePluginMarker('.');

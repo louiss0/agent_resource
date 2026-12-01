@@ -5651,8 +5651,11 @@ interface class PackLifecycleService {
 
   /// Refuses a declared standalone Skill, Agent or Prompt that lies within an
   /// encountered Plugin boundary: a Plugin marker on the declared path or on
-  /// a directory above it. Declared Plugin roots are already checked by the
-  /// catalog parser. Only the marker is detected; the Plugin is never parsed.
+  /// a directory above it. A Skill or Prompt directory is installed with its
+  /// whole tree, so one that contains a marked directory is refused too, like
+  /// one that contains a declared Plugin root. Declared Plugin roots are
+  /// already checked by the catalog parser. Only the marker is detected; the
+  /// Plugin is never parsed.
   void _refuseEncounteredPluginOwnership(
     AcquisitionWorkspace workspace,
     SourceCatalog catalog,
@@ -5661,24 +5664,39 @@ interface class PackLifecycleService {
     if (!catalog.declared) return;
     final declarations = [
       for (final (index, entry) in catalog.skills.indexed)
-        ('catalog.skills[$index].path', entry.path),
+        ('catalog.skills[$index].path', entry.path, directory: true),
       for (final (index, entry) in catalog.agents.indexed)
-        ('catalog.agents[$index].path', entry.path),
+        ('catalog.agents[$index].path', entry.path, directory: false),
       for (final (index, entry) in catalog.prompts.indexed)
-        ('catalog.prompts[$index].path', entry.path),
+        ('catalog.prompts[$index].path', entry.path, directory: true),
     ];
     final conflicts = <String>[];
-    for (final (issuePath, relative) in declarations) {
+    for (final (issuePath, relative, :directory) in declarations) {
       final root = enclosingPluginRoot(
         sourceRoot: workspace.selectedRoot,
         relativePath: relative,
         fileSystem: _fileSystem,
       );
-      if (root == null) continue;
+      if (root != null) {
+        conflicts.add(
+          '$issuePath: conflicts with the Plugin root ${jsonEncode(root)} '
+          'marked by its $pluginMarkerFileName: a Plugin owns every path '
+          'inside it, so it cannot also be declared as a standalone resource',
+        );
+        continue;
+      }
+      if (!directory) continue;
+      final contained = containedPluginRoot(
+        sourceRoot: workspace.selectedRoot,
+        relativePath: relative,
+        fileSystem: _fileSystem,
+      );
+      if (contained == null) continue;
       conflicts.add(
-        '$issuePath: conflicts with the Plugin root ${jsonEncode(root)} '
+        '$issuePath: contains the Plugin root ${jsonEncode(contained)} '
         'marked by its $pluginMarkerFileName: a Plugin owns every path '
-        'inside it, so it cannot also be declared as a standalone resource',
+        'inside it, so it cannot also be installed as part of a standalone '
+        'resource',
       );
     }
     if (conflicts.isEmpty) return;
