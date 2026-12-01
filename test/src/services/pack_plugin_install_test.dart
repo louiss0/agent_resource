@@ -175,6 +175,7 @@ track = { kind = "local" }
       String? release,
       String? bump,
       bool includePrerelease = false,
+      String? stateDir,
     }) => PackLifecycleRequest(
       operation: operation,
       resourceType: types.first,
@@ -200,6 +201,7 @@ track = { kind = "local" }
       release: release,
       bump: bump,
       includePrerelease: includePrerelease,
+      stateDir: stateDir,
     );
 
     List<String> snapshot() => [
@@ -357,6 +359,46 @@ track = { kind = "local" }
         );
         expect(activated.outcome, 'activated');
         expect(writes(), contains('activate codex review-kit'));
+      });
+
+      test('the rerun command repeats --state-dir with the Pack option '
+          'spelling', () async {
+        final state = fs.path.join(sandbox.path, 'state');
+        final result = await service().execute(request(stateDir: state));
+        final command =
+            (result.report! as PluginInstallReport).activationCommand!;
+        expect(command, contains(' --state-dir $state '));
+        expect(command, isNot(contains(' --state ')));
+      });
+
+      test('the rerun command of an unconfigured local Pack names its '
+          'source path, not the synthetic Pack key', () async {
+        final other = fs.directory(fs.path.join(sandbox.path, 'other'))
+          ..createSync();
+        writePlugin(other, 'review-kit');
+        final drivers = registry();
+        final result = await service(drivers)
+            .execute(request(pack: other.path));
+        final command =
+            (result.report! as PluginInstallReport).activationCommand!;
+        expect(
+          command,
+          startsWith('agent-resource pack install ${other.path} --type plugin'),
+        );
+        expect(command, isNot(contains('adhoc-')));
+
+        // The printed Pack positional resolves to the same reviewed plan.
+        final planId = RegExp(r'plan_v1_[0-9a-f]+').firstMatch(command)![0]!;
+        journal.clear();
+        final activated = await service(drivers).execute(
+          request(
+            pack: other.path,
+            clientInstall: true,
+            ackClientsStopped: true,
+            reviewedPlan: planId,
+          ),
+        );
+        expect(activated.outcome, 'activated');
       });
 
       test('a lane left available during activation gets the rerun '
@@ -905,6 +947,77 @@ track = { kind = "release", artifact = "archive" }
       );
     });
 
+    group('an acquisition that omitted source links', () {
+      PackLifecycleService omitting(List<String> omitted, {String? subpath}) =>
+          PackLifecycleService.withDependencies(
+            fileSystem: fs,
+            pluginDrivers: registry(),
+            acquisition: _LocalAcquisition(
+              source.path,
+              fileSystem: fs,
+              omittedLinkPaths: omitted,
+              subpath: subpath,
+            ),
+          );
+
+      test('refuses before writes to install a Plugin that lost a '
+          'member', () async {
+        final before = snapshot();
+        await expectLater(
+          omitting(const ['review-kit/skills/shared']).execute(request()),
+          refusal('review-kit'),
+        );
+        expect(snapshot(), before);
+        expect(writes(), isEmpty);
+      });
+
+      test('previews the incomplete Plugin as invalid', () async {
+        final report = await omitting(const ['review-kit/skills/shared'])
+            .discover(
+              PackDiscoveryRequest(
+                pack: 'local/demo',
+                types: const [PackResourceType.plugin],
+                processWorkingDirectory: sandbox.path,
+                environment: {'HOME': home.path},
+                scope: LifecycleScope.project,
+                cwd: project.path,
+                projectRoot: project.path,
+                home: home.path,
+              ),
+            );
+        final plugins = {
+          for (final candidate in report.candidates)
+            candidate.plugin!.root: candidate.plugin!,
+        };
+        expect(plugins['review-kit']!.valid, isFalse);
+        expect(
+          plugins['review-kit']!.report.diagnostics.map((d) => d.code),
+          contains('PLUGIN_LINK_OMITTED'),
+        );
+        expect(plugins['mcp-kit']!.valid, isTrue);
+      });
+
+      test('maps omitted links below a subpath to the Pack root', () async {
+        await expectLater(
+          omitting(const [
+            'packs/demo/review-kit/skills/shared',
+          ], subpath: 'packs/demo').execute(request()),
+          refusal('review-kit'),
+        );
+        expect(writes(), isEmpty);
+      });
+
+      test('a link omitted outside the selected Plugin does not affect '
+          'it', () async {
+        final result = await omitting(const [
+          'mcp-kit/skills/shared',
+          'docs/alias',
+        ]).execute(request());
+        expect(result.outcome, 'availability-only');
+        expect(writes(), ['publish codex review-kit']);
+      });
+    });
+
     test('a lane write failure leaves other lanes independent', () async {
       final drivers = registry(failRun: const {PortablePluginLane.codex});
       final result = await service(drivers)
@@ -958,10 +1071,17 @@ void writePlugin(fslib.Directory source, String name, {bool mcp = false}) {
 
 /// Acquires a fixed local directory as the Pack source.
 final class _LocalAcquisition implements AcquisitionService {
-  _LocalAcquisition(this.path, {required this.fileSystem});
+  _LocalAcquisition(
+    this.path, {
+    required this.fileSystem,
+    this.omittedLinkPaths = const [],
+    this.subpath,
+  });
 
   final String path;
   final fslib.FileSystem fileSystem;
+  final List<String> omittedLinkPaths;
+  final String? subpath;
 
   @override
   Future<AcquisitionWorkspace> acquire(AcquisitionRequest request) async =>
@@ -969,11 +1089,12 @@ final class _LocalAcquisition implements AcquisitionService {
         selectedRoot: path,
         selectedFile: null,
         fileSystem: fileSystem,
+        omittedLinkPaths: omittedLinkPaths,
         provenance: AcquisitionProvenance(
           kind: AcquisitionLocatorKind.local,
           requestedLocator: request.locator,
           resolvedLocator: path,
-          subpath: request.subpath,
+          subpath: subpath ?? request.subpath,
           temporary: false,
           directFile: false,
           durableLocalDirectory: true,

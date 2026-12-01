@@ -521,6 +521,9 @@ final class PackActionCommand extends Command {
           _allowIncompatibleTargets,
         ])
           if (valueOf(flag)) '--${flag.name}',
+        // Only the Plugin install checks a reviewed plan; a native install
+        // would silently ignore a stale one.
+        if (valueOf(_reviewedPlan) != null) '--${_reviewedPlan.name}',
       ];
       if (pluginOnly.isNotEmpty) {
         throw MambaException(

@@ -84,12 +84,59 @@ void main() {
       expect(enclosing('anything', declared: ['.']), '.');
     });
 
+    test('a declared root encloses its descendants without regard to case', () {
+      expect(enclosing('.codex/config.toml', declared: ['.CODEX']), '.CODEX');
+      expect(
+        enclosing('plugins/kit/skill', declared: ['Plugins/Kit']),
+        'Plugins/Kit',
+      );
+      expect(enclosing('plugins/kit-two', declared: ['Plugins/Kit']), isNull);
+    });
+
     test('the walk never traverses a link', () {
       marker('real/kit');
       fs.link(at('alias')).createSync(at('real'));
 
       expect(enclosing('alias/kit/skill'), isNull);
       expect(enclosing('real/kit/skill'), 'real/kit');
+    });
+
+    String? contained(String relative) => containedPluginRoot(
+      sourceRoot: source,
+      relativePath: relative,
+      fileSystem: fs,
+    );
+
+    test('the shallowest marker below a directory is its contained '
+        'Plugin root', () {
+      marker('skills/review/assets/kit');
+      marker('skills/review/aardvark/deeper/kit');
+      directory('skills/review/references');
+
+      expect(contained('skills/review'), 'skills/review/assets/kit');
+      expect(contained('skills'), 'skills/review/assets/kit');
+      expect(contained('.'), 'skills/review/assets/kit');
+    });
+
+    test('a directory does not contain its own marker', () {
+      marker('skills/review');
+
+      expect(contained('skills/review'), isNull);
+    });
+
+    test('the contained walk never traverses a link', () {
+      marker('elsewhere/kit');
+      directory('skills/review');
+      fs.link(at('skills/review/alias')).createSync(at('elsewhere'));
+
+      expect(contained('skills/review'), isNull);
+    });
+
+    test('a file or missing path contains no Plugin root', () {
+      fs.file(at('prompts/assistant.md')).createSync(recursive: true);
+
+      expect(contained('prompts/assistant.md'), isNull);
+      expect(contained('missing'), isNull);
     });
 
     test('a Pack without markers has no boundaries', () {

@@ -483,9 +483,14 @@ String pluginReviewAcknowledgement(PluginInstallPlan plan) {
 
 /// The exact command that activates [plan]'s Plugins unattended, quoted for
 /// PowerShell when [windows] and for a POSIX shell otherwise.
+///
+/// [pack] is the Pack positional the operator gave, so the rerun resolves
+/// the same source: an unconfigured source's synthetic Pack key is not a
+/// resolvable positional. It defaults to the plan's Pack key.
 String pluginActivationCommand(
   PluginInstallPlan plan, {
   required List<String> selectors,
+  String? pack,
   List<String> contextArguments = const [],
   bool allowIncompatibleTargets = false,
   bool? windows,
@@ -496,7 +501,7 @@ String pluginActivationCommand(
     'agent-resource',
     'pack',
     'install',
-    quote(plan.request.pack),
+    quote(pack ?? plan.request.pack),
     '--type',
     'plugin',
     for (final selector in selectors) ...['--only', quote(selector)],

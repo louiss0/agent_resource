@@ -26,9 +26,11 @@ bool hasPluginMarker(String directory, {required fslib.FileSystem fileSystem}) {
 /// [relativePath] is a safe Pack-relative path (`.` is the Pack source root)
 /// below [sourceRoot]. A path encloses itself: a Plugin root is inside its own
 /// boundary. A declared root from [declaredRoots] encloses its descendants
-/// whether or not it carries a marker; otherwise each real directory from the
-/// source root down to [relativePath] is checked for a marker. The walk stops
-/// at the first link or non-directory, so it never traverses a link.
+/// whether or not it carries a marker, compared without regard to case like
+/// the catalog parser: on a case-insensitive filesystem a root that differs
+/// only in case names the same directory. Otherwise each real directory from
+/// the source root down to [relativePath] is checked for a marker. The walk
+/// stops at the first link or non-directory, so it never traverses a link.
 String? enclosingPluginRoot({
   required String sourceRoot,
   required String relativePath,
@@ -36,7 +38,12 @@ String? enclosingPluginRoot({
   Iterable<String> declaredRoots = const <String>[],
 }) {
   for (final root in declaredRoots) {
-    if (pluginBoundaryContains(root, relativePath)) return root;
+    if (pluginBoundaryContains(
+      root.toLowerCase(),
+      relativePath.toLowerCase(),
+    )) {
+      return root;
+    }
   }
   final segments = relativePath == '.'
       ? const <String>[]
@@ -71,6 +78,49 @@ bool insidePluginBoundary({
       fileSystem: fileSystem,
     ) !=
     null;
+
+/// The first Pack-relative Plugin root strictly inside [relativePath], or
+/// null.
+///
+/// [relativePath] is a safe Pack-relative path (`.` is the Pack source root)
+/// below [sourceRoot]. A standalone Skill or Prompt directory is installed
+/// with its whole tree, so a Plugin marked anywhere inside it would be
+/// published as part of the standalone resource. The walk visits real
+/// directories only, in sorted order so the reported root is deterministic,
+/// and never traverses a link. A file or missing path contains nothing.
+String? containedPluginRoot({
+  required String sourceRoot,
+  required String relativePath,
+  required fslib.FileSystem fileSystem,
+}) {
+  final start = relativePath == '.'
+      ? sourceRoot
+      : fileSystem.path.joinAll([sourceRoot, ...p.posix.split(relativePath)]);
+  if (fileSystem.typeSync(start, followLinks: false) !=
+      FileSystemEntityType.directory) {
+    return null;
+  }
+  final pending = [(start, relativePath)];
+  while (pending.isNotEmpty) {
+    final (directory, relative) = pending.removeAt(0);
+    final children =
+        fileSystem.directory(directory).listSync(followLinks: false)
+          ..sort((a, b) => a.path.compareTo(b.path));
+    for (final child in children) {
+      if (fileSystem.typeSync(child.path, followLinks: false) !=
+          FileSystemEntityType.directory) {
+        continue;
+      }
+      final name = fileSystem.path.basename(child.path);
+      final childRelative = relative == '.' ? name : '$relative/$name';
+      if (hasPluginMarker(child.path, fileSystem: fileSystem)) {
+        return childRelative;
+      }
+      pending.add((child.path, childRelative));
+    }
+  }
+  return null;
+}
 
 /// Whether the safe Pack-relative [path] lies within the Plugin boundary
 /// rooted at [root]: the root itself or any of its descendants. The Pack
