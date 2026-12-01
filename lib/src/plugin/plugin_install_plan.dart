@@ -6,6 +6,7 @@ import 'package:file/file.dart' as fslib;
 import 'package:mamba/mamba.dart';
 
 import '../pack/pack_models.dart';
+import '../services/acquisition_service.dart' show sanitizeLocator;
 import '../services/lifecycle_state_service.dart' show LifecycleScope;
 import '../validation/validation_diagnostics.dart';
 import 'plugin_candidate_discovery.dart';
@@ -486,7 +487,9 @@ String pluginReviewAcknowledgement(PluginInstallPlan plan) {
 ///
 /// [pack] is the Pack positional the operator gave, so the rerun resolves
 /// the same source: an unconfigured source's synthetic Pack key is not a
-/// resolvable positional. It defaults to the plan's Pack key.
+/// resolvable positional. It defaults to the plan's Pack key. A remote
+/// locator is printed without its credentials, query and fragment, like the
+/// recorded source provenance, so the plan never discloses a secret.
 String pluginActivationCommand(
   PluginInstallPlan plan, {
   required List<String> selectors,
@@ -501,7 +504,7 @@ String pluginActivationCommand(
     'agent-resource',
     'pack',
     'install',
-    quote(pack ?? plan.request.pack),
+    quote(sanitizeLocator(pack ?? plan.request.pack)),
     '--type',
     'plugin',
     for (final selector in selectors) ...['--only', quote(selector)],

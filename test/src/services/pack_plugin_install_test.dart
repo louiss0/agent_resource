@@ -401,6 +401,38 @@ track = { kind = "local" }
         expect(activated.outcome, 'activated');
       });
 
+      test('the rerun command of an authenticated HTTPS archive omits its '
+          'credentials', () async {
+        final result =
+            await PackLifecycleService.withDependencies(
+              fileSystem: fs,
+              pluginDrivers: registry(),
+              acquisition: _LocalAcquisition(source.path, fileSystem: fs),
+            ).execute(
+              request(
+                pack:
+                    'https://operator:s3cret@example.com/kit.tar.gz'
+                    '?token=t0ken#part',
+                dryRun: true,
+              ),
+            );
+        final command =
+            (result.report! as PluginInstallReport).activationCommand!;
+        // The locator is redacted like the recorded source provenance.
+        expect(
+          command,
+          startsWith(
+            'agent-resource pack install '
+            "'${sanitizeLocator('https://operator:s3cret@example.com/'
+            'kit.tar.gz?token=t0ken#part')}' --type plugin",
+          ),
+        );
+        expect(command, contains('https://example.com/kit.tar.gz'));
+        expect(command, isNot(contains('s3cret')));
+        expect(command, isNot(contains('operator')));
+        expect(command, isNot(contains('t0ken')));
+      });
+
       test('a lane left available during activation gets the rerun '
           'command', () async {
         final drivers = registry(
