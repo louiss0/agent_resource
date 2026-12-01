@@ -175,6 +175,7 @@ track = { kind = "local" }
       String? release,
       String? bump,
       bool includePrerelease = false,
+      String? stateDir,
     }) => PackLifecycleRequest(
       operation: operation,
       resourceType: types.first,
@@ -200,6 +201,7 @@ track = { kind = "local" }
       release: release,
       bump: bump,
       includePrerelease: includePrerelease,
+      stateDir: stateDir,
     );
 
     List<String> snapshot() => [
@@ -357,6 +359,16 @@ track = { kind = "local" }
         );
         expect(activated.outcome, 'activated');
         expect(writes(), contains('activate codex review-kit'));
+      });
+
+      test('the rerun command repeats --state-dir with the Pack option '
+          'spelling', () async {
+        final state = fs.path.join(sandbox.path, 'state');
+        final result = await service().execute(request(stateDir: state));
+        final command =
+            (result.report! as PluginInstallReport).activationCommand!;
+        expect(command, contains(' --state-dir $state '));
+        expect(command, isNot(contains(' --state ')));
       });
 
       test('a lane left available during activation gets the rerun '

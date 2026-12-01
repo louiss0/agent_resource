@@ -1835,7 +1835,7 @@ interface class PackLifecycleService {
     if (request.projectRoot case final root?) ...['--project-root', root],
     if (request.home case final home?) ...['--home', home],
     if (request.geminiDir case final dir?) ...['--gemini-dir', dir],
-    if (request.stateDir case final dir?) ...['--state', dir],
+    if (request.stateDir case final dir?) ...['--state-dir', dir],
     if (request.configPath case final config?) ...['--config', config],
   ];
 
