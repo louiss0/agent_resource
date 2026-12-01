@@ -133,6 +133,13 @@ final class PortablePluginQualificationTable {
         );
   }
 
+  /// Whether qualification evidence proves [namespace] foreign to [lane]:
+  /// the table records what the lane implements and [namespace] is not among
+  /// it. Without evidence for the lane nothing is proven foreign, so an
+  /// extension the harness might implement is never silently ignored.
+  bool provesForeign(PortablePluginLane lane, String namespace) =>
+      _lanes.containsKey(lane) && !implementsExtension(lane, namespace);
+
   /// Whether [client] exactly matches a qualified client for [lane].
   bool qualifiesClient(PortablePluginLane lane, PortablePluginClient client) =>
       _clientEntry(lane, client) != null;
@@ -246,7 +253,8 @@ final class PortablePluginLaneResult {
   /// Target extension namespaces included because they are qualified.
   final List<String> qualifiedExtensions;
 
-  /// Foreign extension namespaces that do not affect eligibility.
+  /// Extension namespaces proven foreign by the qualification table; they do
+  /// not affect eligibility.
   final List<String> ignoredExtensions;
 
   PortablePluginContract get contract => lane.contract;
@@ -394,19 +402,23 @@ final class PortablePluginCompatibilityEvaluator {
     }
     for (final extension in report.extensionNamespaces) {
       final namespace = extension.namespace;
-      if (!qualifications.implementsExtension(lane, namespace)) {
+      if (qualifications.provesForeign(lane, namespace)) {
         ignored.add(namespace);
       } else if (qualifications.qualifiesExtension(lane, client, namespace)) {
         qualified.add(namespace);
       } else {
+        // Fail closed: an extension is ignored only when evidence proves it
+        // foreign; otherwise it is a target extension that must be qualified.
+        final key = ValidationDiagnostics.key(namespace);
         reasons.add(
           PortablePluginLaneReason(
             code: PortablePluginIncompatibility.unqualifiedTargetExtension,
             namespace: namespace,
-            message:
-                'Extension ${ValidationDiagnostics.key(namespace)} is '
-                'implemented by ${lane.name} but no qualified client '
-                'supports it.',
+            message: qualifications.implementsExtension(lane, namespace)
+                ? 'Extension $key is implemented by ${lane.name} but no '
+                      'qualified client supports it.'
+                : 'Extension $key is not proven foreign to ${lane.name} and '
+                      'no qualified client supports it.',
           ),
         );
       }
