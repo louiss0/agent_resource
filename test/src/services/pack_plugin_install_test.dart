@@ -371,6 +371,36 @@ track = { kind = "local" }
         expect(command, isNot(contains(' --state ')));
       });
 
+      test('the rerun command of an unconfigured local Pack names its '
+          'source path, not the synthetic Pack key', () async {
+        final other = fs.directory(fs.path.join(sandbox.path, 'other'))
+          ..createSync();
+        writePlugin(other, 'review-kit');
+        final drivers = registry();
+        final result = await service(drivers)
+            .execute(request(pack: other.path));
+        final command =
+            (result.report! as PluginInstallReport).activationCommand!;
+        expect(
+          command,
+          startsWith('agent-resource pack install ${other.path} --type plugin'),
+        );
+        expect(command, isNot(contains('adhoc-')));
+
+        // The printed Pack positional resolves to the same reviewed plan.
+        final planId = RegExp(r'plan_v1_[0-9a-f]+').firstMatch(command)![0]!;
+        journal.clear();
+        final activated = await service(drivers).execute(
+          request(
+            pack: other.path,
+            clientInstall: true,
+            ackClientsStopped: true,
+            reviewedPlan: planId,
+          ),
+        );
+        expect(activated.outcome, 'activated');
+      });
+
       test('a lane left available during activation gets the rerun '
           'command', () async {
         final drivers = registry(

@@ -1691,6 +1691,7 @@ interface class PackLifecycleService {
       Future<String> activationCommand() async => pluginActivationCommand(
         request.clientInstall ? plan : await planner.plan(planRequest(true)),
         selectors: request.only,
+        pack: request.pack,
         contextArguments: _pluginContextArguments(request),
         allowIncompatibleTargets: request.allowIncompatibleTargets,
       );
