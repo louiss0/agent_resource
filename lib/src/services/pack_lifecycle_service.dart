@@ -4349,7 +4349,13 @@ interface class PackLifecycleService {
         }
         // A discovery root inside a Plugin boundary holds Plugin internals,
         // never standalone Skills.
-        if (_insidePluginBoundary(workspace, relativeRoot)) continue;
+        if (insidePluginBoundary(
+          sourceRoot: workspace.selectedRoot,
+          relativePath: relativeRoot,
+          fileSystem: _fileSystem,
+        )) {
+          continue;
+        }
         final offerings = await discoverSkillSource(
           root: root,
           relativeRoot: relativeRoot,
@@ -4387,7 +4393,13 @@ interface class PackLifecycleService {
     }
     // An Agent discovery root inside a Plugin boundary holds Plugin
     // internals, never standalone Agents.
-    if (_insidePluginBoundary(workspace, relativeRoot)) return const [];
+    if (insidePluginBoundary(
+      sourceRoot: workspace.selectedRoot,
+      relativePath: relativeRoot,
+      fileSystem: _fileSystem,
+    )) {
+      return const [];
+    }
     final result = <_PackValidationCandidate>[];
     var entries = 0;
     Future<void> visit(
@@ -4459,17 +4471,6 @@ interface class PackLifecycleService {
     await visit(_fileSystem.directory(root), relativeRoot, 0);
     return result;
   }
-
-  /// Whether the Pack-relative discovery root [relative] lies within a Plugin
-  /// boundary: a Plugin marker on the root itself or on any directory between
-  /// it and the Pack source root.
-  bool _insidePluginBoundary(AcquisitionWorkspace workspace, String relative) =>
-      enclosingPluginRoot(
-        sourceRoot: workspace.selectedRoot,
-        relativePath: relative,
-        fileSystem: _fileSystem,
-      ) !=
-      null;
 
   String _validationSourcePath(
     AcquisitionWorkspace workspace,
