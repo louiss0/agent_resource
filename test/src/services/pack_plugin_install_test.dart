@@ -4,6 +4,8 @@ import 'package:agent_resource/src/pack/github_release_resolver.dart';
 import 'package:agent_resource/src/pack/pack_configuration.dart'
     show GitHubPackSource, ReleaseTrack;
 import 'package:agent_resource/src/pack/release_policy.dart';
+import 'package:agent_resource/src/plugin/plugin_candidate_discovery.dart';
+import 'package:agent_resource/src/plugin/plugin_catalog_source.dart';
 import 'package:agent_resource/src/plugin/plugin_install_plan.dart';
 import 'package:agent_resource/src/plugin/plugin_lane_drivers.dart';
 import 'package:agent_resource/src/plugin/plugin_lane_matrix.dart';
@@ -611,6 +613,38 @@ track = { kind = "local" }
         expect(first, startsWith('plan_v1_'));
       });
     });
+
+    test(
+      'the plan ID binds the destination cwd, project root and home',
+      () async {
+        final candidates = PluginCandidateDiscovery(fileSystem: fs)
+            .discover(source.path, const PluginDiscoveryRoot('.'));
+        final planner = PluginInstallPlanner(fileSystem: fs);
+        Future<String> planId({
+          String cwd = '/sandbox/project',
+          String? projectRoot = '/sandbox/project',
+          String? home = '/sandbox/home',
+        }) async => (await planner.plan(
+          PluginInstallPlanRequest(
+            pack: 'local/demo',
+            source: const {'kind': 'local'},
+            plugins: candidates,
+            lanes: const [PortablePluginLane.codex],
+            scope: LifecycleScope.project,
+            activate: false,
+            cwd: cwd,
+            projectRoot: projectRoot,
+            home: home,
+          ),
+        )).planId;
+
+        final reviewed = await planId();
+        expect(await planId(), reviewed);
+        expect(await planId(cwd: '/sandbox/other'), isNot(reviewed));
+        expect(await planId(projectRoot: '/sandbox/other'), isNot(reviewed));
+        expect(await planId(home: '/sandbox/other-home'), isNot(reviewed));
+      },
+    );
 
     group('interactive review', () {
       test('shows matrix, incompatible lanes and shared consequences and '

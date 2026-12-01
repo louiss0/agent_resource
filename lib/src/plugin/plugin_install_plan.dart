@@ -166,7 +166,8 @@ String _activationKey(PortablePluginLane lane, String root) =>
 /// A reviewed, write-free plan of `pack install --type plugin`.
 ///
 /// The plan ID covers the Pack source, every selected package digest, the
-/// requested lanes, scope, activation request and every lane's compatibility,
+/// requested lanes, scope, destination (cwd, project root and home),
+/// activation request and every lane's compatibility,
 /// refusal and disclosed activation consequences.
 final class PluginInstallPlan {
   PluginInstallPlan._({
@@ -232,6 +233,13 @@ final class PluginInstallPlan {
     'pack': request.pack,
     'source': request.source,
     'scope': request.scope.name,
+    // The destination binds the plan: a reviewed ID never approves writes
+    // into another workspace, project root or home.
+    'destination': <String, Object?>{
+      'cwd': request.cwd,
+      'projectRoot': request.projectRoot,
+      'home': request.home,
+    },
     'activation': activate,
     'plugins': [for (final plugin in plugins) plugin.toJson()],
     'lanes': [
