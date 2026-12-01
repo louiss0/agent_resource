@@ -13,7 +13,7 @@ import '../../support/trusted_temp.dart';
 const _validator = PortablePluginPackageValidator();
 
 /// Permission tests need POSIX modes and a user that modes actually bind.
-final Object? _permissionSkip = Platform.isWindows
+final Object _permissionSkip = Platform.isWindows
     ? 'POSIX permissions are not available on Windows.'
     : _runningAsRoot()
     ? 'File modes do not restrict the root user.'

@@ -5,13 +5,12 @@ import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
 import '../pack/pack_models.dart';
+import '../skill_validation.dart';
 import '../validation/validation_diagnostics.dart';
+import 'plugin_boundary.dart';
 import 'plugin_catalog_source.dart';
 import 'portable_plugin_package_report.dart';
 import 'portable_plugin_package_validator.dart';
-
-/// The root marker of a Portable Plugin package.
-const portablePluginManifestFile = 'plugin.json';
 
 /// One Portable Plugin candidate of a Pack source.
 ///
@@ -47,10 +46,13 @@ final class PluginCandidate {
 
 /// Inventories the Portable Plugin candidates of one Pack source.
 ///
-/// Discovery only reads. A declared catalog contributes exactly its roots.
-/// Without a catalog, discovery inspects only the Plugin discovery root: its
-/// own `plugin.json`, or else the `plugin.json` of its immediate child
-/// directories. It never recurses deeper and never traverses a link.
+/// Discovery only reads. A declared catalog contributes exactly its roots;
+/// a declared root that passes through a link is inventoried as an invalid
+/// candidate without reading through the link, so it refuses only when it is
+/// selected. Without a catalog, discovery inspects only the Plugin discovery
+/// root: its own `plugin.json`, or else the `plugin.json` of its immediate
+/// child directories. It never recurses deeper and never traverses a link;
+/// a chosen discovery root inside another Plugin boundary refuses.
 final class const PluginCandidateDiscovery({
   final fslib.FileSystem fileSystem = const local.LocalFileSystem(),
 }) {
@@ -72,12 +74,17 @@ final class const PluginCandidateDiscovery({
     final validator = PortablePluginPackageValidator(fileSystem: fileSystem);
     final candidates = <PluginCandidate>[];
     for (final root in roots) {
-      final path = _containedPath(sourceRoot, root, subject: 'Plugin root');
+      final declared = source is DeclaredPluginRoots;
+      final linked = declared ? _linkedSegment(sourceRoot, root) : null;
+      final path =
+          linked ?? _containedPath(sourceRoot, root, subject: 'Plugin root');
       candidates.add(
         PluginCandidate(
           root: root,
           path: path,
-          report: validator.validate(path),
+          report: linked != null
+              ? _linkedRootReport(path, root)
+              : validator.validate(path),
         ),
       );
     }
@@ -100,7 +107,27 @@ final class const PluginCandidateDiscovery({
         exitCode: PackProcessStatus.invalidInput.code,
       );
     }
-    if (_hasManifest(directory)) return [relativeRoot];
+    if (relativeRoot != '.') {
+      final segments = relativeRoot.split('/');
+      final enclosing = enclosingPluginRoot(
+        sourceRoot: sourceRoot,
+        relativePath: segments.length == 1
+            ? '.'
+            : segments.take(segments.length - 1).join('/'),
+        fileSystem: fileSystem,
+      );
+      if (enclosing != null) {
+        throw MambaException(
+          'The Plugin discovery root '
+          '"${ValidationDiagnostics.escape(relativeRoot)}" is inside the Plugin '
+          'root "${ValidationDiagnostics.escape(enclosing)}"; one Plugin '
+          'package never contains another, so choose a discovery root outside '
+          'it.',
+          exitCode: PackProcessStatus.invalidInput.code,
+        );
+      }
+    }
+    if (_hasMarker(directory)) return [relativeRoot];
     final roots = <String>[];
     for (final entity
         in fileSystem.directory(directory).listSync(followLinks: false)) {
@@ -108,20 +135,55 @@ final class const PluginCandidateDiscovery({
           FileSystemEntityType.directory) {
         continue;
       }
-      if (!_hasManifest(entity.path)) continue;
+      if (!_hasMarker(entity.path)) continue;
       final name = fileSystem.path.basename(entity.path);
       roots.add(relativeRoot == '.' ? name : '$relativeRoot/$name');
     }
     return roots;
   }
 
-  /// Whether [directory] holds a `plugin.json` entry of any type.
-  bool _hasManifest(String directory) =>
-      fileSystem.typeSync(
-        fileSystem.path.join(directory, portablePluginManifestFile),
-        followLinks: false,
-      ) !=
-      FileSystemEntityType.notFound;
+  bool _hasMarker(String directory) =>
+      hasPluginMarker(directory, fileSystem: fileSystem);
+
+  /// The lexical absolute path of a declared [relative] root when one of its
+  /// segments is a link, or null when the root never passes through a link.
+  String? _linkedSegment(String sourceRoot, String relative) {
+    if (relative == '.') return null;
+    var current = sourceRoot;
+    var linked = false;
+    for (final segment in relative.split('/')) {
+      current = fileSystem.path.join(current, segment);
+      if (!linked &&
+          fileSystem.typeSync(current, followLinks: false) ==
+              FileSystemEntityType.link) {
+        linked = true;
+      }
+    }
+    return linked ? current : null;
+  }
+
+  /// The invalid report of a declared root that passes through a link. The
+  /// package behind the link is never read.
+  PortablePluginPackageReport _linkedRootReport(String path, String root) =>
+      PortablePluginPackageReport(
+        root: path,
+        diagnostics: [
+          ValidationDiagnostic(
+            code: 'PLUGIN_ROOT_LINK',
+            category: DiagnosticCategory.specification,
+            severity: DiagnosticSeverity.error,
+            field: null,
+            message:
+                'The Plugin root must not pass through a linked alias: '
+                '${ValidationDiagnostics.escape(root)}.',
+          ),
+        ],
+        manifestName: null,
+        skills: const [],
+        mcpState: PortablePluginMcpState.absent,
+        mcpServerNames: const [],
+        extensionNamespaces: const [],
+      );
 
   /// The absolute path of a Pack-relative [relative] path, refusing any
   /// linked segment so that discovery never leaves the Pack source.
