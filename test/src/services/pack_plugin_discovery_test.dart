@@ -241,36 +241,39 @@ plugins = []
       );
     });
 
-    test('Plugin lifecycle operations are not available yet', () async {
-      writePlugin('review-kit');
-      final service = PackLifecycleService.withDependencies(fileSystem: fs);
-      final before = snapshot();
+    test(
+      'Plugin lifecycle operations beyond install are not available yet',
+      () async {
+        writePlugin('review-kit');
+        final service = PackLifecycleService.withDependencies(fileSystem: fs);
+        final before = snapshot();
 
-      await expectLater(
-        service.execute(
-          PackLifecycleRequest(
-            operation: PackOperation.install,
-            resourceType: PackResourceType.plugin,
-            resourceTypes: const [PackResourceType.plugin],
-            pack: 'local/demo',
-            processWorkingDirectory: sandbox.path,
-            scope: LifecycleScope.project,
-            cwd: project.path,
-            projectRoot: project.path,
-            home: home.path,
-            yes: true,
+        await expectLater(
+          service.execute(
+            PackLifecycleRequest(
+              operation: PackOperation.update,
+              resourceType: PackResourceType.plugin,
+              resourceTypes: const [PackResourceType.plugin],
+              pack: 'local/demo',
+              processWorkingDirectory: sandbox.path,
+              scope: LifecycleScope.project,
+              cwd: project.path,
+              projectRoot: project.path,
+              home: home.path,
+              yes: true,
+            ),
           ),
-        ),
-        throwsA(
-          isA<MambaException>().having(
-            (error) => error.message,
-            'message',
-            contains('pack discover --type plugin'),
+          throwsA(
+            isA<MambaException>().having(
+              (error) => error.message,
+              'message',
+              contains('pack discover --type plugin'),
+            ),
           ),
-        ),
-      );
-      expect(snapshot(), before);
-    });
+        );
+        expect(snapshot(), before);
+      },
+    );
 
     test('the JSON report carries the root, name and validation', () async {
       writePlugin('review-kit');

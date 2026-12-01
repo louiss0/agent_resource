@@ -259,6 +259,17 @@ final class PackPlan {
       .join(' ');
 }
 
+/// An additional structured report a typed pack operation attaches to its
+/// result, such as the Plugin × harness matrix of a Plugin install.
+abstract interface class PackOperationReport {
+  /// The envelope key of the report.
+  String get key;
+
+  Map<String, Object?> toJson();
+
+  List<String> renderText();
+}
+
 final class const PackOperationResult({
   required final String operation,
   required final String outcome,
@@ -268,6 +279,8 @@ final class const PackOperationResult({
   final List<PackWarning> warnings = const <PackWarning>[],
   final bool dryRun = false,
   final PackPlan? plan,
+  final PackOperationReport? report,
+  final int exitCode = 0,
 }) {
   Map<String, Object?> envelope() => {
     'schemaVersion': 1,
@@ -280,6 +293,8 @@ final class const PackOperationResult({
     'summary': summary,
     'dryRun': dryRun,
     if (plan != null) 'plan': plan!.toJson(),
+    if (report != null) report!.key: report!.toJson(),
+    if (exitCode != 0) 'exitCode': exitCode,
   };
 
   Map<String, Object?> get summary {
@@ -301,6 +316,13 @@ final class const PackOperationResult({
 
   String renderText() {
     final lines = <String>['$operation: $outcome'];
+    if (report != null) {
+      lines.addAll(report!.renderText());
+      for (final warning in warnings) {
+        lines.add('warning[${warning.id}]: ${warning.message}');
+      }
+      return lines.join('\n');
+    }
     if (plan != null) {
       lines.add(plan!.renderText());
       for (final warning in warnings) {

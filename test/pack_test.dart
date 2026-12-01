@@ -286,7 +286,8 @@ void main() {
             isEmpty,
           ]);
         });
-        test('pack install does not accept --type plugin yet', () async {
+        test('pack install --type plugin maps repeatable targets and the '
+            'activation approval flags', () async {
           final service = RecordingPackService();
           final result = await createExecutor(packLifecycle: service)
               .fake()
@@ -296,6 +297,124 @@ void main() {
                 'owner/repo',
                 '--type',
                 'plugin',
+                '--only',
+                'review-kit',
+                '--target',
+                'codex',
+                '--target',
+                'claude',
+                '--client-install',
+                '--ack-clients-stopped',
+                '--ack-shared-activation',
+                '--allow-incompatible-targets',
+                '--reviewed-plan',
+                'plan_v1_abc',
+                '--yes',
+              ]);
+          expect(result, isA<MambaSuccessResult>());
+          final request = service.requests.single;
+          expect(request.resourceTypes, [PackResourceType.plugin]);
+          expect(request.only, ['review-kit']);
+          expect(request.targets, ['codex', 'claude']);
+          expect(request.clientInstall, isTrue);
+          expect(request.ackClientsStopped, isTrue);
+          expect(request.ackSharedActivation, isTrue);
+          expect(request.allowIncompatibleTargets, isTrue);
+          expect(request.reviewedPlan, 'plan_v1_abc');
+          expect(request.yes, isTrue);
+          expect(request.pluginReview, isNotNull);
+        });
+        test(
+          'pack install --type plugin defaults every approval to off',
+          () async {
+            final service = RecordingPackService();
+            await createExecutor(packLifecycle: service).fake().execute([
+              'pack',
+              'install',
+              'owner/repo',
+              '--type',
+              'plugin',
+              '--only',
+              'review-kit',
+              '--target',
+              'antigravity',
+              '--dry-run',
+            ]);
+            final request = service.requests.single;
+            expect(request.targets, ['antigravity']);
+            expect(request.clientInstall, isFalse);
+            expect(request.ackClientsStopped, isFalse);
+            expect(request.ackSharedActivation, isFalse);
+            expect(request.allowIncompatibleTargets, isFalse);
+            expect(request.reviewedPlan, isNull);
+            expect(request.dryRun, isTrue);
+          },
+        );
+        test('other --target uses keep a single harness', () async {
+          final service = RecordingPackService();
+          final single = await createExecutor(packLifecycle: service)
+              .fake()
+              .execute([
+                'pack',
+                'install',
+                'owner/repo',
+                '--target',
+                'claude',
+                '--yes',
+              ]);
+          expect(single, isA<MambaSuccessResult>());
+          expect(service.requests.single.target, 'claude');
+          expect(service.requests.single.targets, isEmpty);
+          final repeated = await createExecutor(packLifecycle: service)
+              .fake()
+              .execute([
+                'pack',
+                'install',
+                'owner/repo',
+                '--target',
+                'claude',
+                '--target',
+                'codex',
+                '--yes',
+              ]);
+          expect(
+            repeated,
+            isA<MambaFailureResult>().having(
+              (value) => value.message,
+              'message',
+              contains('repeat it only with --type plugin'),
+            ),
+          );
+          expect(service.requests, hasLength(1));
+        });
+        test('pack install --type plugin refuses --harness', () async {
+          final service = RecordingPackService();
+          final result = await createExecutor(packLifecycle: service)
+              .fake()
+              .execute([
+                'pack',
+                'install',
+                'owner/repo',
+                '--type',
+                'plugin',
+                '--only',
+                'review-kit',
+                '--harness',
+                'codex',
+                '--yes',
+              ]);
+          expect(result, isA<MambaFailureResult>());
+          expect(service.requests, isEmpty);
+        });
+        test('activation flags exist only on pack install', () async {
+          final service = RecordingPackService();
+          final result = await createExecutor(packLifecycle: service)
+              .fake()
+              .execute([
+                'pack',
+                'update',
+                'owner/repo',
+                '--client-install',
                 '--yes',
               ]);
           expect(result, isA<MambaFailureResult>());
