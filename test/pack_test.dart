@@ -387,6 +387,69 @@ void main() {
           );
           expect(service.requests, hasLength(1));
         });
+        for (final flag in const [
+          '--client-install',
+          '--ack-clients-stopped',
+          '--ack-shared-activation',
+          '--allow-incompatible-targets',
+        ]) {
+          test('pack install refuses Plugin-only $flag without --type '
+              'plugin', () async {
+            final service = RecordingPackService();
+            final result = await createExecutor(packLifecycle: service)
+                .fake()
+                .execute(['pack', 'install', 'owner/repo', flag, '--yes']);
+            expect(
+              result,
+              isA<MambaFailureResult>().having(
+                (value) => value.message,
+                'message',
+                allOf(contains(flag), contains('--type plugin')),
+              ),
+            );
+            expect(service.requests, isEmpty);
+          });
+        }
+        for (final option in const [
+          ['--method', 'copy'],
+          ['--include-new'],
+          ['--save-policy'],
+          ['--no-save'],
+          ['--local-edits'],
+          ['--keep-local', 'skills/a'],
+          ['--replace-local', 'skills/a'],
+          ['--approve-removal', 'skills/a'],
+          ['--allow-folder', 'skills/a'],
+          ['--approve-mcp-collision', 'server'],
+        ]) {
+          test('pack install --type plugin refuses ${option.first}', () async {
+            final service = RecordingPackService();
+            final result = await createExecutor(packLifecycle: service)
+                .fake()
+                .execute([
+                  'pack',
+                  'install',
+                  'owner/repo',
+                  '--type',
+                  'plugin',
+                  '--only',
+                  'review-kit',
+                  '--target',
+                  'codex',
+                  ...option,
+                  '--yes',
+                ]);
+            expect(
+              result,
+              isA<MambaFailureResult>().having(
+                (value) => value.message,
+                'message',
+                allOf(contains(option.first), contains('--type plugin')),
+              ),
+            );
+            expect(service.requests, isEmpty);
+          });
+        }
         test('pack install --type plugin refuses --harness', () async {
           final service = RecordingPackService();
           final result = await createExecutor(packLifecycle: service)
