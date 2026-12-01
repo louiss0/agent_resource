@@ -362,7 +362,7 @@ void main() {
       _writeText(p.join(root, 'shared', 'SKILL.md'), '---\n---\n');
       Directory(p.join(root, 'skills', 'linked')).createSync(recursive: true);
       Link(p.join(root, 'skills', 'linked', 'SKILL.md'))
-          .createSync('../../shared/SKILL.md');
+          .createSync(p.join('..', '..', 'shared', 'SKILL.md'));
 
       final report = _validator.validate(root);
 
@@ -740,7 +740,7 @@ void main() {
   group('containment', () {
     test('refuses a plugin.json link that resolves outside the root', () {
       _writeJson(p.join(sandbox, 'plugin.json'), _manifest());
-      Link(p.join(root, 'plugin.json')).createSync('../plugin.json');
+      Link(p.join(root, 'plugin.json')).createSync(p.join('..', 'plugin.json'));
 
       final report = _validator.validate(root);
 
@@ -752,7 +752,8 @@ void main() {
 
     test('follows a plugin.json link that stays inside the root', () {
       _writeJson(p.join(root, 'meta', 'manifest.json'), _manifest());
-      Link(p.join(root, 'plugin.json')).createSync('meta/manifest.json');
+      Link(p.join(root, 'plugin.json'))
+          .createSync(p.join('meta', 'manifest.json'));
 
       final report = _validator.validate(root);
 
@@ -791,7 +792,7 @@ void main() {
       _writeText(p.join(sandbox, 'SKILL.md'), '---\n---\n');
       Directory(p.join(root, 'skills', 'stolen')).createSync(recursive: true);
       Link(p.join(root, 'skills', 'stolen', 'SKILL.md'))
-          .createSync('../../../SKILL.md');
+          .createSync(p.join('..', '..', '..', 'SKILL.md'));
 
       final report = _validator.validate(root);
 
@@ -806,7 +807,7 @@ void main() {
         r'$schema': portablePluginMcpSchema,
         'mcpServers': <String, Object?>{},
       });
-      Link(p.join(root, 'mcp.json')).createSync('../mcp.json');
+      Link(p.join(root, 'mcp.json')).createSync(p.join('..', 'mcp.json'));
 
       final report = _validator.validate(root);
 
@@ -838,7 +839,7 @@ void main() {
 
     test('refuses a dangling link whose target is outside the root', () {
       _writeJson(p.join(root, 'plugin.json'), _manifest());
-      Link(p.join(root, 'ghost')).createSync('../missing/target');
+      Link(p.join(root, 'ghost')).createSync(p.join('..', 'missing', 'target'));
 
       final report = _validator.validate(root);
 
