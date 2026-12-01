@@ -191,6 +191,16 @@ void main() {
             McpHarness.antigravity: <String>{},
           },
         );
+        // On a case-insensitive filesystem `.CODEX` is the `.codex`
+        // directory, so a declared root never relies on case.
+        expect(
+          service().discoverNative(sourceRoot, declaredPluginRoots: ['.CODEX']),
+          {
+            McpHarness.claude: {'internal'},
+            McpHarness.pi: <String>{},
+            McpHarness.antigravity: <String>{},
+          },
+        );
         final report = service().admit(
           PackMcpAdmissionRequest(
             declarations: [declaration('internal')],

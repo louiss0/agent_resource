@@ -84,6 +84,15 @@ void main() {
       expect(enclosing('anything', declared: ['.']), '.');
     });
 
+    test('a declared root encloses its descendants without regard to case', () {
+      expect(enclosing('.codex/config.toml', declared: ['.CODEX']), '.CODEX');
+      expect(
+        enclosing('plugins/kit/skill', declared: ['Plugins/Kit']),
+        'Plugins/Kit',
+      );
+      expect(enclosing('plugins/kit-two', declared: ['Plugins/Kit']), isNull);
+    });
+
     test('the walk never traverses a link', () {
       marker('real/kit');
       fs.link(at('alias')).createSync(at('real'));

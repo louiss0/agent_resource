@@ -26,9 +26,11 @@ bool hasPluginMarker(String directory, {required fslib.FileSystem fileSystem}) {
 /// [relativePath] is a safe Pack-relative path (`.` is the Pack source root)
 /// below [sourceRoot]. A path encloses itself: a Plugin root is inside its own
 /// boundary. A declared root from [declaredRoots] encloses its descendants
-/// whether or not it carries a marker; otherwise each real directory from the
-/// source root down to [relativePath] is checked for a marker. The walk stops
-/// at the first link or non-directory, so it never traverses a link.
+/// whether or not it carries a marker, compared without regard to case like
+/// the catalog parser: on a case-insensitive filesystem a root that differs
+/// only in case names the same directory. Otherwise each real directory from
+/// the source root down to [relativePath] is checked for a marker. The walk
+/// stops at the first link or non-directory, so it never traverses a link.
 String? enclosingPluginRoot({
   required String sourceRoot,
   required String relativePath,
@@ -36,7 +38,12 @@ String? enclosingPluginRoot({
   Iterable<String> declaredRoots = const <String>[],
 }) {
   for (final root in declaredRoots) {
-    if (pluginBoundaryContains(root, relativePath)) return root;
+    if (pluginBoundaryContains(
+      root.toLowerCase(),
+      relativePath.toLowerCase(),
+    )) {
+      return root;
+    }
   }
   final segments = relativePath == '.'
       ? const <String>[]
