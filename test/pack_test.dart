@@ -410,6 +410,33 @@ void main() {
             expect(service.requests, isEmpty);
           });
         }
+        for (final type in const ['skill', 'agent', 'prompt']) {
+          test('pack install --type $type refuses a --reviewed-plan it would '
+              'never check', () async {
+            final service = RecordingPackService();
+            final result = await createExecutor(packLifecycle: service)
+                .fake()
+                .execute([
+                  'pack',
+                  'install',
+                  'owner/repo',
+                  '--type',
+                  type,
+                  '--reviewed-plan',
+                  'plan_v1_stale',
+                  '--yes',
+                ]);
+            expect(
+              result,
+              isA<MambaFailureResult>().having(
+                (value) => value.message,
+                'message',
+                allOf(contains('--reviewed-plan'), contains('--type plugin')),
+              ),
+            );
+            expect(service.requests, isEmpty);
+          });
+        }
         for (final option in const [
           ['--method', 'copy'],
           ['--include-new'],
