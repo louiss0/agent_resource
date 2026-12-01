@@ -35,10 +35,7 @@ void main() {
     }
 
     test('detects nothing on an empty installation surface', () {
-      expect(
-        detectSkillInstallationTargets(detectionContext(), fs),
-        isEmpty,
-      );
+      expect(detectSkillInstallationTargets(detectionContext(), fs), isEmpty);
     });
 
     test('detects pi from the project skills root', () {

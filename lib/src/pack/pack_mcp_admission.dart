@@ -8,6 +8,7 @@ import '../harness/harness_catalog.dart';
 import '../mcp/mcp_native.dart';
 import '../mcp/mcp_ownership_ledger.dart';
 import '../mcp/mcp_types.dart';
+import '../plugin/plugin_boundary.dart';
 import '../services/mcp_validation_service.dart';
 import '../validation/validation_diagnostics.dart';
 import 'pack_mcp_declaration.dart';
@@ -23,6 +24,7 @@ final class PackMcpAdmissionRequest {
     required this.sourceRoot,
     required this.stateRoot,
     this.reviewedResolutions = const <String>{},
+    this.declaredPluginRoots = const <String>[],
   });
 
   final List<PackMcpDeclaration> declarations;
@@ -31,6 +33,11 @@ final class PackMcpAdmissionRequest {
   /// The acquired pack source root. Bounded native discovery reads only the
   /// fixed project-level files under this root.
   final String sourceRoot;
+
+  /// The declared `[[catalog.plugins]]` roots of the source. A declared root
+  /// is a Plugin boundary whether or not it carries a marker, so native files
+  /// inside it are never standalone MCP registrations.
+  final List<String> declaredPluginRoots;
 
   /// The Agent Resource state root holding the MCP ownership ledger.
   final String stateRoot;
@@ -116,7 +123,10 @@ interface class PackMcpAdmissionService {
   /// value-free [MambaException] refusing the whole selection.
   PackMcpAdmissionReport admit(PackMcpAdmissionRequest request) {
     _requireSupportedSelection(request);
-    final discovered = discoverNative(request.sourceRoot);
+    final discovered = discoverNative(
+      request.sourceRoot,
+      declaredPluginRoots: request.declaredPluginRoots,
+    );
     final records = McpOwnershipLedger(
       fs: fileSystem,
       stateRoot: request.stateRoot,
@@ -150,11 +160,28 @@ interface class PackMcpAdmissionService {
   /// Bounded, read-only native discovery (story 37). Only the fixed
   /// project-level files directly under [sourceRoot] are read; links are
   /// refused, and the shared reader enforces the byte/depth/node caps.
-  Map<McpHarness, Set<String>> discoverNative(String sourceRoot) {
+  ///
+  /// A native file inside a Plugin boundary (a declared root from
+  /// [declaredPluginRoots], marked or not, or a Plugin marker on the source
+  /// root or on a directory above the file) is a Plugin internal, never a
+  /// standalone MCP registration, so it is not read.
+  Map<McpHarness, Set<String>> discoverNative(
+    String sourceRoot, {
+    Iterable<String> declaredPluginRoots = const <String>[],
+  }) {
     final result = <McpHarness, Set<String>>{};
     for (final harness in McpHarness.values) {
       final spec = HarnessCatalog.instance.mcpSpec(harness);
       if (!spec.supportedScopes.contains(McpScope.project)) continue;
+      if (enclosingPluginRoot(
+            sourceRoot: sourceRoot,
+            relativePath: spec.projectSegments.join('/'),
+            fileSystem: fileSystem,
+            declaredRoots: declaredPluginRoots,
+          ) !=
+          null) {
+        continue;
+      }
       final path = _boundedPath(sourceRoot, spec.projectSegments);
       final entries = _reader.read(
         McpNativeLocation(

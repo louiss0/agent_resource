@@ -7,6 +7,7 @@ import 'package:toml/toml.dart';
 import 'package:zema/zema.dart';
 
 import '../installation/resource_catalog.dart' show NativeAgentProfile;
+import '../plugin/plugin_boundary.dart' show pluginBoundaryContains;
 import '../validation/validation_diagnostics.dart';
 import 'pack_mcp_declaration.dart';
 
@@ -252,6 +253,17 @@ final class PromptCatalogEntry {
   final String? profile;
 }
 
+/// The declared Portable Plugin root of a pack.
+///
+/// [path] names the Pack-relative directory that holds the Plugin's root
+/// `plugin.json`. The entry carries no alias: the Plugin is identified by its
+/// manifest name and its Pack-relative package root.
+final class PluginCatalogEntry {
+  const PluginCatalogEntry(this.path);
+
+  final String path;
+}
+
 /// The catalog sections one pack operation reads.
 ///
 /// The prompt section also exposes the declared Skill entries: a declared
@@ -265,6 +277,7 @@ final class SourceCatalog {
     required this.agents,
     required this.prompts,
     this.mcp = const <PackMcpDeclaration>[],
+    this.plugins = const <PluginCatalogEntry>[],
     this.declared = false,
   });
 
@@ -273,6 +286,7 @@ final class SourceCatalog {
     agents: <AgentCatalogEntry>[],
     prompts: <PromptCatalogEntry>[],
     mcp: <PackMcpDeclaration>[],
+    plugins: <PluginCatalogEntry>[],
   );
 
   final List<SkillCatalogEntry> skills;
@@ -282,6 +296,13 @@ final class SourceCatalog {
   /// Inline MCP server declarations. Opt-in: only read for an explicit
   /// `--type mcp` selection (`PackCatalogSection.mcp`).
   final List<PackMcpDeclaration> mcp;
+
+  /// Declared Portable Plugin roots (`[[catalog.plugins]]`).
+  ///
+  /// When [declared] is true this list is authoritative, even when it is
+  /// empty: Plugin candidates come only from these roots and never from
+  /// catalog-less discovery. An explicit MCP selection does not read it.
+  final List<PluginCatalogEntry> plugins;
   final bool declared;
 }
 
@@ -626,6 +647,7 @@ final _packSchema = z.object({
       .object({
         'skills_directory': z.string().optional(),
         'agents_directory': z.string().optional(),
+        'plugins_directory': z.string().optional(),
       })
       .makeStrict()
       .optional(),
@@ -670,6 +692,9 @@ final _catalogSchema = z.object({
   // closed native field set, credential references and provider refusal so
   // diagnostics stay value-free and actionable.
   'mcp': z.array(_mcpEntrySchema).min(1).optional(),
+  // A declared catalog is authoritative for Plugins, so an explicitly empty
+  // `plugins = []` is a valid "no Plugins" declaration.
+  'plugins': z.array(z.object({'path': z.string()}).makeStrict()).optional(),
 }).makeStrict();
 final _mcpEntrySchema = z.object({'name': z.string().min(1)});
 final _packConfigurationSchema = z.object({
@@ -737,7 +762,8 @@ List<PackConfigurationIssue> _shapeIssues(
     if (catalogScope == PackCatalogSection.mcp) {
       return path.startsWith('catalog.skills') ||
           path.startsWith('catalog.agents') ||
-          path.startsWith('catalog.prompts');
+          path.startsWith('catalog.prompts') ||
+          path.startsWith('catalog.plugins');
     }
     // MCP declarations are opt-in: an untyped or non-MCP selection never
     // shape-checks them, so a pack that declares MCP servers cannot affect
@@ -827,6 +853,14 @@ final class _Parser {
   final String configPath;
   final CliPreferences inheritedPreferences;
   final List<PackConfigurationIssue> issues = [];
+
+  /// The parsed standalone catalog paths with their issue paths. A Skill or
+  /// Prompt entry may be a directory that would contain a Plugin root; an
+  /// Agent entry is always a file.
+  final List<(String, String, {bool directory})> _standaloneDeclarations = [];
+
+  /// The accepted declared Plugin roots with their entry issue paths.
+  final List<(String, String)> _pluginRoots = [];
 
   PackConfiguration parse(
     Map<String, dynamic> document,
@@ -1255,8 +1289,16 @@ final class _Parser {
       'skills_directory',
       'agents_directory',
       'prompts_directory',
+      'plugins_directory',
     });
     return PackDiscovery(
+      pluginsDirectory: discovery.containsKey('plugins_directory')
+          ? _safeRelativeString(
+              discovery['plugins_directory'],
+              '$path.plugins_directory',
+              allowRoot: true,
+            )
+          : null,
       skillsDirectory: discovery.containsKey('skills_directory')
           ? _safeRelativeString(
                   discovery['skills_directory'],
@@ -1416,7 +1458,13 @@ final class _Parser {
     if (!present) return SourceCatalog.empty;
     final catalog = _map(value, 'catalog');
     if (catalog == null) return SourceCatalog.empty;
-    _unknown(catalog, 'catalog', const {'skills', 'agents', 'prompts', 'mcp'});
+    _unknown(catalog, 'catalog', const {
+      'skills',
+      'agents',
+      'prompts',
+      'mcp',
+      'plugins',
+    });
     // MCP is opt-in: its inline declarations are parsed and admitted only for
     // an explicit `--type mcp` selection. Other selections leave the section
     // untouched so skill/agent/prompt operations never include MCP.
@@ -1429,6 +1477,7 @@ final class _Parser {
         mcp: List<PackMcpDeclaration>.unmodifiable(
           _parseMcpCatalog(catalog['mcp']),
         ),
+        plugins: _boundaryPluginRoots(catalog['plugins']),
       );
     }
     final skills = catalogScope == PackCatalogSection.agents
@@ -1450,6 +1499,13 @@ final class _Parser {
         : List<PromptCatalogEntry>.unmodifiable(
             _parsePromptCatalog(catalog['prompts']),
           );
+    // Plugin roots are read for every non-MCP selection: a declared Plugin
+    // root is a package boundary for standalone Skill, Agent and Prompt
+    // discovery as well as the authoritative Plugin inventory.
+    final plugins = List<PluginCatalogEntry>.unmodifiable(
+      _parsePluginCatalog(catalog['plugins']),
+    );
+    _checkPluginOwnership();
     final declaredPaths = <String>{
       for (final entry in skills) entry.path,
       for (final entry in prompts) entry.path,
@@ -1466,7 +1522,102 @@ final class _Parser {
       agents: agents,
       prompts: prompts,
       mcp: const <PackMcpDeclaration>[],
+      plugins: plugins,
     );
+  }
+
+  /// The safe declared Plugin roots read as boundaries for an MCP selection.
+  /// Declared Plugin roots are MCP boundaries even without a marker: native
+  /// MCP files inside one are Plugin internals. The MCP selection never
+  /// refuses on the Plugin section, so unsafe or conflicting entries are
+  /// dropped without an issue; Plugin operations still refuse them.
+  List<PluginCatalogEntry> _boundaryPluginRoots(Object? value) {
+    final mark = issues.length;
+    final roots = _parsePluginCatalog(value);
+    issues.removeRange(mark, issues.length);
+    return List<PluginCatalogEntry>.unmodifiable(roots);
+  }
+
+  /// Parses `[[catalog.plugins]]`. Each root must be a safe Pack-relative
+  /// directory; duplicate and overlapping (nested) roots are refused because
+  /// one Plugin package can never contain another.
+  List<PluginCatalogEntry> _parsePluginCatalog(Object? value) {
+    if (value == null) return [];
+    if (value is! List) {
+      _error('catalog.plugins', 'must be an array of entry tables');
+      return [];
+    }
+    final result = <PluginCatalogEntry>[];
+    final accepted = _pluginRoots;
+    for (var index = 0; index < value.length; index++) {
+      final path = 'catalog.plugins[$index]';
+      final entry = _map(value[index], path);
+      if (entry == null) continue;
+      _unknown(entry, path, const {'path'});
+      final entryPath = _safeRelativeString(
+        entry['path'],
+        '$path.path',
+        allowRoot: true,
+      );
+      if (entryPath == null) continue;
+      final conflict = _pluginRootConflict(entryPath, accepted);
+      if (conflict != null) {
+        _error('$path.path', conflict);
+        continue;
+      }
+      accepted.add((entryPath, path));
+      result.add(PluginCatalogEntry(entryPath));
+    }
+    return result;
+  }
+
+  /// Refuses every standalone Skill, Agent or Prompt declaration that lies
+  /// within a declared Plugin root, and every Skill or Prompt directory that
+  /// contains one. A Plugin owns its internals: a component is never
+  /// dual-owned by the Plugin and a standalone entry, and it is never
+  /// extracted from the package.
+  void _checkPluginOwnership() {
+    for (final (declared, declaredPath, :directory)
+        in _standaloneDeclarations) {
+      for (final (root, rootPath) in _pluginRoots) {
+        final String reason;
+        if (_withinPluginRoot(root, declared)) {
+          reason =
+              'conflicts with the Plugin root ${_quote(root)} at '
+              '$rootPath.path: a Plugin owns every path inside it, so it '
+              'cannot also be declared as a standalone resource';
+        } else if (directory && _containsPath(declared, root)) {
+          reason =
+              'contains the Plugin root ${_quote(root)} at $rootPath.path: '
+              'a Plugin owns every path inside it, so it cannot also be '
+              'installed as part of a standalone resource';
+        } else {
+          continue;
+        }
+        _error(declaredPath, reason);
+        break;
+      }
+    }
+  }
+
+  /// Duplicate and nested roots compare without regard to case: on a
+  /// case-insensitive filesystem (Windows, default macOS) roots that differ
+  /// only in case are one directory, so a portable catalog never relies on
+  /// case to tell Plugin roots apart.
+  String? _pluginRootConflict(String root, List<(String, String)> accepted) {
+    for (final (other, otherPath) in accepted) {
+      if (_foldCase(other) == _foldCase(root)) {
+        return 'duplicates the Plugin catalog path at $otherPath.path';
+      }
+      if (_containsPath(other, root)) {
+        return 'is nested inside the Plugin root ${_quote(other)} '
+            'at $otherPath.path';
+      }
+      if (_containsPath(root, other)) {
+        return 'contains the Plugin root ${_quote(other)} at $otherPath.path';
+      }
+    }
+    return null;
   }
 
   /// Parses and admits inline MCP declarations. Admission diagnostics are
@@ -1536,6 +1687,7 @@ final class _Parser {
       if (!paths.add(entryPath)) {
         _error('$path.path', 'duplicates a Skill catalog path');
       }
+      _standaloneDeclarations.add((entryPath, '$path.path', directory: true));
       result.add(SkillCatalogEntry(entryPath));
     }
     return result;
@@ -1570,6 +1722,7 @@ final class _Parser {
         _error('$path.profile', 'must be exactly claude, codex, or pi');
         continue;
       }
+      _standaloneDeclarations.add((entryPath, '$path.path', directory: true));
       result.add(PromptCatalogEntry(path: entryPath, profile: profile));
     }
     return result;
@@ -1611,6 +1764,7 @@ final class _Parser {
       if (!paths.add(entryPath)) {
         _error('$path.path', 'duplicates an Agent catalog path');
       }
+      _standaloneDeclarations.add((entryPath, '$path.path', directory: false));
       result.add(AgentCatalogEntry(path: entryPath, profile: nativeProfile));
     }
     return result;
@@ -1830,6 +1984,22 @@ bool _safeRelative(String path, {bool allowRoot = false}) {
       );
 }
 
+/// Whether the safe source-relative [path] is the Plugin [root] itself or
+/// lies inside it, compared without regard to case.
+bool _withinPluginRoot(String root, String path) =>
+    pluginBoundaryContains(_foldCase(root), _foldCase(path));
+
+/// Whether the safe source-relative [descendant] lies strictly inside
+/// [ancestor], compared without regard to case. The source root (`.`)
+/// contains every other path.
+bool _containsPath(String ancestor, String descendant) =>
+    _foldCase(ancestor) != _foldCase(descendant) &&
+    _withinPluginRoot(ancestor, descendant);
+
+/// Folds the case of a safe source-relative path for Plugin boundary
+/// comparisons.
+String _foldCase(String path) => path.toLowerCase();
+
 bool _hasControl(String value) =>
     value.runes.any((rune) => rune < 0x20 || rune == 0x7f);
 
@@ -1840,6 +2010,7 @@ final class PackDiscovery {
     this.skillsDirectory = 'skills',
     this.agentsDirectory = 'agents',
     this.promptsDirectory = 'prompts',
+    this.pluginsDirectory,
   });
 
   static const defaults = PackDiscovery();
@@ -1849,4 +2020,9 @@ final class PackDiscovery {
 
   /// The root of the standalone and skill-backed Prompt sources.
   final String promptsDirectory;
+
+  /// The operator-chosen Plugin discovery root of a catalog-less Pack, or
+  /// null when none was chosen and discovery starts at the Pack source root.
+  /// A declared Pack catalog refuses a chosen root.
+  final String? pluginsDirectory;
 }

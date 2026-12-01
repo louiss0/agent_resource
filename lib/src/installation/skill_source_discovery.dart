@@ -5,6 +5,7 @@ import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 import 'package:path/path.dart' as p;
 
+import '../plugin/plugin_boundary.dart';
 import 'resource_catalog.dart';
 
 final class SkillDiscoveryBudget {
@@ -18,6 +19,10 @@ final class SkillDiscoveryBudget {
 
 /// Discovers a root Skill, direct Skills, and Skills inside one group folder.
 /// Discovery never follows source links or descends below a Skill package.
+///
+/// A directory carrying a Plugin marker is a package boundary: it is neither
+/// offered nor descended, so Plugin internals never become standalone Skills.
+/// The caller owns the boundary check of [root] and its ancestors.
 Future<List<SkillOffering>> discoverSkillSource({
   required String root,
   String? relativeRoot,
@@ -128,6 +133,7 @@ Future<List<SkillOffering>> discoverSkillSource({
         continue;
       }
       if (childType != FileSystemEntityType.directory) continue;
+      if (hasPluginMarker(child.path, fileSystem: fileSystem)) continue;
       final childRelative = p.posix.join(sourceRoot, name);
       if (fileSystem.typeSync(
             fileSystem.path.join(child.path, 'SKILL.md'),
@@ -157,6 +163,7 @@ Future<List<SkillOffering>> discoverSkillSource({
           continue;
         }
         if (groupedType != FileSystemEntityType.directory) continue;
+        if (hasPluginMarker(grouped.path, fileSystem: fileSystem)) continue;
         addSkill(grouped.path, p.posix.join(childRelative, groupedName), name);
       }
     }

@@ -9,6 +9,7 @@ import '../installation/resource_catalog.dart';
 import '../installation/skill_source_discovery.dart';
 import '../pack/pack_configuration.dart';
 import '../pack/pack_discovery.dart';
+import '../plugin/plugin_boundary.dart';
 import '../prompt/prompt_native_view.dart';
 import '../services/acquisition_service.dart';
 import '../services/pack_prompt_service.dart';
@@ -98,6 +99,15 @@ interface class PackDiscoveryService {
         }
         continue;
       }
+      // A discovery root inside a Plugin boundary holds Plugin internals,
+      // never standalone Skills.
+      if (insidePluginBoundary(
+        sourceRoot: workspace.selectedRoot,
+        relativePath: directory,
+        fileSystem: _fileSystem,
+      )) {
+        continue;
+      }
       final offerings = await discoverSkillSource(
         root: skillsRoot,
         relativeRoot: directory,
@@ -140,6 +150,13 @@ interface class PackDiscoveryService {
         '${ValidationDiagnostics.escape(pack.discovery.promptsDirectory)}.',
         exitCode: 2,
       );
+    }
+    if (insidePluginBoundary(
+      sourceRoot: workspace.selectedRoot,
+      relativePath: pack.discovery.promptsDirectory,
+      fileSystem: _fileSystem,
+    )) {
+      return result;
     }
     final promptOfferings = await discoverPromptSource(
       root: promptsRoot,

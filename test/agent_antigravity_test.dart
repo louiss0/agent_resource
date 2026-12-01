@@ -83,10 +83,7 @@ Executor _lifecycleExecutor(
   LifecycleStateService? state,
 }) {
   final lifecycle = AgentLifecycleService(fileSystem: fileSystem, state: state);
-  return createExecutor(
-    fileSystem: fileSystem,
-    agentLifecycle: lifecycle,
-  );
+  return createExecutor(fileSystem: fileSystem, agentLifecycle: lifecycle);
 }
 
 Map<String, Object?> _successData(MambaExecutionResult result) {
@@ -496,9 +493,8 @@ void main() {
                   'json',
                 ]);
             final envelope = _successData(result);
-            final resources =
-                (envelope['resources']! as List<Object?>)
-                    .cast<Map<Object?, Object?>>();
+            final resources = (envelope['resources']! as List<Object?>)
+                .cast<Map<Object?, Object?>>();
             expect(resources, hasLength(1));
             expect(resources.single['disposition'], 'installed');
             final destination = fileSystem.file(
@@ -558,21 +554,19 @@ void main() {
           final nested = '/sandbox/project/.agents/agents/team/agent.md';
           final first = _definition('team', body: 'FIRST-BODY\n');
           _write(fileSystem, nested, first);
-          final adopted = await _lifecycleExecutor(fileSystem)
-              .fake()
-              .execute([
-                'agent',
-                'adopt',
-                nested,
-                '--harness',
-                'antigravity',
-                '--destination',
-                'native',
-                ..._lifecycleArgs(),
-                '--yes',
-                '--format',
-                'json',
-              ]);
+          final adopted = await _lifecycleExecutor(fileSystem).fake().execute([
+            'agent',
+            'adopt',
+            nested,
+            '--harness',
+            'antigravity',
+            '--destination',
+            'native',
+            ..._lifecycleArgs(),
+            '--yes',
+            '--format',
+            'json',
+          ]);
           final adoptedData =
               _successData(adopted)['data']! as Map<Object?, Object?>;
           final installationId = adoptedData['installationId']! as String;
@@ -581,36 +575,32 @@ void main() {
           final replacement = '/sandbox/source/replacement.md';
           final second = _definition('team', body: 'SECOND-BODY\n');
           _write(fileSystem, replacement, second);
-          final replaced = await _lifecycleExecutor(fileSystem)
-              .fake()
-              .execute([
-                'agent',
-                'replace',
-                installationId,
-                replacement,
-                '--harness',
-                'antigravity',
-                ..._lifecycleArgs(),
-                '--yes',
-                '--format',
-                'json',
-              ]);
+          final replaced = await _lifecycleExecutor(fileSystem).fake().execute([
+            'agent',
+            'replace',
+            installationId,
+            replacement,
+            '--harness',
+            'antigravity',
+            ..._lifecycleArgs(),
+            '--yes',
+            '--format',
+            'json',
+          ]);
           final replacedData =
               _successData(replaced)['data']! as Map<Object?, Object?>;
           expect(replacedData['backupRetained'], isTrue);
           final backupId = replacedData['backupId']! as String;
           expect(fileSystem.file(nested).readAsStringSync(), second);
 
-          final backups = await _lifecycleExecutor(fileSystem)
-              .fake()
-              .execute([
-                'agent',
-                'backup',
-                'list',
-                ..._lifecycleArgs(),
-                '--format',
-                'json',
-              ]);
+          final backups = await _lifecycleExecutor(fileSystem).fake().execute([
+            'agent',
+            'backup',
+            'list',
+            ..._lifecycleArgs(),
+            '--format',
+            'json',
+          ]);
           final backupData =
               _successData(backups)['data']! as Map<Object?, Object?>;
           expect(
@@ -620,17 +610,15 @@ void main() {
             contains(backupId),
           );
 
-          final removed = await _lifecycleExecutor(fileSystem)
-              .fake()
-              .execute([
-                'agent',
-                'remove',
-                installationId,
-                ..._lifecycleArgs(),
-                '--yes',
-                '--format',
-                'json',
-              ]);
+          final removed = await _lifecycleExecutor(fileSystem).fake().execute([
+            'agent',
+            'remove',
+            installationId,
+            ..._lifecycleArgs(),
+            '--yes',
+            '--format',
+            'json',
+          ]);
           expect(_successData(removed)['outcome'], 'removed');
           expect(fileSystem.file(nested).existsSync(), isFalse);
         });

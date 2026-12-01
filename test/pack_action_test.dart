@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:agent_resource/agent_resource.dart';
 import 'package:agent_resource/pack_action.dart';
 import 'package:file/memory.dart';
 import 'package:agent_resource/src/pack/pack_discovery.dart';
 import 'package:agent_resource/src/pack/pack_models.dart';
+import 'package:agent_resource/src/plugin/portable_plugin_package_report.dart';
 import 'package:agent_resource/src/services/lifecycle_state_service.dart';
 import 'package:agent_resource/src/services/pack_lifecycle_service.dart';
 import 'package:mamba/executor.dart';
@@ -331,105 +334,113 @@ track = { kind = "local" }
           ]);
         });
 
-        test('installs an ad-hoc directory and registers its configuration', () async {
-          final fs = MemoryFileSystem(style: FileSystemStyle.posix);
-          fs.directory('/project').createSync();
-          fs.directory('/home').createSync();
-          fs.directory('/source/my-skill').createSync(recursive: true);
-          fs
-              .file('/source/my-skill/SKILL.md')
-              .writeAsStringSync(
-                '---\nname: my-skill\ndescription: Test.\n---\nBody.\n',
-              );
-          PackLifecycleService service() =>
-              PackLifecycleService(fileSystem: fs);
-          List<String> args(String operation, String pack) => [
-            'pack',
-            operation,
-            pack,
-            '--type',
-            'skill',
-            '--scope',
-            'project',
-            '--cwd',
-            '/project/',
-            '--project-root',
-            '/project/',
-            '--home',
-            '/home/',
-            '--yes',
-          ];
+        test(
+          'installs an ad-hoc directory and registers its configuration',
+          () async {
+            final fs = MemoryFileSystem(style: FileSystemStyle.posix);
+            fs.directory('/project').createSync();
+            fs.directory('/home').createSync();
+            fs.directory('/source/my-skill').createSync(recursive: true);
+            fs
+                .file('/source/my-skill/SKILL.md')
+                .writeAsStringSync(
+                  '---\nname: my-skill\ndescription: Test.\n---\nBody.\n',
+                );
+            PackLifecycleService service() =>
+                PackLifecycleService(fileSystem: fs);
+            List<String> args(String operation, String pack) => [
+              'pack',
+              operation,
+              pack,
+              '--type',
+              'skill',
+              '--scope',
+              'project',
+              '--cwd',
+              '/project/',
+              '--project-root',
+              '/project/',
+              '--home',
+              '/home/',
+              '--yes',
+            ];
 
-          Executor executor() => createExecutor(
-            fileSystem: fs,
-            packLifecycle: service(),
-          );
-          final installed = await executor().fake().execute([
-                ...args('install', '/source/my-skill'),
-                '--target',
-                'claude',
-                '--method',
-                'copy',
-              ]);
-          expect(
-            installed,
-            isA<MambaSuccessResult>(),
-            reason: installed is MambaFailureResult
-                ? installed.message
-                : null,
-          );
+            Executor executor() =>
+                createExecutor(fileSystem: fs, packLifecycle: service());
+            final installed = await executor().fake().execute([
+              ...args('install', '/source/my-skill'),
+              '--target',
+              'claude',
+              '--method',
+              'copy',
+            ]);
+            expect(
+              installed,
+              isA<MambaSuccessResult>(),
+              reason: installed is MambaFailureResult
+                  ? installed.message
+                  : null,
+            );
 
-          final config = fs
-              .file('/project/agent-resources.toml')
-              .readAsStringSync();
-          expect(config, contains('schema_version = 1'));
-          expect(config, contains('[packs."adhoc-'));
-          expect(config, contains('kind = "local"'));
-          expect(config, contains('skills_directory = "."'));
+            final config = fs
+                .file('/project/agent-resources.toml')
+                .readAsStringSync();
+            expect(config, contains('schema_version = 1'));
+            expect(config, contains('[packs."adhoc-'));
+            expect(config, contains('kind = "local"'));
+            expect(config, contains('skills_directory = "."'));
 
-          final updated = await executor().fake().execute(
-            args('update', '/source/my-skill'),
-          );
-          expect(
-            updated,
-            isA<MambaSuccessResult>(),
-            reason: updated is MambaFailureResult ? updated.message : null,
-          );
-        });
+            final updated = await executor().fake().execute(
+              args('update', '/source/my-skill'),
+            );
+            expect(
+              updated,
+              isA<MambaSuccessResult>(),
+              reason: updated is MambaFailureResult ? updated.message : null,
+            );
+          },
+        );
 
-        test('still refuses an unmatched pack key without a manifest', () async {
-          final fs = MemoryFileSystem(style: FileSystemStyle.posix);
-          fs.directory('/project').createSync();
-          fs.directory('/home').createSync();
-          final result = await createExecutor(
-            fileSystem: fs,
-            packLifecycle: PackLifecycleService(fileSystem: fs),
-          ).fake().execute([
-            'pack',
-            'install',
-            'missing-pack',
-            '--type',
-            'skill',
-            '--scope',
-            'project',
-            '--cwd',
-            '/project/',
-            '--project-root',
-            '/project/',
-            '--home',
-            '/home/',
-            '--yes',
-          ]);
-          expect(
-            result,
-            isA<MambaFailureResult>().having(
-              (value) => value.message,
-              'message',
-              contains('No configured pack or source matches'),
-            ),
-          );
-          expect(fs.file('/project/agent-resources.toml').existsSync(), isFalse);
-        });
+        test(
+          'still refuses an unmatched pack key without a manifest',
+          () async {
+            final fs = MemoryFileSystem(style: FileSystemStyle.posix);
+            fs.directory('/project').createSync();
+            fs.directory('/home').createSync();
+            final result =
+                await createExecutor(
+                  fileSystem: fs,
+                  packLifecycle: PackLifecycleService(fileSystem: fs),
+                ).fake().execute([
+                  'pack',
+                  'install',
+                  'missing-pack',
+                  '--type',
+                  'skill',
+                  '--scope',
+                  'project',
+                  '--cwd',
+                  '/project/',
+                  '--project-root',
+                  '/project/',
+                  '--home',
+                  '/home/',
+                  '--yes',
+                ]);
+            expect(
+              result,
+              isA<MambaFailureResult>().having(
+                (value) => value.message,
+                'message',
+                contains('No configured pack or source matches'),
+              ),
+            );
+            expect(
+              fs.file('/project/agent-resources.toml').existsSync(),
+              isFalse,
+            );
+          },
+        );
 
         test('rejects unknown options before calling the lifecycle', () async {
           final service = RecordingPackService();
@@ -526,6 +537,161 @@ track = { kind = "local" }
             );
           });
         });
+      });
+    });
+
+    group('install --type plugin', () {
+      late MemoryFileSystem fs;
+
+      setUp(() {
+        fs = MemoryFileSystem(style: FileSystemStyle.posix);
+        fs.directory('/home').createSync();
+        fs.file('/project/agent-resources.toml')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('''
+schema_version = 1
+[packs."local/demo".source]
+kind = "local"
+path = "../source"
+[packs."local/demo".update]
+track = { kind = "local" }
+''');
+        fs.file('/source/review-kit/plugin.json')
+          ..createSync(recursive: true)
+          ..writeAsStringSync(
+            jsonEncode({
+              r'$schema': portablePluginManifestSchema,
+              'name': 'review-kit',
+            }),
+          );
+        fs.file('/source/review-kit/skills/review/SKILL.md')
+          ..createSync(recursive: true)
+          ..writeAsStringSync(
+            '---\nname: review\ndescription: A skill.\n---\n# review\n',
+          );
+      });
+
+      const context = [
+        '--only',
+        'review-kit',
+        '--target',
+        'codex',
+        '--target',
+        'claude',
+        '--scope',
+        'project',
+        '--cwd',
+        '/project/',
+        '--project-root',
+        '/project/',
+        '--home',
+        '/home/',
+      ];
+
+      Executor executor({
+        bool terminal = false,
+        Future<bool> Function(String review, String acknowledgement)? confirm,
+      }) => Executor('agent_resource', 'Test.', '1.0.0', [
+        PackActionCommand(
+          PackResourceType.skill,
+          PackOperation.install,
+          PackLifecycleService.withDependencies(fileSystem: fs),
+          canonical: true,
+          fileSystem: fs,
+          stdinIsTerminal: () => terminal,
+          stdoutIsTerminal: () => terminal,
+          confirmPluginPlan: confirm,
+        ),
+      ]);
+
+      test('interactive review shows the matrix and asks for '
+          'acknowledgement', () async {
+        final reviews = <String>[];
+        final acknowledgements = <String>[];
+        final result =
+            await executor(
+              terminal: true,
+              confirm: (review, acknowledgement) async {
+                reviews.add(review);
+                acknowledgements.add(acknowledgement);
+                return true;
+              },
+            ).fake().execute([
+              'install',
+              'local/demo',
+              '--type',
+              'plugin',
+              ...context,
+              '--client-install',
+            ]);
+        expect(reviews.single, contains('lane codex:'));
+        expect(reviews.single, contains('lane claude:'));
+        expect(
+          acknowledgements.single,
+          contains('confirm the affected harness clients are stopped'),
+        );
+        // No lane driver is registered yet: every lane fails before writes
+        // and the invocation is nonzero.
+        expect(
+          result,
+          isA<MambaFailureResult>().having(
+            (value) => value.message,
+            'message',
+            allOf(
+              contains('The codex Plugin route is not yet available'),
+              contains('The claude Plugin route is not yet available'),
+            ),
+          ),
+        );
+        expect(fs.directory('/project').listSync().length, 1);
+      });
+
+      test('JSON activation without the approval contract refuses', () async {
+        final result = await executor().fake().execute([
+          'install',
+          'local/demo',
+          '--type',
+          'plugin',
+          ...context,
+          '--client-install',
+          '--yes',
+          '--format',
+          'json',
+        ]);
+        expect(
+          result,
+          isA<MambaFailureResult>().having(
+            (value) => value.message,
+            'message',
+            allOf(
+              contains('--reviewed-plan plan_v1_'),
+              contains('--ack-clients-stopped'),
+            ),
+          ),
+        );
+      });
+
+      test('--dry-run prints the full plan and succeeds', () async {
+        final result = await executor().fake().execute([
+          'install',
+          'local/demo',
+          '--type',
+          'plugin',
+          ...context,
+          '--dry-run',
+        ]);
+        expect(
+          result,
+          isA<MambaSuccessResult>().having(
+            (value) => value.output,
+            'output',
+            allOf(
+              contains('plugins.install: preview'),
+              contains('review plan plan_v1_'),
+              contains('Apply with activation: agent-resource pack install'),
+            ),
+          ),
+        );
       });
     });
   });

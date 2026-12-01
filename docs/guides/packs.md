@@ -13,6 +13,7 @@ scope's `agent-resources.toml` after a successful install.
 ```text
 agent-resource pack validate <pack> [--type skill|agent|prompt] [--only <name> ...]
 agent-resource pack discover <pack> [--type skill|agent|prompt] [--target claude|codex|pi]
+agent-resource pack discover <pack> --type plugin
 agent-resource pack install <pack> [--type skill|agent|prompt] [--only <name> ...] [--prompt-target pi ...]
 agent-resource pack update <pack> [--type skill|agent] [--only <name> ...]
 agent-resource pack migrate <pack> --type skill --only <name> [--dry-run]
@@ -34,6 +35,18 @@ and per-consumer Prompt views — including each Skill candidate's
 installation admission — without writing management state. `pack validate`
 separates native validity (`native:`) from installation eligibility
 (`eligibility:`) in its diagnostics.
+
+`pack discover --type plugin` inventories Portable Plugin candidates on
+their own; `plugin` is never part of a default type selection and cannot
+be combined with other types. A declared `[[catalog.plugins]]` catalog is
+the whole inventory. Without one, discovery inspects only the Plugin
+discovery root — the Pack source root, or the contained
+`plugins_directory` chosen in the pack's `[discovery]` table — for its own
+`plugin.json`, or else for immediate child directories holding one; it never
+recurses or follows links. Each candidate is identified by its Pack-relative
+package root and reports its manifest name and Agent Plugins 1.0.0 package
+validation, including invalid candidates. Plugin installation is not yet
+available.
 
 `--type prompt` installs valid, supported Skill-backed Prompts through the
 native Skill installation, keeping the Skill ownership record and the
