@@ -42,6 +42,7 @@ import '../pack/pack_configuration.dart';
 import '../pack/pack_discovery.dart';
 import '../plugin/plugin_install_plan.dart';
 import '../plugin/plugin_lane_drivers.dart';
+import '../plugin/plugin_lane_matrix.dart' show PluginLaneStatus;
 import '../plugin/plugin_selection.dart';
 import '../plugin/portable_plugin_compatibility.dart' show PortablePluginLane;
 import '../plugin/plugin_candidate_discovery.dart';
@@ -1736,14 +1737,21 @@ interface class PackLifecycleService {
       final matrix = await plan.run(
         allowIncompatibleTargets: allowIncompatible,
       );
+      // Any lane left only available, declined or not, gets the exact
+      // reactivation command, planned against the state after publication.
+      final leftAvailable = matrix.lanes.any(
+        (lane) => lane.outcomes.any(
+          (outcome) => outcome.status == PluginLaneStatus.availabilityOnly,
+        ),
+      );
       return result(
         PluginInstallReport(
           plan: plan,
           result: matrix,
           activated: request.clientInstall,
-          activationCommand: request.clientInstall
-              ? null
-              : await activationCommand(),
+          activationCommand: !request.clientInstall || leftAvailable
+              ? await activationCommand()
+              : null,
         ),
       );
     } finally {
@@ -1807,7 +1815,12 @@ interface class PackLifecycleService {
     return lanes;
   }
 
+  /// The context and release selection a Plugin rerun command repeats, so
+  /// the rerun resolves the same source into the same destination.
   List<String> _pluginContextArguments(PackLifecycleRequest request) => [
+    if (request.release case final release?) ...['--release', release],
+    if (request.bump case final bump?) ...['--bump', bump],
+    if (request.includePrerelease) '--include-prerelease',
     if (request.cwd case final cwd?) ...['--cwd', cwd],
     if (request.projectRoot case final root?) ...['--project-root', root],
     if (request.home case final home?) ...['--home', home],

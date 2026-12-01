@@ -534,7 +534,8 @@ final class PluginInstallReport implements PackOperationReport {
   /// The matrix result, or `null` for a dry run.
   final PluginLaneMatrixResult? result;
 
-  /// The exact activation rerun command when activation was not performed.
+  /// The exact activation rerun command when activation was not performed
+  /// for every lane.
   final String? activationCommand;
 
   /// Whether the activation handoff was approved for this run.
@@ -601,6 +602,9 @@ final class PluginInstallReport implements PackOperationReport {
       lines.add(
         result == null
             ? 'Apply with activation: $command'
+            : activated
+            ? 'Some lanes are available but not active. Activate with: '
+                  '$command'
             : 'Activation was not performed; the Plugins are not active. '
                   'Activate with: $command',
       );

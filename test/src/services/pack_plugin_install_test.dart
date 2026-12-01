@@ -29,6 +29,7 @@ final class _FakeDriver implements PluginInstallLaneDriver {
     this.publicationConsequences = const [],
     this.refuseActivation = false,
     this.failRun = false,
+    this.availabilityOnly = false,
   });
 
   final fslib.FileSystem fs;
@@ -38,6 +39,7 @@ final class _FakeDriver implements PluginInstallLaneDriver {
   final List<String> publicationConsequences;
   final bool refuseActivation;
   final bool failRun;
+  final bool availabilityOnly;
 
   String get lane => context.lane.name;
 
@@ -58,8 +60,15 @@ final class _FakeDriver implements PluginInstallLaneDriver {
     if (refuseActivation) {
       throw MambaException('the $lane client installer is unavailable');
     }
+    // Reactivation reuses an owned current publication, so the disclosed
+    // handoff depends on the publication state.
+    final published = fs
+        .file(fs.path.join(context.cwd, '.fake', lane, task.pluginName))
+        .existsSync();
     return PluginLaneActivation(
-      handoff: '$lane client installs ${task.pluginName}',
+      handoff: published
+          ? '$lane client installs the published ${task.pluginName}'
+          : '$lane publishes and client installs ${task.pluginName}',
       sharedConsequences: sharedConsequences,
     );
   }
@@ -76,7 +85,9 @@ final class _FakeDriver implements PluginInstallLaneDriver {
         ..createSync(recursive: true)
         ..writeAsStringSync('available');
     });
-    if (!context.activate) return PluginLaneCompletion.availabilityOnly;
+    if (!context.activate || availabilityOnly) {
+      return PluginLaneCompletion.availabilityOnly;
+    }
     await steps.run('activate', () async {
       journal.add('activate $lane ${task.pluginName}');
     });
@@ -125,6 +136,7 @@ track = { kind = "local" }
       List<String> publicationConsequences = const [],
       bool refuseActivation = false,
       Set<PortablePluginLane> failRun = const {},
+      Set<PortablePluginLane> availabilityOnly = const {},
     }) => PluginLaneDriverRegistry({
       for (final lane in lanes)
         lane: (context) => _FakeDriver(
@@ -135,6 +147,7 @@ track = { kind = "local" }
           publicationConsequences: publicationConsequences,
           refuseActivation: refuseActivation,
           failRun: failRun.contains(context.lane),
+          availabilityOnly: availabilityOnly.contains(context.lane),
         ),
     });
 
@@ -344,6 +357,39 @@ track = { kind = "local" }
         );
         expect(activated.outcome, 'activated');
         expect(writes(), contains('activate codex review-kit'));
+      });
+
+      test('a lane left available during activation gets the rerun '
+          'command', () async {
+        final drivers = registry(
+          availabilityOnly: const {PortablePluginLane.claude},
+        );
+        final targets = const ['codex', 'claude'];
+        final id =
+            (await service(drivers).execute(
+                  request(targets: targets, clientInstall: true, dryRun: true),
+                )).report!
+                as PluginInstallReport;
+        final result = await service(drivers).execute(
+          request(
+            targets: targets,
+            clientInstall: true,
+            ackClientsStopped: true,
+            reviewedPlan: id.plan.planId,
+          ),
+        );
+        expect(result.outcome, 'completed');
+        final report = result.report! as PluginInstallReport;
+        expect(report.activationCommand, contains('--client-install'));
+        final text = result.renderText();
+        expect(text, isNot(contains('Activation was not performed')));
+        expect(
+          text,
+          contains(
+            'Some lanes are available but not active. Activate with: '
+            '${report.activationCommand}',
+          ),
+        );
       });
 
       test('a shared publication is disclosed and needs '
@@ -635,7 +681,12 @@ track = { kind = "local" }
         expect(text, contains('review plan ${plan.planId}'));
         expect(text, contains('lane codex:'));
         expect(text, contains('review-kit: compatible'));
-        expect(text, contains('activation: codex client installs review-kit'));
+        expect(
+          text,
+          contains(
+            'activation: codex publishes and client installs review-kit',
+          ),
+        );
         expect(text, contains('lane claude:'));
         expect(text, contains('mcp-kit: incompatible'));
         expect(text, contains('incompatible lanes:'));
@@ -788,6 +839,38 @@ track = { kind = "release", artifact = "archive" }
       expect(releases.policies.single.bump, ReleaseBump.minor);
       expect(releases.policies.single.includePrerelease, isTrue);
       expect(writes(), isEmpty);
+    });
+
+    test('the rerun command keeps the release selection', () async {
+      fs
+          .file(fs.path.join(project.path, 'agent-resources.toml'))
+          .writeAsStringSync('''
+schema_version = 1
+[packs."owner/demo".source]
+kind = "github"
+repository = "owner/demo"
+[packs."owner/demo".update]
+track = { kind = "release", artifact = "archive" }
+''');
+      final result =
+          await PackLifecycleService.withDependencies(
+            fileSystem: fs,
+            pluginDrivers: registry(),
+            acquisition: _LocalAcquisition(source.path, fileSystem: fs),
+            releaseResolver: _RecordingReleases(),
+          ).execute(
+            request(
+              pack: 'owner/demo',
+              release: 'v1.2.0',
+              bump: 'minor',
+              includePrerelease: true,
+            ),
+          );
+      expect(result.outcome, 'availability-only');
+      expect(
+        (result.report! as PluginInstallReport).activationCommand,
+        contains('--release v1.2.0 --bump minor --include-prerelease'),
+      );
     });
 
     test('a lane write failure leaves other lanes independent', () async {
