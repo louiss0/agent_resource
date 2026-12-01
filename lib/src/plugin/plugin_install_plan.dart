@@ -406,7 +406,7 @@ void requireUnattendedPluginApproval(
   PluginInstallPlan plan,
   PluginInstallApproval approval,
 ) {
-  _requireCurrentPlan(plan, approval);
+  requireCurrentPluginPlan(plan, approval);
   if (!approval.clientInstall) {
     final missing = <String>[
       if (!approval.yes) '--yes',
@@ -436,8 +436,9 @@ void requireUnattendedPluginApproval(
   }
 }
 
-/// Refuses a provided reviewed plan ID that is not the current plan.
-void _requireCurrentPlan(
+/// Refuses a provided reviewed plan ID that is not the current plan, before
+/// any review or write.
+void requireCurrentPluginPlan(
   PluginInstallPlan plan,
   PluginInstallApproval approval,
 ) {
@@ -450,13 +451,6 @@ void _requireCurrentPlan(
     );
   }
 }
-
-/// Refuses an interactive Plugin install whose provided reviewed plan ID is
-/// stale.
-void requireCurrentPluginPlan(
-  PluginInstallPlan plan,
-  PluginInstallApproval approval,
-) => _requireCurrentPlan(plan, approval);
 
 Never _refuse(String message) => throw MambaException(
   message,

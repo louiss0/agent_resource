@@ -802,6 +802,14 @@ track = { kind = "local" }
         expect(writes(), contains('activate codex review-kit'));
       });
 
+      test('an interactive install without a review surface refuses '
+          'before writes', () async {
+        await expectRefusedBeforeWrites(
+          request(clientInstall: true, yes: false, interactive: true),
+          'requires the command-line review',
+        );
+      }, timeout: const Timeout(Duration(seconds: 10)));
+
       test('a declined review writes nothing', () async {
         await expectRefusedBeforeWrites(
           request(

@@ -1721,7 +1721,17 @@ interface class PackLifecycleService {
       }
       var allowIncompatible = request.allowIncompatibleTargets;
       if (request.interactive && !request.yes) {
-        final review = request.pluginReview ?? _defaultPluginReview;
+        // The command line owns the one interactive review surface; the
+        // service never renders a second review of its own.
+        final review = request.pluginReview;
+        if (review == null) {
+          throw MambaException(
+            'Interactive Plugin installation requires the command-line review; '
+            'nothing was written. Review with --dry-run and approve with '
+            '--reviewed-plan and --yes.',
+            exitCode: PackProcessStatus.invalidInput.code,
+          );
+        }
         if (!await review(plan)) {
           throw MambaException(
             'Plugin installation cancelled; nothing was written.',
@@ -1828,11 +1838,6 @@ interface class PackLifecycleService {
     if (request.stateDir case final dir?) ...['--state', dir],
     if (request.configPath case final config?) ...['--config', config],
   ];
-
-  Future<bool> _defaultPluginReview(PluginInstallPlan plan) async {
-    stdout.writeln(plan.renderText().join('\n'));
-    return _promptYesNo(pluginReviewAcknowledgement(plan));
-  }
 
   Future<PackDiscoveryReport> _discoverPlugins(
     PackDiscoveryRequest request,
