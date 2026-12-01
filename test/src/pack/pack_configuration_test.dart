@@ -1110,6 +1110,74 @@ path = "plugins/kit"
         }
       });
 
+      test('a Skill or Prompt that contains a Plugin root is a conflict', () {
+        final issues = pluginIssues(
+          r'''
+[[catalog.skills]]
+path = "."
+[[catalog.skills]]
+path = "plugins"
+[[catalog.prompts]]
+path = "vendor"
+profile = "codex"
+[[catalog.agents]]
+path = "agents/reviewer.md"
+profile = "claude"
+[[catalog.plugins]]
+path = "plugins/kit"
+[[catalog.plugins]]
+path = "vendor/kit"
+''',
+          scope: PackCatalogSection.all,
+        );
+
+        expect(issues.map((issue) => issue.keyPath), [
+          'catalog.skills[0].path',
+          'catalog.skills[1].path',
+          'catalog.prompts[0].path',
+        ]);
+        expect(issues[0].message, contains('contains the Plugin root'));
+        expect(issues[0].message, contains('"plugins/kit"'));
+        expect(issues[0].message, contains('catalog.plugins[0].path'));
+        expect(issues[1].message, contains('"plugins/kit"'));
+        expect(issues[2].message, contains('"vendor/kit"'));
+        expect(issues[2].message, contains('catalog.plugins[1].path'));
+      });
+
+      test('Plugin roots that differ only in case are one root', () {
+        final issues = pluginIssues(r'''
+[[catalog.plugins]]
+path = "plugins/kit"
+[[catalog.plugins]]
+path = "Plugins/Kit"
+[[catalog.plugins]]
+path = "PLUGINS/KIT/inner"
+''');
+
+        expect(issues.map((issue) => issue.keyPath), [
+          'catalog.plugins[1].path',
+          'catalog.plugins[2].path',
+        ]);
+        expect(issues[0].message, contains('duplicates'));
+        expect(issues[1].message, contains('nested inside'));
+      });
+
+      test('ownership compares paths without regard to case', () {
+        final issues = pluginIssues(r'''
+[[catalog.skills]]
+path = "Plugins/Kit/skills/inner"
+[[catalog.skills]]
+path = "PLUGINS"
+[[catalog.plugins]]
+path = "plugins/kit"
+''');
+
+        expect(issues.map((issue) => issue.keyPath), [
+          'catalog.skills[0].path',
+          'catalog.skills[1].path',
+        ]);
+      });
+
       test('a root Plugin conflicts with every standalone declaration', () {
         final issues = pluginIssues(r'''
 [[catalog.skills]]

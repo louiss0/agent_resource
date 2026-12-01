@@ -7,6 +7,7 @@ import 'package:toml/toml.dart';
 import 'package:zema/zema.dart';
 
 import '../installation/resource_catalog.dart' show NativeAgentProfile;
+import '../plugin/plugin_boundary.dart' show pluginBoundaryContains;
 import '../validation/validation_diagnostics.dart';
 import 'pack_mcp_declaration.dart';
 
@@ -853,8 +854,10 @@ final class _Parser {
   final CliPreferences inheritedPreferences;
   final List<PackConfigurationIssue> issues = [];
 
-  /// The parsed standalone catalog paths with their issue paths.
-  final List<(String, String)> _standaloneDeclarations = [];
+  /// The parsed standalone catalog paths with their issue paths. A Skill or
+  /// Prompt entry may be a directory that would contain a Plugin root; an
+  /// Agent entry is always a file.
+  final List<(String, String, {bool directory})> _standaloneDeclarations = [];
 
   /// The accepted declared Plugin roots with their entry issue paths.
   final List<(String, String)> _pluginRoots = [];
@@ -1556,27 +1559,41 @@ final class _Parser {
   }
 
   /// Refuses every standalone Skill, Agent or Prompt declaration that lies
-  /// within a declared Plugin root. A Plugin owns its internals: a component
-  /// is never dual-owned by the Plugin and a standalone entry, and it is never
+  /// within a declared Plugin root, and every Skill or Prompt directory that
+  /// contains one. A Plugin owns its internals: a component is never
+  /// dual-owned by the Plugin and a standalone entry, and it is never
   /// extracted from the package.
   void _checkPluginOwnership() {
-    for (final (declared, declaredPath) in _standaloneDeclarations) {
+    for (final (declared, declaredPath, :directory)
+        in _standaloneDeclarations) {
       for (final (root, rootPath) in _pluginRoots) {
-        if (!_withinPluginRoot(root, declared)) continue;
-        _error(
-          declaredPath,
-          'conflicts with the Plugin root ${_quote(root)} at $rootPath.path: '
-          'a Plugin owns every path inside it, so it cannot also be declared '
-          'as a standalone resource',
-        );
+        final String reason;
+        if (_withinPluginRoot(root, declared)) {
+          reason =
+              'conflicts with the Plugin root ${_quote(root)} at '
+              '$rootPath.path: a Plugin owns every path inside it, so it '
+              'cannot also be declared as a standalone resource';
+        } else if (directory && _containsPath(declared, root)) {
+          reason =
+              'contains the Plugin root ${_quote(root)} at $rootPath.path: '
+              'a Plugin owns every path inside it, so it cannot also be '
+              'installed as part of a standalone resource';
+        } else {
+          continue;
+        }
+        _error(declaredPath, reason);
         break;
       }
     }
   }
 
+  /// Duplicate and nested roots compare without regard to case: on a
+  /// case-insensitive filesystem (Windows, default macOS) roots that differ
+  /// only in case are one directory, so a portable catalog never relies on
+  /// case to tell Plugin roots apart.
   String? _pluginRootConflict(String root, List<(String, String)> accepted) {
     for (final (other, otherPath) in accepted) {
-      if (other == root) {
+      if (_foldCase(other) == _foldCase(root)) {
         return 'duplicates the Plugin catalog path at $otherPath.path';
       }
       if (_containsPath(other, root)) {
@@ -1657,7 +1674,7 @@ final class _Parser {
       if (!paths.add(entryPath)) {
         _error('$path.path', 'duplicates a Skill catalog path');
       }
-      _standaloneDeclarations.add((entryPath, '$path.path'));
+      _standaloneDeclarations.add((entryPath, '$path.path', directory: true));
       result.add(SkillCatalogEntry(entryPath));
     }
     return result;
@@ -1692,7 +1709,7 @@ final class _Parser {
         _error('$path.profile', 'must be exactly claude, codex, or pi');
         continue;
       }
-      _standaloneDeclarations.add((entryPath, '$path.path'));
+      _standaloneDeclarations.add((entryPath, '$path.path', directory: true));
       result.add(PromptCatalogEntry(path: entryPath, profile: profile));
     }
     return result;
@@ -1734,7 +1751,7 @@ final class _Parser {
       if (!paths.add(entryPath)) {
         _error('$path.path', 'duplicates an Agent catalog path');
       }
-      _standaloneDeclarations.add((entryPath, '$path.path'));
+      _standaloneDeclarations.add((entryPath, '$path.path', directory: false));
       result.add(AgentCatalogEntry(path: entryPath, profile: nativeProfile));
     }
     return result;
@@ -1955,17 +1972,20 @@ bool _safeRelative(String path, {bool allowRoot = false}) {
 }
 
 /// Whether the safe source-relative [path] is the Plugin [root] itself or
-/// lies inside it.
+/// lies inside it, compared without regard to case.
 bool _withinPluginRoot(String root, String path) =>
-    root == path || _containsPath(root, path);
+    pluginBoundaryContains(_foldCase(root), _foldCase(path));
 
 /// Whether the safe source-relative [descendant] lies strictly inside
-/// [ancestor]. The source root (`.`) contains every other path.
-bool _containsPath(String ancestor, String descendant) {
-  if (ancestor == descendant) return false;
-  if (ancestor == '.') return true;
-  return descendant.startsWith('$ancestor/');
-}
+/// [ancestor], compared without regard to case. The source root (`.`)
+/// contains every other path.
+bool _containsPath(String ancestor, String descendant) =>
+    _foldCase(ancestor) != _foldCase(descendant) &&
+    _withinPluginRoot(ancestor, descendant);
+
+/// Folds the case of a safe source-relative path for Plugin boundary
+/// comparisons.
+String _foldCase(String path) => path.toLowerCase();
 
 bool _hasControl(String value) =>
     value.runes.any((rune) => rune < 0x20 || rune == 0x7f);
