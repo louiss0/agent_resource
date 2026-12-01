@@ -180,7 +180,13 @@ final class _Validation {
   /// segments are appended to their deepest resolved ancestor, and dangling
   /// links are followed lexically, so a path that does not exist yet is still
   /// judged by where it would land.
-  String _resolve(String absolute, [int hops = 0]) {
+  ///
+  /// When the filesystem cannot resolve a link chain (a dangling chain or a
+  /// loop), every link hop is followed lexically and must itself sit inside
+  /// the package root; a hop outside the root makes the path unresolvable
+  /// and null is returned, so a loop that passes outside the root is never
+  /// judged by wherever the hop budget happened to stop.
+  String? _resolve(String absolute, [int hops = 0]) {
     final path = fs.path;
     if (fs.typeSync(absolute) != FileSystemEntityType.notFound) {
       try {
@@ -192,11 +198,14 @@ final class _Validation {
     final parent = path.dirname(absolute);
     if (parent == absolute) return absolute;
     final resolvedParent = _resolve(parent, hops);
+    if (resolvedParent == null) return null;
+    final candidate = path.join(resolvedParent, path.basename(absolute));
     if (fs.typeSync(absolute, followLinks: false) !=
-            FileSystemEntityType.link ||
-        hops >= _maxLinkHops) {
-      return path.join(resolvedParent, path.basename(absolute));
+        FileSystemEntityType.link) {
+      return candidate;
     }
+    if (hops > 0 && !_within(candidate)) return null;
+    if (hops >= _maxLinkHops) return candidate;
     final target = fs.link(absolute).targetSync();
     return _resolve(
       path.normalize(
@@ -206,9 +215,10 @@ final class _Validation {
     );
   }
 
-  bool _within(String resolved) =>
-      fs.path.equals(resolvedRoot, resolved) ||
-      fs.path.isWithin(resolvedRoot, resolved);
+  bool _within(String? resolved) =>
+      resolved != null &&
+      (fs.path.equals(resolvedRoot, resolved) ||
+          fs.path.isWithin(resolvedRoot, resolved));
 
   String _relative(String absolute) =>
       fs.path.split(fs.path.relative(absolute, from: root)).join('/');
@@ -581,8 +591,10 @@ final class _Validation {
       } else if (cwd == rootPlaceholder ||
           cwd.startsWith('$rootPlaceholder/')) {
         _checkMcpPath('$field.cwd', cwd.substring(rootPlaceholder.length));
-      } else if (cwd != dataPlaceholder &&
-          !cwd.startsWith('$dataPlaceholder/')) {
+      } else if (cwd == dataPlaceholder ||
+          cwd.startsWith('$dataPlaceholder/')) {
+        _checkDataPath('$field.cwd', cwd.substring(dataPlaceholder.length));
+      } else {
         invalid(
           'cwd',
           r'cwd must start with "./", ${PLUGIN_ROOT} or ${PLUGIN_DATA}.',
@@ -607,6 +619,26 @@ final class _Validation {
         field,
         'The plugin-relative path resolves outside the Plugin root.',
       );
+    }
+  }
+
+  /// Checks that a `${PLUGIN_DATA}`-relative MCP path stays inside the plugin
+  /// data directory. The client chooses that directory, so only a lexical
+  /// check is possible; it still catches every statically visible escape.
+  void _checkDataPath(String field, String relative) {
+    var depth = 0;
+    for (final segment in relative.split('/')) {
+      if (segment.isEmpty || segment == '.') continue;
+      depth += segment == '..' ? -1 : 1;
+      if (depth < 0) {
+        _error(
+          'PLUGIN_MCP_PATH_ESCAPE',
+          field,
+          r'The ${PLUGIN_DATA} path resolves outside the plugin data '
+              'directory.',
+        );
+        return;
+      }
     }
   }
 

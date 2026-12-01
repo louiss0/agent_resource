@@ -4,6 +4,7 @@ import 'package:agent_resource/src/pack/pack_configuration.dart';
 import 'package:agent_resource/src/pack/pack_models.dart';
 import 'package:agent_resource/src/plugin/plugin_candidate_discovery.dart';
 import 'package:agent_resource/src/plugin/plugin_catalog_source.dart';
+import 'package:agent_resource/src/plugin/plugin_selection.dart';
 import 'package:agent_resource/src/plugin/portable_plugin_package_report.dart';
 import 'package:file/file.dart' as fslib;
 import 'package:file/memory.dart';
@@ -179,15 +180,81 @@ void main() {
       expect(candidates.last.manifestName, 'review-kit');
     });
 
-    test('a declared root through a link refuses', () {
+    test('a declared root through a link is an invalid candidate', () {
       writePlugin('real/review-kit');
       fs.link(at('vendor')).createSync(at('real'));
+
+      final candidates = discovery.discover(
+        source,
+        const DeclaredPluginRoots([PluginCatalogEntry('vendor/review-kit')]),
+      );
+
+      final linked = candidates.single;
+      expect(linked.root, 'vendor/review-kit');
+      expect(linked.valid, isFalse);
+      expect(linked.manifestName, isNull, reason: 'never read through links');
+      expect(
+        [for (final diagnostic in linked.report.diagnostics) diagnostic.code],
+        ['PLUGIN_ROOT_LINK'],
+      );
+      expect(
+        linked.report.diagnostics.single.message,
+        contains('linked alias'),
+      );
+    });
+
+    test('a linked unselected declared root does not block a selection', () {
+      writePlugin('good');
+      writePlugin('real/review-kit');
+      fs.link(at('vendor')).createSync(at('real'));
+
+      final candidates = discovery.discover(
+        source,
+        const DeclaredPluginRoots([
+          PluginCatalogEntry('good'),
+          PluginCatalogEntry('vendor/review-kit'),
+        ]),
+      );
+
+      expect(roots(candidates), ['good', 'vendor/review-kit']);
+      expect(roots(resolvePluginSelection(candidates, ['good'])), ['good']);
+      expect(
+        () => resolvePluginSelection(candidates, ['vendor/review-kit']),
+        throwsA(isA<MambaException>()),
+      );
+    });
+
+    test('a chosen discovery root inside a Plugin boundary refuses', () {
+      writePlugin('kit');
+      writePlugin('kit/plugins/inner');
 
       expect(
         () => discovery.discover(
           source,
-          const DeclaredPluginRoots([PluginCatalogEntry('vendor/review-kit')]),
+          const PluginDiscoveryRoot('kit/plugins'),
         ),
+        throwsA(
+          isA<MambaException>()
+              .having(
+                (error) => error.exitCode,
+                'exitCode',
+                PackProcessStatus.invalidInput.code,
+              )
+              .having(
+                (error) => error.message,
+                'message',
+                allOf(contains('"kit"'), contains('inside the Plugin')),
+              ),
+        ),
+      );
+    });
+
+    test('a source root Plugin encloses a chosen discovery root', () {
+      writePlugin('.', name: 'root-kit');
+      writePlugin('plugins/inner');
+
+      expect(
+        () => discovery.discover(source, const PluginDiscoveryRoot('plugins')),
         throwsA(isA<MambaException>()),
       );
     });

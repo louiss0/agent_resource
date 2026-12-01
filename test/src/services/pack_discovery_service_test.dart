@@ -635,6 +635,28 @@ profile = "claude"
       );
 
       test(
+        'native MCP files inside a declared root without a marker are hidden',
+        () async {
+          writeCatalog('''
+schema_version = 1
+[[catalog.plugins]]
+path = "."
+''');
+          writeFile(
+            '.mcp.json',
+            '{"mcpServers": {"internal": {"command": "node"}}}',
+          );
+          final service = PackLifecycleService.withDependencies(fileSystem: fs);
+
+          final report = await service.discover(
+            request(types: const [PackResourceType.mcp]),
+          );
+
+          expect(report.candidates, isEmpty);
+        },
+      );
+
+      test(
         'native MCP files of a Pack without Plugins are unchanged',
         () async {
           writeFile(

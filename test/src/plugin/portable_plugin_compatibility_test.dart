@@ -407,10 +407,51 @@ void main() {
       );
 
       expect(result.compatible, isFalse);
-      expect(result.ignoredExtensions, [target]);
+      expect(result.qualifiedExtensions, isEmpty);
       expect(_codes(result), [
+        PortablePluginIncompatibility.unqualifiedTargetExtension,
         PortablePluginIncompatibility.noConsumableBehavior,
       ]);
+    });
+
+    test('without lane evidence an extension is never presumed foreign', () {
+      for (final lane in [
+        PortablePluginLane.claude,
+        PortablePluginLane.antigravity,
+      ]) {
+        final result = const PortablePluginCompatibilityEvaluator().evaluate(
+          _report(extensions: const [target]),
+          lane,
+          client: _linux,
+        );
+
+        expect(result.compatible, isFalse, reason: lane.name);
+        expect(result.ignoredExtensions, isEmpty);
+        expect(_codes(result), [
+          PortablePluginIncompatibility.unqualifiedTargetExtension,
+        ]);
+        expect(result.reasons.single.namespace, target);
+        expect(result.reasons.single.message, contains('foreign'));
+      }
+    });
+
+    test('lane evidence that implements nothing proves every namespace '
+        'foreign', () {
+      final result =
+          PortablePluginCompatibilityEvaluator(
+            qualifications: PortablePluginQualificationTable(
+              lanes: {
+                PortablePluginLane.antigravity:
+                    PortablePluginLaneQualification(),
+              },
+            ),
+          ).evaluate(
+            _report(extensions: const [target]),
+            PortablePluginLane.antigravity,
+          );
+
+      expect(result.compatible, isTrue);
+      expect(result.ignoredExtensions, [target]);
     });
 
     test('a client-qualified extension counts as target-implemented', () {

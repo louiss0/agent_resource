@@ -165,6 +165,45 @@ void main() {
     });
 
     group('bounded native discovery (story 37)', () {
+      test('a declared Plugin root without a marker hides native files', () {
+        writeFile(
+          '.mcp.json',
+          jsonEncode(<String, Object?>{
+            'mcpServers': <String, Object?>{
+              'internal': <String, Object?>{'command': 'npx'},
+            },
+          }),
+        );
+        writeFile(
+          '.codex/config.toml',
+          '[mcp_servers.build]\ncommand = "make"\n',
+        );
+
+        expect(
+          service().discoverNative(sourceRoot, declaredPluginRoots: ['.']),
+          isEmpty,
+        );
+        expect(
+          service().discoverNative(sourceRoot, declaredPluginRoots: ['.codex']),
+          {
+            McpHarness.claude: {'internal'},
+            McpHarness.pi: <String>{},
+            McpHarness.antigravity: <String>{},
+          },
+        );
+        final report = service().admit(
+          PackMcpAdmissionRequest(
+            declarations: [declaration('internal')],
+            targetHarnesses: const [McpHarness.claude],
+            sourceRoot: sourceRoot,
+            stateRoot: stateRoot,
+            declaredPluginRoots: const ['.'],
+          ),
+        );
+        expect(report.discoveredNames, isEmpty);
+        expect(report.collisions, isEmpty);
+      });
+
       test('reads only the four fixed project-level files', () {
         writeFile(
           '.mcp.json',

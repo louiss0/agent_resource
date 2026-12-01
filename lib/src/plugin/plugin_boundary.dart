@@ -57,6 +57,21 @@ String? enclosingPluginRoot({
   return null;
 }
 
+/// Whether the safe Pack-relative discovery root [relativePath] lies within a
+/// Plugin boundary: a Plugin marker on the root itself or on any directory
+/// between it and [sourceRoot]. Standalone discovery skips such a root.
+bool insidePluginBoundary({
+  required String sourceRoot,
+  required String relativePath,
+  required fslib.FileSystem fileSystem,
+}) =>
+    enclosingPluginRoot(
+      sourceRoot: sourceRoot,
+      relativePath: relativePath,
+      fileSystem: fileSystem,
+    ) !=
+    null;
+
 /// Whether the safe Pack-relative [path] lies within the Plugin boundary
 /// rooted at [root]: the root itself or any of its descendants. The Pack
 /// source root (`.`) contains every path.

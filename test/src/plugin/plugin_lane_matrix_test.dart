@@ -39,6 +39,8 @@ final class _FakeLaneDriver implements PluginLaneDriver {
     this.failAt = const {},
     this.refuse = const {},
     this.throwOutsideStep = const {},
+    this.errorAt = const {},
+    this.preflightError = const {},
   });
 
   final _Journal journal;
@@ -54,11 +56,20 @@ final class _FakeLaneDriver implements PluginLaneDriver {
   /// Plugin names that fail before starting any step.
   final Set<String> throwOutsideStep;
 
+  /// Plugin name -> step that throws an [Error] rather than an [Exception].
+  final Map<String, String> errorAt;
+
+  /// Plugin names whose preflight throws an [Error].
+  final Set<String> preflightError;
+
   @override
   Future<void> preflight(PluginLaneTask task) async {
     journal.events.add('preflight ${task.lane.name} ${task.pluginName}');
     if (refuse.contains(task.pluginName)) {
       throw MambaException('client missing');
+    }
+    if (preflightError.contains(task.pluginName)) {
+      throw StateError('preflight bug');
     }
   }
 
@@ -75,6 +86,9 @@ final class _FakeLaneDriver implements PluginLaneDriver {
         journal.events.add('$step ${task.lane.name} ${task.pluginName}');
         if (failAt[task.pluginName] == step) {
           throw MambaException('$step failed');
+        }
+        if (errorAt[task.pluginName] == step) {
+          throw StateError('$step bug');
         }
       });
     }
@@ -280,6 +294,85 @@ void main() {
         journal.writes.where((event) => event.contains('antigravity')),
         isEmpty,
       );
+      expect(result.exitCode, isNonZero);
+    });
+
+    test('a driver Error fails its lane at the step while other lanes '
+        'continue', () async {
+      final journal = _Journal();
+      final matrix = PluginLaneMatrix(
+        drivers: {
+          PortablePluginLane.codex: _FakeLaneDriver(
+            journal,
+            errorAt: const {'alpha': 'activate'},
+          ),
+          PortablePluginLane.antigravity: _FakeLaneDriver(journal),
+        },
+      );
+
+      final result = await matrix.execute(
+        plugins: [_plugin('alpha'), _plugin('beta')],
+        lanes: [PortablePluginLane.codex, PortablePluginLane.antigravity],
+        approval: _unattended,
+      );
+
+      final codex = result.lanes.first;
+      expect(_statuses(codex), ['failed', 'untouched']);
+      expect(codex.stoppedAt!.incompleteStep, 'activate');
+      expect(codex.stoppedAt!.completedSteps, ['publish']);
+      expect(codex.stoppedAt!.message, contains('activate bug'));
+      expect(_statuses(result.lanes.last), ['activated', 'activated']);
+      expect(result.exitCode, isNonZero);
+    });
+
+    test(
+      'a driver preflight Error refuses its lane before any write',
+      () async {
+        final journal = _Journal();
+        final matrix = PluginLaneMatrix(
+          drivers: {
+            PortablePluginLane.codex: _FakeLaneDriver(
+              journal,
+              preflightError: const {'alpha'},
+            ),
+            PortablePluginLane.antigravity: _FakeLaneDriver(journal),
+          },
+        );
+
+        final result = await matrix.execute(
+          plugins: [_plugin('alpha')],
+          lanes: [PortablePluginLane.codex, PortablePluginLane.antigravity],
+          approval: _unattended,
+        );
+
+        final codex = result.lanes.first;
+        expect(_statuses(codex), ['failed']);
+        expect(codex.stoppedAt!.incompleteStep, pluginLanePreflightStep);
+        expect(codex.stoppedAt!.message, contains('preflight bug'));
+        expect(
+          journal.writes.where((event) => event.contains('codex')),
+          isEmpty,
+        );
+        expect(_statuses(result.lanes.last), ['activated']);
+      },
+    );
+
+    test('an all-incompatible lane without a driver is skipped', () async {
+      final journal = _Journal();
+      final matrix = PluginLaneMatrix(
+        drivers: {PortablePluginLane.codex: _FakeLaneDriver(journal)},
+      );
+
+      final result = await matrix.execute(
+        plugins: [_mcpPlugin('beta')],
+        lanes: [PortablePluginLane.codex, PortablePluginLane.claude],
+        approval: _allowIncompatible,
+      );
+
+      expect(_statuses(result.lanes.first), ['activated']);
+      final claude = result.lanes.last;
+      expect(_statuses(claude), ['skipped-incompatible']);
+      expect(claude.failed, isFalse);
       expect(result.exitCode, isNonZero);
     });
 

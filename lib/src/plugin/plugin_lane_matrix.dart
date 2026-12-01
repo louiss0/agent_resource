@@ -356,7 +356,8 @@ final class PluginLaneMatrix {
               await driver.preflight(
                 PluginLaneTask(plugin: plugin, compatibility: compatibility),
               );
-            } on Exception catch (error) {
+            } on Object catch (error) {
+              // Any throw, an Error included, refuses only this lane.
               refusal = _describe(error);
             }
           }
@@ -437,7 +438,9 @@ final class PluginLaneMatrix {
       }
       return PluginHarnessLaneOutcome(lane: preflight.lane, outcomes: outcomes);
     }
-    final driver = _drivers[preflight.lane]!;
+    // A lane whose every Plugin is incompatible needs no driver; a compatible
+    // Plugin on a lane without one was refused in preflight.
+    final driver = _drivers[preflight.lane];
     PluginLaneOutcome? failure;
     for (final cell in preflight.cells) {
       if (!cell.compatible) {
@@ -445,7 +448,7 @@ final class PluginLaneMatrix {
       } else if (failure != null) {
         outcomes.add(_untouchedOutcome(cell, failure));
       } else {
-        final outcome = await _runCell(driver, cell);
+        final outcome = await _runCell(driver!, cell);
         if (outcome.status == PluginLaneStatus.failed) failure = outcome;
         outcomes.add(outcome);
       }
@@ -465,7 +468,9 @@ final class PluginLaneMatrix {
         status: PluginLaneStatus.fromCompletion(completion),
         completedSteps: steps.completed,
       );
-    } on Exception catch (error) {
+    } on Object catch (error) {
+      // Any throw, an Error included, fails only this lane; other lanes
+      // continue and completed work is reported.
       final step = steps.incomplete;
       return PluginLaneOutcome(
         cell: cell,

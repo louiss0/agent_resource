@@ -1,10 +1,17 @@
 import 'dart:convert';
 
+import 'package:agent_resource/src/pack/github_release_resolver.dart';
+import 'package:agent_resource/src/pack/pack_configuration.dart'
+    show GitHubPackSource, ReleaseTrack;
+import 'package:agent_resource/src/pack/release_policy.dart';
+import 'package:agent_resource/src/plugin/plugin_candidate_discovery.dart';
+import 'package:agent_resource/src/plugin/plugin_catalog_source.dart';
 import 'package:agent_resource/src/plugin/plugin_install_plan.dart';
 import 'package:agent_resource/src/plugin/plugin_lane_drivers.dart';
 import 'package:agent_resource/src/plugin/plugin_lane_matrix.dart';
 import 'package:agent_resource/src/plugin/portable_plugin_compatibility.dart';
 import 'package:agent_resource/src/plugin/portable_plugin_package_report.dart';
+import 'package:agent_resource/src/services/acquisition_service.dart';
 import 'package:agent_resource/src/services/lifecycle_state_service.dart';
 import 'package:agent_resource/src/services/pack_lifecycle_service.dart';
 import 'package:file/file.dart' as fslib;
@@ -19,16 +26,20 @@ final class _FakeDriver implements PluginInstallLaneDriver {
     this.context,
     this.journal, {
     this.sharedConsequences = const [],
+    this.publicationConsequences = const [],
     this.refuseActivation = false,
     this.failRun = false,
+    this.availabilityOnly = false,
   });
 
   final fslib.FileSystem fs;
   final PluginInstallLaneContext context;
   final List<String> journal;
   final List<String> sharedConsequences;
+  final List<String> publicationConsequences;
   final bool refuseActivation;
   final bool failRun;
+  final bool availabilityOnly;
 
   String get lane => context.lane.name;
 
@@ -38,13 +49,26 @@ final class _FakeDriver implements PluginInstallLaneDriver {
   }
 
   @override
+  Future<List<String>> describePublication(PluginLaneTask task) async {
+    journal.add('describe-publication $lane ${task.pluginName}');
+    return publicationConsequences;
+  }
+
+  @override
   Future<PluginLaneActivation> describeActivation(PluginLaneTask task) async {
     journal.add('describe $lane ${task.pluginName}');
     if (refuseActivation) {
       throw MambaException('the $lane client installer is unavailable');
     }
+    // Reactivation reuses an owned current publication, so the disclosed
+    // handoff depends on the publication state.
+    final published = fs
+        .file(fs.path.join(context.cwd, '.fake', lane, task.pluginName))
+        .existsSync();
     return PluginLaneActivation(
-      handoff: '$lane client installs ${task.pluginName}',
+      handoff: published
+          ? '$lane client installs the published ${task.pluginName}'
+          : '$lane publishes and client installs ${task.pluginName}',
       sharedConsequences: sharedConsequences,
     );
   }
@@ -61,7 +85,9 @@ final class _FakeDriver implements PluginInstallLaneDriver {
         ..createSync(recursive: true)
         ..writeAsStringSync('available');
     });
-    if (!context.activate) return PluginLaneCompletion.availabilityOnly;
+    if (!context.activate || availabilityOnly) {
+      return PluginLaneCompletion.availabilityOnly;
+    }
     await steps.run('activate', () async {
       journal.add('activate $lane ${task.pluginName}');
     });
@@ -107,8 +133,10 @@ track = { kind = "local" }
         PortablePluginLane.antigravity,
       },
       List<String> sharedConsequences = const [],
+      List<String> publicationConsequences = const [],
       bool refuseActivation = false,
       Set<PortablePluginLane> failRun = const {},
+      Set<PortablePluginLane> availabilityOnly = const {},
     }) => PluginLaneDriverRegistry({
       for (final lane in lanes)
         lane: (context) => _FakeDriver(
@@ -116,8 +144,10 @@ track = { kind = "local" }
           context,
           journal,
           sharedConsequences: sharedConsequences,
+          publicationConsequences: publicationConsequences,
           refuseActivation: refuseActivation,
           failRun: failRun.contains(context.lane),
+          availabilityOnly: availabilityOnly.contains(context.lane),
         ),
     });
 
@@ -141,11 +171,15 @@ track = { kind = "local" }
       bool interactive = false,
       String? reviewedPlan,
       Future<bool> Function(PluginInstallPlan plan)? pluginReview,
+      String pack = 'local/demo',
+      String? release,
+      String? bump,
+      bool includePrerelease = false,
     }) => PackLifecycleRequest(
       operation: operation,
       resourceType: types.first,
       resourceTypes: types,
-      pack: 'local/demo',
+      pack: pack,
       processWorkingDirectory: sandbox.path,
       environment: {'HOME': home.path},
       scope: LifecycleScope.project,
@@ -163,6 +197,9 @@ track = { kind = "local" }
       interactive: interactive,
       reviewedPlan: reviewedPlan,
       pluginReview: pluginReview,
+      release: release,
+      bump: bump,
+      includePrerelease: includePrerelease,
     );
 
     List<String> snapshot() => [
@@ -252,7 +289,7 @@ track = { kind = "local" }
       test('refuses acknowledgements without --client-install', () async {
         await expectRefusedBeforeWrites(
           request(ackClientsStopped: true),
-          'require --client-install',
+          'requires --client-install',
         );
       });
 
@@ -320,6 +357,76 @@ track = { kind = "local" }
         );
         expect(activated.outcome, 'activated');
         expect(writes(), contains('activate codex review-kit'));
+      });
+
+      test('a lane left available during activation gets the rerun '
+          'command', () async {
+        final drivers = registry(
+          availabilityOnly: const {PortablePluginLane.claude},
+        );
+        final targets = const ['codex', 'claude'];
+        final id =
+            (await service(drivers).execute(
+                  request(targets: targets, clientInstall: true, dryRun: true),
+                )).report!
+                as PluginInstallReport;
+        final result = await service(drivers).execute(
+          request(
+            targets: targets,
+            clientInstall: true,
+            ackClientsStopped: true,
+            reviewedPlan: id.plan.planId,
+          ),
+        );
+        expect(result.outcome, 'completed');
+        final report = result.report! as PluginInstallReport;
+        expect(report.activationCommand, contains('--client-install'));
+        final text = result.renderText();
+        expect(text, isNot(contains('Activation was not performed')));
+        expect(
+          text,
+          contains(
+            'Some lanes are available but not active. Activate with: '
+            '${report.activationCommand}',
+          ),
+        );
+      });
+
+      test('a shared publication is disclosed and needs '
+          '--ack-shared-activation', () async {
+        final shared = registry(
+          publicationConsequences: const ['writes .claude/settings.json'],
+        );
+        final dryRun = await service(shared).execute(request(dryRun: true));
+        final plan = (dryRun.report! as PluginInstallReport).plan;
+        expect(plan.activate, isFalse);
+        expect(plan.hasSharedActivation, isTrue);
+        expect(
+          dryRun.renderText(),
+          contains('codex review-kit: writes .claude/settings.json'),
+        );
+        expect(pluginReviewAcknowledgement(plan), contains('shared'));
+        journal.clear();
+        await expectRefusedBeforeWrites(
+          request(),
+          '--ack-shared-activation',
+          drivers: shared,
+        );
+        final result = await service(shared)
+            .execute(request(ackSharedActivation: true));
+        expect(result.outcome, 'availability-only');
+        expect(writes(), ['publish codex review-kit']);
+      });
+
+      test('a shared publication changes the reviewed plan ID', () async {
+        final private = await reviewedPlanId(request(dryRun: true));
+        final shared = await service(
+          registry(publicationConsequences: const ['writes committed state']),
+        ).execute(request(dryRun: true));
+        expect(
+          (shared.report! as PluginInstallReport).plan.planId,
+          isNot(private),
+        );
       });
 
       test('refuses unattended publication without --yes', () async {
@@ -574,7 +681,12 @@ track = { kind = "local" }
         expect(text, contains('review plan ${plan.planId}'));
         expect(text, contains('lane codex:'));
         expect(text, contains('review-kit: compatible'));
-        expect(text, contains('activation: codex client installs review-kit'));
+        expect(
+          text,
+          contains(
+            'activation: codex publishes and client installs review-kit',
+          ),
+        );
         expect(text, contains('lane claude:'));
         expect(text, contains('mcp-kit: incompatible'));
         expect(text, contains('incompatible lanes:'));
@@ -597,6 +709,62 @@ track = { kind = "local" }
         final second = await reviewedPlanId(request(dryRun: true));
         expect(first, second);
         expect(first, startsWith('plan_v1_'));
+      });
+    });
+
+    test(
+      'the plan ID binds the destination cwd, project root and home',
+      () async {
+        final candidates = PluginCandidateDiscovery(fileSystem: fs)
+            .discover(source.path, const PluginDiscoveryRoot('.'));
+        final planner = PluginInstallPlanner(fileSystem: fs);
+        Future<String> planId({
+          String cwd = '/sandbox/project',
+          String? projectRoot = '/sandbox/project',
+          String? home = '/sandbox/home',
+        }) async => (await planner.plan(
+          PluginInstallPlanRequest(
+            pack: 'local/demo',
+            source: const {'kind': 'local'},
+            plugins: candidates,
+            lanes: const [PortablePluginLane.codex],
+            scope: LifecycleScope.project,
+            activate: false,
+            cwd: cwd,
+            projectRoot: projectRoot,
+            home: home,
+          ),
+        )).planId;
+
+        final reviewed = await planId();
+        expect(await planId(), reviewed);
+        expect(await planId(cwd: '/sandbox/other'), isNot(reviewed));
+        expect(await planId(projectRoot: '/sandbox/other'), isNot(reviewed));
+        expect(await planId(home: '/sandbox/other-home'), isNot(reviewed));
+      },
+    );
+
+    group('rerun command quoting', () {
+      test('POSIX shells get single quotes with escaped apostrophes', () {
+        expect(pluginShellQuote('/srv/demo', windows: false), '/srv/demo');
+        expect(
+          pluginShellQuote("/srv/it's here", windows: false),
+          r"'/srv/it'\''s here'",
+        );
+      });
+
+      test('PowerShell gets single quotes with doubled apostrophes', () {
+        expect(
+          pluginShellQuote(r'C:\Users\demo\project', windows: true),
+          r'C:\Users\demo\project',
+        );
+        expect(
+          pluginShellQuote(r"C:\Users\it's me\project", windows: true),
+          r"'C:\Users\it''s me\project'",
+        );
+        // PowerShell treats a leading @ and a comma as operators.
+        expect(pluginShellQuote('@scope/pack', windows: true), "'@scope/pack'");
+        expect(pluginShellQuote('a,b', windows: true), "'a,b'");
       });
     });
 
@@ -634,6 +802,14 @@ track = { kind = "local" }
         expect(writes(), contains('activate codex review-kit'));
       });
 
+      test('an interactive install without a review surface refuses '
+          'before writes', () async {
+        await expectRefusedBeforeWrites(
+          request(clientInstall: true, yes: false, interactive: true),
+          'requires the command-line review',
+        );
+      }, timeout: const Timeout(Duration(seconds: 10)));
+
       test('a declined review writes nothing', () async {
         await expectRefusedBeforeWrites(
           request(
@@ -659,6 +835,74 @@ track = { kind = "local" }
         );
         expect(asked, isFalse);
       });
+    });
+
+    test('a release-track acquisition honours --release, --bump and '
+        '--include-prerelease', () async {
+      fs
+          .file(fs.path.join(project.path, 'agent-resources.toml'))
+          .writeAsStringSync('''
+schema_version = 1
+[packs."owner/demo".source]
+kind = "github"
+repository = "owner/demo"
+[packs."owner/demo".update]
+track = { kind = "release", artifact = "archive" }
+''');
+      final releases = _RecordingReleases();
+      final result =
+          await PackLifecycleService.withDependencies(
+            fileSystem: fs,
+            pluginDrivers: registry(),
+            acquisition: _LocalAcquisition(source.path, fileSystem: fs),
+            releaseResolver: releases,
+          ).execute(
+            request(
+              pack: 'owner/demo',
+              dryRun: true,
+              release: 'v1.2.0',
+              bump: 'minor',
+              includePrerelease: true,
+            ),
+          );
+
+      expect(result.exitCode, 0);
+      expect(releases.exactTags, ['v1.2.0']);
+      expect(releases.policies.single.bump, ReleaseBump.minor);
+      expect(releases.policies.single.includePrerelease, isTrue);
+      expect(writes(), isEmpty);
+    });
+
+    test('the rerun command keeps the release selection', () async {
+      fs
+          .file(fs.path.join(project.path, 'agent-resources.toml'))
+          .writeAsStringSync('''
+schema_version = 1
+[packs."owner/demo".source]
+kind = "github"
+repository = "owner/demo"
+[packs."owner/demo".update]
+track = { kind = "release", artifact = "archive" }
+''');
+      final result =
+          await PackLifecycleService.withDependencies(
+            fileSystem: fs,
+            pluginDrivers: registry(),
+            acquisition: _LocalAcquisition(source.path, fileSystem: fs),
+            releaseResolver: _RecordingReleases(),
+          ).execute(
+            request(
+              pack: 'owner/demo',
+              release: 'v1.2.0',
+              bump: 'minor',
+              includePrerelease: true,
+            ),
+          );
+      expect(result.outcome, 'availability-only');
+      expect(
+        (result.report! as PluginInstallReport).activationCommand,
+        contains('--release v1.2.0 --bump minor --include-prerelease'),
+      );
     });
 
     test('a lane write failure leaves other lanes independent', () async {
@@ -709,5 +953,82 @@ void writePlugin(fslib.Directory source, String name, {bool mcp = false}) {
             },
           }),
         );
+  }
+}
+
+/// Acquires a fixed local directory as the Pack source.
+final class _LocalAcquisition implements AcquisitionService {
+  _LocalAcquisition(this.path, {required this.fileSystem});
+
+  final String path;
+  final fslib.FileSystem fileSystem;
+
+  @override
+  Future<AcquisitionWorkspace> acquire(AcquisitionRequest request) async =>
+      AcquisitionWorkspace(
+        selectedRoot: path,
+        selectedFile: null,
+        fileSystem: fileSystem,
+        provenance: AcquisitionProvenance(
+          kind: AcquisitionLocatorKind.local,
+          requestedLocator: request.locator,
+          resolvedLocator: path,
+          subpath: request.subpath,
+          temporary: false,
+          directFile: false,
+          durableLocalDirectory: true,
+          requestedRef: request.ref,
+          resolvedCommit: '0123456789012345678901234567890123456789',
+        ),
+      );
+}
+
+/// Records the release options it was asked to resolve.
+final class _RecordingReleases implements GithubReleaseResolver {
+  final List<String?> exactTags = [];
+  final List<ReleasePolicy> policies = [];
+
+  static const _repository = GithubRepositoryIdentity(
+    host: 'github.com',
+    repository: 'owner/demo',
+    id: 42,
+  );
+
+  @override
+  Future<GithubReleaseInventory> inspect({
+    required GitHubPackSource source,
+  }) async =>
+      GithubReleaseInventory(repository: _repository, releases: const []);
+
+  @override
+  Future<GithubReleaseResolution> resolve({
+    required GitHubPackSource source,
+    required ReleaseTrack track,
+    required ReleasePolicy policy,
+    ReleaseCandidate? current,
+    String? exactTag,
+  }) async {
+    exactTags.add(exactTag);
+    policies.add(policy);
+    final selected = policy.select(
+      candidates: const [ReleaseCandidate(literalTag: 'v1.2.0', id: '100')],
+      current: current,
+      exactTag: exactTag,
+    );
+    return GithubReleaseResolution(
+      release: GithubReleaseEvidence(
+        repository: _repository,
+        id: int.parse(selected.id!),
+        literalTag: selected.literalTag,
+        isDraft: false,
+        isPrerelease: false,
+        commit: '0123456789012345678901234567890123456789',
+      ),
+      acquisition: GithubArchiveAcquisition(
+        repositoryUri: Uri.parse('https://github.com/owner/demo'),
+        gitRef: selected.literalTag,
+        commit: '0123456789012345678901234567890123456789',
+      ),
+    );
   }
 }

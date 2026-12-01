@@ -58,6 +58,15 @@ final class PluginLaneActivation {
 
 /// A harness lane driver of `pack install --type plugin`.
 abstract interface class PluginInstallLaneDriver implements PluginLaneDriver {
+  /// Describes, without writing, the committed repository content or
+  /// committed configuration that availability publication of [task] writes,
+  /// such as a shared marketplace registration. Empty means the publication
+  /// is private.
+  ///
+  /// Asked during every preflight, with or without activation; throw to
+  /// refuse the lane before writes.
+  Future<List<String>> describePublication(PluginLaneTask task);
+
   /// Describes, without writing, the activation handoff of [task].
   ///
   /// Asked only during the preflight of an activation request; throw to

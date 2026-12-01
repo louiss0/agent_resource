@@ -236,8 +236,8 @@ final class PackActionCommand extends Command {
   static const _ackSharedActivation = BooleanFlag(
     'ack-shared-activation',
     description:
-        'Acknowledge a Plugin activation that writes committed repository '
-        'content or configuration.',
+        'Acknowledge a Plugin publication or activation that writes '
+        'committed repository content or configuration.',
   );
   static const _allowIncompatibleTargets = BooleanFlag(
     'allow-incompatible-targets',
@@ -415,6 +415,7 @@ final class PackActionCommand extends Command {
       );
     }
     final installFlags = _canonical && _operation == PackOperation.install;
+    if (installFlags) _requirePluginOptionScope(valueOf, pluginInstall);
     final result = await _service.execute(
       PackLifecycleRequest(
         operation: _operation,
@@ -505,6 +506,57 @@ final class PackActionCommand extends Command {
       throw MambaException(output, exitCode: result.exitCode);
     }
     return output;
+  }
+
+  /// Refuses, before effects, a `pack install` option outside the lane it
+  /// belongs to: activation flags exist only for `--type plugin`, and the
+  /// standalone-resource options do not apply to a Plugin install.
+  static void _requirePluginOptionScope(ValueOf valueOf, bool pluginInstall) {
+    if (!pluginInstall) {
+      final pluginOnly = [
+        for (final flag in const [
+          _clientInstall,
+          _ackClientsStopped,
+          _ackSharedActivation,
+          _allowIncompatibleTargets,
+        ])
+          if (valueOf(flag)) '--${flag.name}',
+      ];
+      if (pluginOnly.isNotEmpty) {
+        throw MambaException(
+          '${pluginOnly.join(', ')} applies only to pack install --type '
+          'plugin.',
+          exitCode: 4,
+        );
+      }
+      return;
+    }
+    final unsupported = [
+      if (valueOf(_method) != null) '--method',
+      for (final flag in const [
+        _includeNew,
+        _skipNew,
+        _savePolicy,
+        _noSave,
+        _localEdits,
+      ])
+        if (valueOf(flag)) '--${flag.name}',
+      for (final option in [
+        _keepLocal,
+        _replaceLocal,
+        _approveRemoval,
+        _allowFolder,
+        _approveMcpCollision,
+      ])
+        if (valueOf(option)?.isNotEmpty ?? false) '--${option.name}',
+    ];
+    if (unsupported.isNotEmpty) {
+      throw MambaException(
+        '${unsupported.join(', ')} does not apply to pack install --type '
+        'plugin.',
+        exitCode: 4,
+      );
+    }
   }
 }
 

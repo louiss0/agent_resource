@@ -42,6 +42,7 @@ import '../pack/pack_configuration.dart';
 import '../pack/pack_discovery.dart';
 import '../plugin/plugin_install_plan.dart';
 import '../plugin/plugin_lane_drivers.dart';
+import '../plugin/plugin_lane_matrix.dart' show PluginLaneStatus;
 import '../plugin/plugin_selection.dart';
 import '../plugin/portable_plugin_compatibility.dart' show PortablePluginLane;
 import '../plugin/plugin_candidate_discovery.dart';
@@ -528,6 +529,11 @@ interface class PackLifecycleService {
           sourceRoot: acquired.workspace.selectedRoot,
           stateRoot: context.stateRoot(LifecycleScope.user),
           reviewedResolutions: request.approveMcpCollision.toSet(),
+          declaredPluginRoots: [
+            for (final entry
+                in catalog?.plugins ?? const <PluginCatalogEntry>[])
+              entry.path,
+          ],
         ),
       );
       final source = _sourceJson(pack, acquired.workspace.provenance);
@@ -1537,7 +1543,13 @@ interface class PackLifecycleService {
     try {
       final workspace = acquired.workspace;
       final catalog = _readSourceCatalog(workspace, type: PackResourceType.mcp);
-      final discovered = _mcpAdmission.discoverNative(workspace.selectedRoot);
+      final discovered = _mcpAdmission.discoverNative(
+        workspace.selectedRoot,
+        declaredPluginRoots: [
+          for (final entry in catalog?.plugins ?? const <PluginCatalogEntry>[])
+            entry.path,
+        ],
+      );
       final candidates = <PackDiscoveryCandidate>[];
       final seen = <String>{};
       for (final declaration in catalog?.mcp ?? const <PackMcpDeclaration>[]) {
@@ -1614,7 +1626,8 @@ interface class PackLifecycleService {
         exitCode: PackProcessStatus.invalidInput.code,
       );
     }
-    // Acquisition is read-only: only the registered lane drivers write.
+    // Acquisition is read-only: only the registered lane drivers write. The
+    // release selection and interactive acquisition options still apply.
     final acquired = await _acquire(
       pack,
       configuration,
@@ -1631,8 +1644,12 @@ interface class PackLifecycleService {
         geminiDir: request.geminiDir,
         stateDir: request.stateDir,
         configPath: request.configPath,
+        release: request.release,
+        bump: request.bump,
+        includePrerelease: request.includePrerelease,
+        interactive: request.interactive,
         dryRun: true,
-        yes: true,
+        yes: request.yes,
       ),
     );
     final workspace = acquired.workspace;
@@ -1704,7 +1721,17 @@ interface class PackLifecycleService {
       }
       var allowIncompatible = request.allowIncompatibleTargets;
       if (request.interactive && !request.yes) {
-        final review = request.pluginReview ?? _defaultPluginReview;
+        // The command line owns the one interactive review surface; the
+        // service never renders a second review of its own.
+        final review = request.pluginReview;
+        if (review == null) {
+          throw MambaException(
+            'Interactive Plugin installation requires the command-line review; '
+            'nothing was written. Review with --dry-run and approve with '
+            '--reviewed-plan and --yes.',
+            exitCode: PackProcessStatus.invalidInput.code,
+          );
+        }
         if (!await review(plan)) {
           throw MambaException(
             'Plugin installation cancelled; nothing was written.',
@@ -1720,14 +1747,21 @@ interface class PackLifecycleService {
       final matrix = await plan.run(
         allowIncompatibleTargets: allowIncompatible,
       );
+      // Any lane left only available, declined or not, gets the exact
+      // reactivation command, planned against the state after publication.
+      final leftAvailable = matrix.lanes.any(
+        (lane) => lane.outcomes.any(
+          (outcome) => outcome.status == PluginLaneStatus.availabilityOnly,
+        ),
+      );
       return result(
         PluginInstallReport(
           plan: plan,
           result: matrix,
           activated: request.clientInstall,
-          activationCommand: request.clientInstall
-              ? null
-              : await activationCommand(),
+          activationCommand: !request.clientInstall || leftAvailable
+              ? await activationCommand()
+              : null,
         ),
       );
     } finally {
@@ -1780,17 +1814,23 @@ interface class PackLifecycleService {
       }
       lanes.add(lane);
     }
-    if (!request.clientInstall &&
-        (request.ackClientsStopped || request.ackSharedActivation)) {
+    // --ack-shared-activation also acknowledges a shared availability
+    // publication, so only --ack-clients-stopped needs an activation.
+    if (!request.clientInstall && request.ackClientsStopped) {
       refuse(
-        '--ack-clients-stopped and --ack-shared-activation acknowledge an '
-        'activation; they require --client-install.',
+        '--ack-clients-stopped acknowledges an activation; it requires '
+        '--client-install.',
       );
     }
     return lanes;
   }
 
+  /// The context and release selection a Plugin rerun command repeats, so
+  /// the rerun resolves the same source into the same destination.
   List<String> _pluginContextArguments(PackLifecycleRequest request) => [
+    if (request.release case final release?) ...['--release', release],
+    if (request.bump case final bump?) ...['--bump', bump],
+    if (request.includePrerelease) '--include-prerelease',
     if (request.cwd case final cwd?) ...['--cwd', cwd],
     if (request.projectRoot case final root?) ...['--project-root', root],
     if (request.home case final home?) ...['--home', home],
@@ -1798,11 +1838,6 @@ interface class PackLifecycleService {
     if (request.stateDir case final dir?) ...['--state', dir],
     if (request.configPath case final config?) ...['--config', config],
   ];
-
-  Future<bool> _defaultPluginReview(PluginInstallPlan plan) async {
-    stdout.writeln(plan.renderText().join('\n'));
-    return _promptYesNo(pluginReviewAcknowledgement(plan));
-  }
 
   Future<PackDiscoveryReport> _discoverPlugins(
     PackDiscoveryRequest request,
@@ -4338,7 +4373,13 @@ interface class PackLifecycleService {
         }
         // A discovery root inside a Plugin boundary holds Plugin internals,
         // never standalone Skills.
-        if (_insidePluginBoundary(workspace, relativeRoot)) continue;
+        if (insidePluginBoundary(
+          sourceRoot: workspace.selectedRoot,
+          relativePath: relativeRoot,
+          fileSystem: _fileSystem,
+        )) {
+          continue;
+        }
         final offerings = await discoverSkillSource(
           root: root,
           relativeRoot: relativeRoot,
@@ -4376,7 +4417,13 @@ interface class PackLifecycleService {
     }
     // An Agent discovery root inside a Plugin boundary holds Plugin
     // internals, never standalone Agents.
-    if (_insidePluginBoundary(workspace, relativeRoot)) return const [];
+    if (insidePluginBoundary(
+      sourceRoot: workspace.selectedRoot,
+      relativePath: relativeRoot,
+      fileSystem: _fileSystem,
+    )) {
+      return const [];
+    }
     final result = <_PackValidationCandidate>[];
     var entries = 0;
     Future<void> visit(
@@ -4448,17 +4495,6 @@ interface class PackLifecycleService {
     await visit(_fileSystem.directory(root), relativeRoot, 0);
     return result;
   }
-
-  /// Whether the Pack-relative discovery root [relative] lies within a Plugin
-  /// boundary: a Plugin marker on the root itself or on any directory between
-  /// it and the Pack source root.
-  bool _insidePluginBoundary(AcquisitionWorkspace workspace, String relative) =>
-      enclosingPluginRoot(
-        sourceRoot: workspace.selectedRoot,
-        relativePath: relative,
-        fileSystem: _fileSystem,
-      ) !=
-      null;
 
   String _validationSourcePath(
     AcquisitionWorkspace workspace,

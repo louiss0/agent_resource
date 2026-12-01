@@ -1082,6 +1082,20 @@ path = 7
         }
       });
 
+      test('the MCP selection reads Plugin roots as boundaries', () {
+        final catalog = PackConfiguration.parse(r'''
+schema_version = 1
+[[catalog.mcp]]
+name = "github"
+command = "npx"
+[[catalog.plugins]]
+path = "."
+''', catalogScope: PackCatalogSection.mcp).catalog;
+
+        expect(catalog.mcp.map((entry) => entry.name), ['github']);
+        expect(catalog.plugins.map((entry) => entry.path), ['.']);
+      });
+
       test('a standalone declaration inside a Plugin root is a conflict', () {
         final issues = pluginIssues(r'''
 [[catalog.skills]]
@@ -1108,6 +1122,71 @@ path = "plugins/kit"
           expect(issue.message, contains('catalog.plugins[0].path'));
           expect(issue.message, contains('conflict'));
         }
+      });
+
+      test('a Skill or Prompt that contains a Plugin root is a conflict', () {
+        final issues = pluginIssues(r'''
+[[catalog.skills]]
+path = "."
+[[catalog.skills]]
+path = "plugins"
+[[catalog.prompts]]
+path = "vendor"
+profile = "codex"
+[[catalog.agents]]
+path = "agents/reviewer.md"
+profile = "claude"
+[[catalog.plugins]]
+path = "plugins/kit"
+[[catalog.plugins]]
+path = "vendor/kit"
+''', scope: PackCatalogSection.all);
+
+        expect(issues.map((issue) => issue.keyPath), [
+          'catalog.skills[0].path',
+          'catalog.skills[1].path',
+          'catalog.prompts[0].path',
+        ]);
+        expect(issues[0].message, contains('contains the Plugin root'));
+        expect(issues[0].message, contains('"plugins/kit"'));
+        expect(issues[0].message, contains('catalog.plugins[0].path'));
+        expect(issues[1].message, contains('"plugins/kit"'));
+        expect(issues[2].message, contains('"vendor/kit"'));
+        expect(issues[2].message, contains('catalog.plugins[1].path'));
+      });
+
+      test('Plugin roots that differ only in case are one root', () {
+        final issues = pluginIssues(r'''
+[[catalog.plugins]]
+path = "plugins/kit"
+[[catalog.plugins]]
+path = "Plugins/Kit"
+[[catalog.plugins]]
+path = "PLUGINS/KIT/inner"
+''');
+
+        expect(issues.map((issue) => issue.keyPath), [
+          'catalog.plugins[1].path',
+          'catalog.plugins[2].path',
+        ]);
+        expect(issues[0].message, contains('duplicates'));
+        expect(issues[1].message, contains('nested inside'));
+      });
+
+      test('ownership compares paths without regard to case', () {
+        final issues = pluginIssues(r'''
+[[catalog.skills]]
+path = "Plugins/Kit/skills/inner"
+[[catalog.skills]]
+path = "PLUGINS"
+[[catalog.plugins]]
+path = "plugins/kit"
+''');
+
+        expect(issues.map((issue) => issue.keyPath), [
+          'catalog.skills[0].path',
+          'catalog.skills[1].path',
+        ]);
       });
 
       test('a root Plugin conflicts with every standalone declaration', () {
@@ -1159,7 +1238,7 @@ path = "plugins/kit"
         );
       });
 
-      test('an explicit MCP selection never reads the Plugin section', () {
+      test('an explicit MCP selection never refuses on the Plugin section', () {
         final catalog = PackConfiguration.parse(r'''
 schema_version = 1
 [[catalog.plugins]]

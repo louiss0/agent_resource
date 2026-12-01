@@ -12,6 +12,18 @@ import '../../support/trusted_temp.dart';
 
 const _validator = PortablePluginPackageValidator();
 
+/// Permission tests need POSIX modes and a user that modes actually bind.
+final Object _permissionSkip = Platform.isWindows
+    ? 'POSIX permissions are not available on Windows.'
+    : _runningAsRoot()
+    ? 'File modes do not restrict the root user.'
+    : false;
+
+bool _runningAsRoot() {
+  final result = Process.runSync('id', ['-u']);
+  return result.exitCode == 0 && (result.stdout as String).trim() == '0';
+}
+
 Map<String, Object?> _manifest({String name = 'demo-plugin'}) =>
     <String, Object?>{r'$schema': portablePluginManifestSchema, 'name': name};
 
@@ -595,6 +607,8 @@ void main() {
       ('command', './../outside'),
       ('cwd', './../outside'),
       ('cwd', r'${PLUGIN_ROOT}/../outside'),
+      ('cwd', r'${PLUGIN_DATA}/../outside'),
+      ('cwd', r'${PLUGIN_DATA}/cache/../../../etc'),
     ]) {
       test('diagnoses a $field "$value" that escapes the root', () {
         final report = validateMcp(
@@ -605,6 +619,23 @@ void main() {
 
         expect(report.mcpState, PortablePluginMcpState.invalid);
         expect(_errorCodes(report), ['PLUGIN_MCP_PATH_ESCAPE']);
+      });
+    }
+
+    for (final cwd in [
+      r'${PLUGIN_DATA}',
+      r'${PLUGIN_DATA}/',
+      r'${PLUGIN_DATA}/cache/../state/./x',
+    ]) {
+      test('accepts a cwd "$cwd" that stays inside the data directory', () {
+        final report = validateMcp(
+          mcp({
+            'server': {'type': 'stdio', 'command': 'npx', 'cwd': cwd},
+          }),
+        );
+
+        expect(report.mcpState, PortablePluginMcpState.nonEmpty);
+        expect(report.diagnostics, isEmpty);
       });
     }
 
@@ -841,6 +872,19 @@ void main() {
       expect(report.valid, isTrue, reason: _codes(report).join(', '));
     });
 
+    test('refuses a link loop that passes outside the root', () {
+      _writeJson(p.join(root, 'plugin.json'), _manifest());
+      final outside = p.join(sandbox, 'x');
+      Link(p.join(root, 'a')).createSync(outside);
+      Link(outside).createSync(p.join(root, 'a'));
+
+      final report = _validator.validate(root);
+
+      expect(report.valid, isFalse);
+      expect(_errorCodes(report), ['PLUGIN_PATH_ESCAPE']);
+      expect(report.diagnostics.single.field, 'a');
+    });
+
     test('validates a root reached through a link against its target', () {
       _writeJson(p.join(root, 'plugin.json'), _manifest());
       _writeSkill(root, 'alpha');
@@ -867,6 +911,89 @@ void main() {
 
       expect(_snapshot(root), before);
     });
+
+    for (final (label, file, prefix) in [
+      ('plugin.json', 'plugin.json', 'PLUGIN_MANIFEST'),
+      ('mcp.json', 'mcp.json', 'PLUGIN_MCP'),
+    ]) {
+      test('refuses a $label larger than 1 MiB', () {
+        _writeJson(p.join(root, 'plugin.json'), _manifest());
+        final document = jsonEncode(
+          file == 'plugin.json'
+              ? {..._manifest(), 'description': 'x' * 1048576}
+              : {
+                  r'$schema': portablePluginMcpSchema,
+                  'mcpServers': <String, Object?>{},
+                  'padding': 'x' * 1048576,
+                },
+        );
+        _writeText(p.join(root, file), document);
+
+        final report = _validator.validate(root);
+
+        expect(report.valid, isFalse);
+        expect(_errorCodes(report), ['${prefix}_SIZE_LIMIT']);
+        expect(report.diagnostics.single.field, file);
+        if (file == 'mcp.json') {
+          expect(report.mcpState, PortablePluginMcpState.invalid);
+        }
+      });
+
+      test('reports an unreadable $label', () {
+        _writeJson(p.join(root, 'plugin.json'), _manifest());
+        if (file == 'mcp.json') {
+          _writeJson(p.join(root, 'mcp.json'), {
+            r'$schema': portablePluginMcpSchema,
+            'mcpServers': <String, Object?>{},
+          });
+        }
+        final target = File(p.join(root, file));
+        Process.runSync('chmod', ['000', target.path]);
+        addTearDown(() => Process.runSync('chmod', ['644', target.path]));
+
+        final report = _validator.validate(root);
+
+        expect(report.valid, isFalse);
+        expect(_errorCodes(report), ['${prefix}_UNREADABLE']);
+        expect(report.diagnostics.single.field, file);
+        if (file == 'mcp.json') {
+          expect(report.mcpState, PortablePluginMcpState.invalid);
+        }
+      }, skip: _permissionSkip);
+    }
+
+    test('reports an unreadable package directory', () {
+      _writeJson(p.join(root, 'plugin.json'), _manifest());
+      final locked = Directory(p.join(root, 'docs'))..createSync();
+      Process.runSync('chmod', ['000', locked.path]);
+      addTearDown(() => Process.runSync('chmod', ['755', locked.path]));
+
+      final report = _validator.validate(root);
+
+      expect(report.valid, isFalse);
+      expect(_errorCodes(report), ['PLUGIN_PATH_UNREADABLE']);
+      expect(report.diagnostics.single.field, 'docs');
+    }, skip: _permissionSkip);
+
+    test('reports an unreadable skills directory', () {
+      _writeJson(p.join(root, 'plugin.json'), _manifest());
+      final skills = Directory(p.join(root, 'skills'))..createSync();
+      Process.runSync('chmod', ['000', skills.path]);
+      addTearDown(() => Process.runSync('chmod', ['755', skills.path]));
+
+      final report = _validator.validate(root);
+
+      expect(report.valid, isFalse);
+      expect(_errorCodes(report), [
+        'PLUGIN_PATH_UNREADABLE',
+        'PLUGIN_PATH_UNREADABLE',
+      ]);
+      expect(
+        [for (final diagnostic in report.diagnostics) diagnostic.field],
+        ['skills', 'skills'],
+      );
+      expect(report.skills, isEmpty);
+    }, skip: _permissionSkip);
 
     test('refuses a blank root before reading anything', () {
       expect(() => _validator.validate('  '), throwsA(isA<MambaException>()));
