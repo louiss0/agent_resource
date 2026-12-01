@@ -1713,8 +1713,7 @@ interface class SkillLifecycleService implements LifecycleResource {
     final destination = SkillDestination.values.asNameMap()[target];
     if (destination == null) return null;
     final spec = _skillSpecFor(destination);
-    if (spec == null ||
-        !spec.canonicalExposureScopes.contains(context.scope)) {
+    if (spec == null || !spec.canonicalExposureScopes.contains(context.scope)) {
       return null;
     }
     return _root(context, destination);
@@ -2004,10 +2003,7 @@ interface class SkillLifecycleService implements LifecycleResource {
     final spec = _skillSpecFor(destination);
     final root = spec == null
         ? context.sharedSkillsRoot()
-        : spec.root(
-            context,
-            userScope: context.scope == LifecycleScope.user,
-          );
+        : spec.root(context, userScope: context.scope == LifecycleScope.user);
     return state.io.fs.path.normalize(root);
   }
 

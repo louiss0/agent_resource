@@ -9,6 +9,7 @@ import '../installation/resource_catalog.dart';
 import '../installation/skill_source_discovery.dart';
 import '../pack/pack_configuration.dart';
 import '../pack/pack_discovery.dart';
+import '../plugin/plugin_boundary.dart';
 import '../prompt/prompt_native_view.dart';
 import '../services/acquisition_service.dart';
 import '../services/pack_prompt_service.dart';
@@ -98,6 +99,9 @@ interface class PackDiscoveryService {
         }
         continue;
       }
+      // A discovery root inside a Plugin boundary holds Plugin internals,
+      // never standalone Skills.
+      if (_insidePluginBoundary(workspace, directory)) continue;
       final offerings = await discoverSkillSource(
         root: skillsRoot,
         relativeRoot: directory,
@@ -140,6 +144,9 @@ interface class PackDiscoveryService {
         '${ValidationDiagnostics.escape(pack.discovery.promptsDirectory)}.',
         exitCode: 2,
       );
+    }
+    if (_insidePluginBoundary(workspace, pack.discovery.promptsDirectory)) {
+      return result;
     }
     final promptOfferings = await discoverPromptSource(
       root: promptsRoot,
@@ -284,6 +291,17 @@ interface class PackDiscoveryService {
       discoveryGroup: discoveryGroup,
     );
   }
+
+  /// Whether the Pack-relative discovery root [relative] lies within a Plugin
+  /// boundary: a Plugin marker on the root itself or on any directory between
+  /// it and the Pack source root.
+  bool _insidePluginBoundary(AcquisitionWorkspace workspace, String relative) =>
+      enclosingPluginRoot(
+        sourceRoot: workspace.selectedRoot,
+        relativePath: relative,
+        fileSystem: _fileSystem,
+      ) !=
+      null;
 
   /// The source path of one relative declaration.
   String _catalogPath(AcquisitionWorkspace workspace, String relative) {

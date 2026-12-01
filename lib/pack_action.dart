@@ -73,9 +73,9 @@ final class PackActionCommand extends Command {
        _stdoutIsTerminal = stdoutIsTerminal ?? (() => stdout.hasTerminal),
        _selectScope =
            selectScope ??
-           (() => const InstallationScopeComponent(
-             options: ['project', 'user'],
-           ).render()),
+           (() =>
+               const InstallationScopeComponent(options: ['project', 'user'])
+                   .render()),
        _canonical = canonical,
        super(
          mandatoryPositionals: [_PackContextOptions.pack],
@@ -171,12 +171,16 @@ final class PackActionCommand extends Command {
   static final _rollbackOnly = RepeatableStringOption.required(
     'only',
     regex: RegExp(r'^\s*\S[\s\S]*$'),
-    description:
-        'Select exactly one native item; requires exactly one --type.',
+    description: 'Select exactly one native item; requires exactly one --type.',
   );
+  // Portable Plugin installation is not available yet; Plugin candidates
+  // are reviewed with `pack discover --type plugin`.
   static final _type = RepeatableChoiceOption(
     'type',
-    PackResourceType.values,
+    [
+      for (final type in PackResourceType.values)
+        if (type != PackResourceType.plugin) type,
+    ],
     unique: true,
     description:
         'Select resource kinds; defaults to skill and agent. The prompt '
@@ -291,15 +295,11 @@ final class PackActionCommand extends Command {
         format == LifecycleOutputFormat.text;
     final flagScope = valueOf(_PackContextOptions.scope);
     var requestedScope = flagScope;
-    final scopePrompted =
-        interactive && requestedScope == null && mutating;
+    final scopePrompted = interactive && requestedScope == null && mutating;
     if (scopePrompted) {
       final selected = await _selectScope();
       if (selected == null) {
-        throw MambaException(
-          'Scope selection cancelled.',
-          exitCode: 7,
-        );
+        throw MambaException('Scope selection cancelled.', exitCode: 7);
       }
       requestedScope = LifecycleScope.values.asNameMap()[selected];
     }
@@ -458,7 +458,9 @@ final class PackDiscoverCommand extends Command {
     unique: true,
     description:
         'Select resource kinds; defaults to skill, agent and prompt. The '
-        'prompt kind reports the sources that are a Prompt in a consumer view.',
+        'prompt kind reports the sources that are a Prompt in a consumer view. '
+        'The mcp and plugin kinds are explicit opt-ins reported on their own; '
+        'plugin inventories Portable Plugin packages with their validation.',
   );
   static final _format = ChoiceOption.withDefault(
     'format',

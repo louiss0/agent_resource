@@ -84,9 +84,7 @@ final class AgentCommand extends GroupCommand {
         lifecycle ??
         AgentLifecycleService(
           fileSystem:
-              authoring?.fileSystem ??
-              conversion?.fileSystem ??
-              fileSystem,
+              authoring?.fileSystem ?? conversion?.fileSystem ?? fileSystem,
         );
     final authoringService =
         authoring ?? AgentAuthoringService(fileSystem: service.fileSystem);

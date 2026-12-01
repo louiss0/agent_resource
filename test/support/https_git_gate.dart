@@ -185,8 +185,7 @@ prompts_directory = "prompts"
       if (!success) {
         _require(
           project.listSync().every(
-            (entry) =>
-                p.basename(entry.path) == 'agent-resources.toml',
+            (entry) => p.basename(entry.path) == 'agent-resources.toml',
           ),
           '$name wrote target state.',
         );

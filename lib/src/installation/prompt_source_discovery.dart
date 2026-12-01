@@ -5,6 +5,8 @@ import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 import 'package:path/path.dart' as p;
 
+import '../plugin/plugin_boundary.dart';
+
 /// The bounded budget of one Prompt source discovery.
 final class PromptDiscoveryBudget {
   PromptDiscoveryBudget({this.maxEntries = 20000, this.maxDirectories = 2000});
@@ -50,6 +52,10 @@ final class PromptSourceOffering {
 /// A skill-backed Prompt is a directory with a SKILL.md marker. A standalone
 /// template is a Markdown file. Discovery never follows source links and never
 /// descends below a Prompt package.
+///
+/// A directory carrying a Plugin marker is a package boundary: it is neither
+/// offered nor descended, so Plugin internals never become standalone Prompts.
+/// The caller owns the boundary check of [root] and its ancestors.
 Future<List<PromptSourceOffering>> discoverPromptSource({
   required String root,
   String? relativeRoot,
@@ -172,6 +178,7 @@ Future<List<PromptSourceOffering>> discoverPromptSource({
       }
       final childRelative = p.posix.join(sourceRoot, name);
       if (childType == FileSystemEntityType.directory) {
+        if (hasPluginMarker(child.path, fileSystem: fileSystem)) continue;
         if (fileSystem.typeSync(
               fileSystem.path.join(child.path, 'SKILL.md'),
               followLinks: false,
@@ -200,6 +207,7 @@ Future<List<PromptSourceOffering>> discoverPromptSource({
           }
           final groupedRelative = p.posix.join(childRelative, groupedName);
           if (groupedType == FileSystemEntityType.directory) {
+            if (hasPluginMarker(grouped.path, fileSystem: fileSystem)) continue;
             addPackage(grouped.path, groupedRelative, name);
           } else if (groupedType == FileSystemEntityType.file) {
             addTemplate(grouped.path, groupedRelative, name);

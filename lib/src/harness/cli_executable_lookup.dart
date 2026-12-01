@@ -18,10 +18,11 @@ bool cliExecutableOnPath(
   final searchPath = _environmentValue(environment, 'PATH', windows);
   if (searchPath == null || searchPath.trim().isEmpty) return false;
   final separator = windows ? ';' : ':';
-  for (final directory in searchPath
-      .split(separator)
-      .map((entry) => entry.trim())
-      .where((entry) => entry.isNotEmpty)) {
+  for (final directory
+      in searchPath
+          .split(separator)
+          .map((entry) => entry.trim())
+          .where((entry) => entry.isNotEmpty)) {
     for (final candidate in _candidates(
       fileSystem.path.join(directory, executable),
       environment,
@@ -41,13 +42,15 @@ List<String> _candidates(
   final name = base.replaceAll('\\', '/');
   final hasExtension = name.lastIndexOf('.') > name.lastIndexOf('/');
   if (hasExtension || !windows) return <String>[base];
-  final raw = _environmentValue(environment, 'PATHEXT', windows) ??
+  final raw =
+      _environmentValue(environment, 'PATHEXT', windows) ??
       '.COM;.EXE;.BAT;.CMD';
   return <String>[
-    for (final extension in raw
-        .split(';')
-        .map((entry) => entry.trim())
-        .where((entry) => entry.isNotEmpty))
+    for (final extension
+        in raw
+            .split(';')
+            .map((entry) => entry.trim())
+            .where((entry) => entry.isNotEmpty))
       '$base$extension',
   ];
 }
@@ -81,9 +84,8 @@ FileSystemEntityType _caseInsensitiveFileType(
     return FileSystemEntityType.notFound;
   }
   final name = fileSystem.path.basename(candidate).toLowerCase();
-  for (final entry in fileSystem.directory(directory).listSync(
-    followLinks: false,
-  )) {
+  for (final entry
+      in fileSystem.directory(directory).listSync(followLinks: false)) {
     if (fileSystem.path.basename(entry.path).toLowerCase() == name) {
       return fileSystem.typeSync(entry.path, followLinks: true);
     }
