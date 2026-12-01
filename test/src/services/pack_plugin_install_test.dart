@@ -26,6 +26,7 @@ final class _FakeDriver implements PluginInstallLaneDriver {
     this.context,
     this.journal, {
     this.sharedConsequences = const [],
+    this.publicationConsequences = const [],
     this.refuseActivation = false,
     this.failRun = false,
   });
@@ -34,6 +35,7 @@ final class _FakeDriver implements PluginInstallLaneDriver {
   final PluginInstallLaneContext context;
   final List<String> journal;
   final List<String> sharedConsequences;
+  final List<String> publicationConsequences;
   final bool refuseActivation;
   final bool failRun;
 
@@ -42,6 +44,12 @@ final class _FakeDriver implements PluginInstallLaneDriver {
   @override
   Future<void> preflight(PluginLaneTask task) async {
     journal.add('preflight $lane ${task.pluginName}');
+  }
+
+  @override
+  Future<List<String>> describePublication(PluginLaneTask task) async {
+    journal.add('describe-publication $lane ${task.pluginName}');
+    return publicationConsequences;
   }
 
   @override
@@ -114,6 +122,7 @@ track = { kind = "local" }
         PortablePluginLane.antigravity,
       },
       List<String> sharedConsequences = const [],
+      List<String> publicationConsequences = const [],
       bool refuseActivation = false,
       Set<PortablePluginLane> failRun = const {},
     }) => PluginLaneDriverRegistry({
@@ -123,6 +132,7 @@ track = { kind = "local" }
           context,
           journal,
           sharedConsequences: sharedConsequences,
+          publicationConsequences: publicationConsequences,
           refuseActivation: refuseActivation,
           failRun: failRun.contains(context.lane),
         ),
@@ -266,7 +276,7 @@ track = { kind = "local" }
       test('refuses acknowledgements without --client-install', () async {
         await expectRefusedBeforeWrites(
           request(ackClientsStopped: true),
-          'require --client-install',
+          'requires --client-install',
         );
       });
 
@@ -334,6 +344,43 @@ track = { kind = "local" }
         );
         expect(activated.outcome, 'activated');
         expect(writes(), contains('activate codex review-kit'));
+      });
+
+      test('a shared publication is disclosed and needs '
+          '--ack-shared-activation', () async {
+        final shared = registry(
+          publicationConsequences: const ['writes .claude/settings.json'],
+        );
+        final dryRun = await service(shared).execute(request(dryRun: true));
+        final plan = (dryRun.report! as PluginInstallReport).plan;
+        expect(plan.activate, isFalse);
+        expect(plan.hasSharedActivation, isTrue);
+        expect(
+          dryRun.renderText(),
+          contains('codex review-kit: writes .claude/settings.json'),
+        );
+        expect(pluginReviewAcknowledgement(plan), contains('shared'));
+        journal.clear();
+        await expectRefusedBeforeWrites(
+          request(),
+          '--ack-shared-activation',
+          drivers: shared,
+        );
+        final result = await service(shared)
+            .execute(request(ackSharedActivation: true));
+        expect(result.outcome, 'availability-only');
+        expect(writes(), ['publish codex review-kit']);
+      });
+
+      test('a shared publication changes the reviewed plan ID', () async {
+        final private = await reviewedPlanId(request(dryRun: true));
+        final shared = await service(
+          registry(publicationConsequences: const ['writes committed state']),
+        ).execute(request(dryRun: true));
+        expect(
+          (shared.report! as PluginInstallReport).plan.planId,
+          isNot(private),
+        );
       });
 
       test('refuses unattended publication without --yes', () async {

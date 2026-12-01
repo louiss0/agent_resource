@@ -236,8 +236,8 @@ final class PackActionCommand extends Command {
   static const _ackSharedActivation = BooleanFlag(
     'ack-shared-activation',
     description:
-        'Acknowledge a Plugin activation that writes committed repository '
-        'content or configuration.',
+        'Acknowledge a Plugin publication or activation that writes '
+        'committed repository content or configuration.',
   );
   static const _allowIncompatibleTargets = BooleanFlag(
     'allow-incompatible-targets',

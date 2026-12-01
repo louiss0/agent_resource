@@ -1796,11 +1796,12 @@ interface class PackLifecycleService {
       }
       lanes.add(lane);
     }
-    if (!request.clientInstall &&
-        (request.ackClientsStopped || request.ackSharedActivation)) {
+    // --ack-shared-activation also acknowledges a shared availability
+    // publication, so only --ack-clients-stopped needs an activation.
+    if (!request.clientInstall && request.ackClientsStopped) {
       refuse(
-        '--ack-clients-stopped and --ack-shared-activation acknowledge an '
-        'activation; they require --client-install.',
+        '--ack-clients-stopped acknowledges an activation; it requires '
+        '--client-install.',
       );
     }
     return lanes;

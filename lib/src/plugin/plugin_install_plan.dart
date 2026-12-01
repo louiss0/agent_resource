@@ -99,6 +99,7 @@ final class PluginInstallPlanner {
   /// Preflights the whole Plugin × harness matrix without any write.
   Future<PluginInstallPlan> plan(PluginInstallPlanRequest request) async {
     final activations = <String, PluginLaneActivation>{};
+    final publications = <String, List<String>>{};
     final drivers = <PortablePluginLane, PluginLaneDriver>{};
     for (final lane in {...request.lanes}) {
       final driver = registry.create(
@@ -113,7 +114,12 @@ final class PluginInstallPlanner {
         ),
       );
       if (driver != null) {
-        drivers[lane] = _PlanningDriver(driver, request.activate, activations);
+        drivers[lane] = _PlanningDriver(
+          driver,
+          request.activate,
+          activations,
+          publications,
+        );
       }
     }
     final matrix = PluginLaneMatrix(drivers: drivers, evaluator: evaluator);
@@ -133,21 +139,34 @@ final class PluginInstallPlanner {
       preflight: preflight,
       matrix: matrix,
       activations: activations,
+      publications: publications,
     );
   }
 }
 
-/// Records the activation each driver discloses during preflight.
+/// Records the publication impact and activation each driver discloses
+/// during preflight.
 final class _PlanningDriver implements PluginLaneDriver {
-  _PlanningDriver(this._driver, this._activate, this._activations);
+  _PlanningDriver(
+    this._driver,
+    this._activate,
+    this._activations,
+    this._publications,
+  );
 
   final PluginInstallLaneDriver _driver;
   final bool _activate;
   final Map<String, PluginLaneActivation> _activations;
+  final Map<String, List<String>> _publications;
 
   @override
   Future<void> preflight(PluginLaneTask task) async {
     await _driver.preflight(task);
+    final publication = await _driver.describePublication(task);
+    if (publication.isNotEmpty) {
+      _publications[_activationKey(task.lane, task.plugin.root)] =
+          List.unmodifiable(publication);
+    }
     if (!_activate) return;
     _activations[_activationKey(task.lane, task.plugin.root)] = await _driver
         .describeActivation(task);
@@ -176,8 +195,10 @@ final class PluginInstallPlan {
     required this.preflight,
     required this._matrix,
     required Map<String, PluginLaneActivation> activations,
+    required Map<String, List<String>> publications,
   }) : plugins = List.unmodifiable(plugins),
-       _activations = Map.unmodifiable(activations) {
+       _activations = Map.unmodifiable(activations),
+       _publications = Map.unmodifiable(publications) {
     planId =
         'plan_v1_${sha256.convert(utf8.encode(jsonEncode(_identity()))).toString()}';
   }
@@ -187,6 +208,7 @@ final class PluginInstallPlan {
   final PluginLaneMatrixPreflight preflight;
   final PluginLaneMatrix _matrix;
   final Map<String, PluginLaneActivation> _activations;
+  final Map<String, List<String>> _publications;
 
   /// The stable identity of the reviewed plan.
   late final String planId;
@@ -201,18 +223,28 @@ final class PluginInstallPlan {
   List<PluginLaneMatrixCell> get incompatibleLanes =>
       preflight.incompatibleLanes;
 
-  /// Shared activation consequences, one line per lane consequence.
+  /// The committed content or configuration the availability publication
+  /// of one Plugin × harness lane writes; empty when private.
+  List<String> publicationOf(PluginLaneMatrixCell cell) =>
+      _publications[_activationKey(cell.lane, cell.plugin.root)] ?? const [];
+
+  /// Shared publication and activation consequences, one line per lane
+  /// consequence.
   List<String> get sharedConsequences => [
     for (final lane in preflight.lanes)
-      for (final cell in lane.cells)
+      for (final cell in lane.cells) ...[
+        for (final consequence in publicationOf(cell))
+          '${lane.lane.name} ${_name(cell)}: '
+              '${ValidationDiagnostics.escape(consequence)}',
         if (activationOf(cell) case final activation? when activation.shared)
           for (final consequence in activation.sharedConsequences)
             '${lane.lane.name} ${_name(cell)}: '
                 '${ValidationDiagnostics.escape(consequence)}',
+      ],
   ];
 
-  /// Whether activation writes committed repository content or committed
-  /// activation/configuration state.
+  /// Whether the plan writes committed repository content or committed
+  /// activation/configuration state, through publication or activation.
   bool get hasSharedActivation => sharedConsequences.isNotEmpty;
 
   /// Runs the reviewed matrix; incompatible lanes are skipped only when
@@ -259,6 +291,7 @@ final class PluginInstallPlan {
           for (final reason in cell.compatibility.reasons) reason.toJson(),
         ],
         'refusal': cell.refusal,
+        'sharedPublication': publicationOf(cell),
         'activation': activationOf(cell)?.toJson(),
       };
 
@@ -367,18 +400,23 @@ String pluginPackageDigest(fslib.FileSystem fileSystem, String root) {
 ///
 /// A provided reviewed plan ID must always match [plan]. Activation
 /// (`--client-install`) additionally requires the exact reviewed plan ID,
-/// `--yes` and `--ack-clients-stopped`, plus `--ack-shared-activation` when
-/// the plan has shared activation.
+/// `--yes` and `--ack-clients-stopped`. Any plan with shared impact, through
+/// publication or activation, also requires `--ack-shared-activation`.
 void requireUnattendedPluginApproval(
   PluginInstallPlan plan,
   PluginInstallApproval approval,
 ) {
   _requireCurrentPlan(plan, approval);
   if (!approval.clientInstall) {
-    if (!approval.yes) {
+    final missing = <String>[
+      if (!approval.yes) '--yes',
+      if (plan.hasSharedActivation && !approval.ackSharedActivation)
+        '--ack-shared-activation',
+    ];
+    if (missing.isNotEmpty) {
       _refuse(
-        'Unattended Plugin availability publication requires --yes; nothing '
-        'was written.',
+        'Unattended Plugin availability publication requires '
+        '${missing.join(', ')}; nothing was written.',
       );
     }
     return;
@@ -437,8 +475,8 @@ String pluginReviewAcknowledgement(PluginInstallPlan plan) {
           '${incompatible == 1 ? 'lane' : 'lanes'} (the result stays nonzero)',
     if (plan.activate) 'confirm the affected harness clients are stopped',
     if (plan.hasSharedActivation)
-      'accept the shared activation that writes committed repository '
-          'content or configuration',
+      'accept the shared activation or publication that writes committed '
+          'repository content or configuration',
   ];
   final action = plan.activate
       ? 'Install and activate the reviewed Plugin plan ${plan.planId}'
