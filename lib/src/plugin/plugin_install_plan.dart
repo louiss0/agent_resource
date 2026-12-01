@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'dart:io' show FileSystemEntityType;
+import 'dart:io' show FileSystemEntityType, Platform;
 
 import 'package:crypto/crypto.dart';
 import 'package:file/file.dart' as fslib;
@@ -487,35 +487,49 @@ String pluginReviewAcknowledgement(PluginInstallPlan plan) {
       : '$action, and ${acknowledgements.join('; ')}?';
 }
 
-/// The exact command that activates [plan]'s Plugins unattended.
+/// The exact command that activates [plan]'s Plugins unattended, quoted for
+/// PowerShell when [windows] and for a POSIX shell otherwise.
 String pluginActivationCommand(
   PluginInstallPlan plan, {
   required List<String> selectors,
   List<String> contextArguments = const [],
   bool allowIncompatibleTargets = false,
-}) => [
-  'agent-resource',
-  'pack',
-  'install',
-  _shellQuote(plan.request.pack),
-  '--type',
-  'plugin',
-  for (final selector in selectors) ...['--only', _shellQuote(selector)],
-  for (final lane in {...plan.request.lanes}) ...['--target', lane.name],
-  '--scope',
-  plan.request.scope.name,
-  for (final argument in contextArguments) _shellQuote(argument),
-  '--client-install',
-  '--ack-clients-stopped',
-  if (plan.hasSharedActivation) '--ack-shared-activation',
-  if (allowIncompatibleTargets || plan.incompatibleLanes.isNotEmpty)
-    '--allow-incompatible-targets',
-  '--yes',
-  '--reviewed-plan',
-  plan.planId,
-].join(' ');
+  bool? windows,
+}) {
+  final onWindows = windows ?? Platform.isWindows;
+  String quote(String value) => pluginShellQuote(value, windows: onWindows);
+  return [
+    'agent-resource',
+    'pack',
+    'install',
+    quote(plan.request.pack),
+    '--type',
+    'plugin',
+    for (final selector in selectors) ...['--only', quote(selector)],
+    for (final lane in {...plan.request.lanes}) ...['--target', lane.name],
+    '--scope',
+    plan.request.scope.name,
+    for (final argument in contextArguments) quote(argument),
+    '--client-install',
+    '--ack-clients-stopped',
+    if (plan.hasSharedActivation) '--ack-shared-activation',
+    if (allowIncompatibleTargets || plan.incompatibleLanes.isNotEmpty)
+      '--allow-incompatible-targets',
+    '--yes',
+    '--reviewed-plan',
+    plan.planId,
+  ].join(' ');
+}
 
-String _shellQuote(String value) {
+/// Quotes one rerun-command argument: PowerShell single quotes with doubled
+/// apostrophes when [windows], POSIX single quotes otherwise.
+String pluginShellQuote(String value, {required bool windows}) {
+  if (windows) {
+    // A leading @, a comma and most punctuation are PowerShell syntax; a
+    // backslash is an ordinary path character.
+    if (RegExp(r'^[A-Za-z0-9_./:\\-]+$').hasMatch(value)) return value;
+    return "'${value.replaceAll("'", "''")}'";
+  }
   if (RegExp(r'^[A-Za-z0-9_@%+=:,./-]+$').hasMatch(value)) return value;
   return "'${value.replaceAll("'", r"'\''")}'";
 }

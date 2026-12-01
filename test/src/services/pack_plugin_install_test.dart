@@ -744,6 +744,30 @@ track = { kind = "local" }
       },
     );
 
+    group('rerun command quoting', () {
+      test('POSIX shells get single quotes with escaped apostrophes', () {
+        expect(pluginShellQuote('/srv/demo', windows: false), '/srv/demo');
+        expect(
+          pluginShellQuote("/srv/it's here", windows: false),
+          r"'/srv/it'\''s here'",
+        );
+      });
+
+      test('PowerShell gets single quotes with doubled apostrophes', () {
+        expect(
+          pluginShellQuote(r'C:\Users\demo\project', windows: true),
+          r'C:\Users\demo\project',
+        );
+        expect(
+          pluginShellQuote(r"C:\Users\it's me\project", windows: true),
+          r"'C:\Users\it''s me\project'",
+        );
+        // PowerShell treats a leading @ and a comma as operators.
+        expect(pluginShellQuote('@scope/pack', windows: true), "'@scope/pack'");
+        expect(pluginShellQuote('a,b', windows: true), "'a,b'");
+      });
+    });
+
     group('interactive review', () {
       test('shows matrix, incompatible lanes and shared consequences and '
           'asks for acknowledgement', () async {
