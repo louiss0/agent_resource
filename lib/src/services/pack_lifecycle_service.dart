@@ -1625,7 +1625,8 @@ interface class PackLifecycleService {
         exitCode: PackProcessStatus.invalidInput.code,
       );
     }
-    // Acquisition is read-only: only the registered lane drivers write.
+    // Acquisition is read-only: only the registered lane drivers write. The
+    // release selection and interactive acquisition options still apply.
     final acquired = await _acquire(
       pack,
       configuration,
@@ -1642,8 +1643,12 @@ interface class PackLifecycleService {
         geminiDir: request.geminiDir,
         stateDir: request.stateDir,
         configPath: request.configPath,
+        release: request.release,
+        bump: request.bump,
+        includePrerelease: request.includePrerelease,
+        interactive: request.interactive,
         dryRun: true,
-        yes: true,
+        yes: request.yes,
       ),
     );
     final workspace = acquired.workspace;

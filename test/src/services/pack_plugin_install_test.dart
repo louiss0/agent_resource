@@ -1,10 +1,15 @@
 import 'dart:convert';
 
+import 'package:agent_resource/src/pack/github_release_resolver.dart';
+import 'package:agent_resource/src/pack/pack_configuration.dart'
+    show GitHubPackSource, ReleaseTrack;
+import 'package:agent_resource/src/pack/release_policy.dart';
 import 'package:agent_resource/src/plugin/plugin_install_plan.dart';
 import 'package:agent_resource/src/plugin/plugin_lane_drivers.dart';
 import 'package:agent_resource/src/plugin/plugin_lane_matrix.dart';
 import 'package:agent_resource/src/plugin/portable_plugin_compatibility.dart';
 import 'package:agent_resource/src/plugin/portable_plugin_package_report.dart';
+import 'package:agent_resource/src/services/acquisition_service.dart';
 import 'package:agent_resource/src/services/lifecycle_state_service.dart';
 import 'package:agent_resource/src/services/pack_lifecycle_service.dart';
 import 'package:file/file.dart' as fslib;
@@ -141,11 +146,15 @@ track = { kind = "local" }
       bool interactive = false,
       String? reviewedPlan,
       Future<bool> Function(PluginInstallPlan plan)? pluginReview,
+      String pack = 'local/demo',
+      String? release,
+      String? bump,
+      bool includePrerelease = false,
     }) => PackLifecycleRequest(
       operation: operation,
       resourceType: types.first,
       resourceTypes: types,
-      pack: 'local/demo',
+      pack: pack,
       processWorkingDirectory: sandbox.path,
       environment: {'HOME': home.path},
       scope: LifecycleScope.project,
@@ -163,6 +172,9 @@ track = { kind = "local" }
       interactive: interactive,
       reviewedPlan: reviewedPlan,
       pluginReview: pluginReview,
+      release: release,
+      bump: bump,
+      includePrerelease: includePrerelease,
     );
 
     List<String> snapshot() => [
@@ -661,6 +673,42 @@ track = { kind = "local" }
       });
     });
 
+    test('a release-track acquisition honours --release, --bump and '
+        '--include-prerelease', () async {
+      fs
+          .file(fs.path.join(project.path, 'agent-resources.toml'))
+          .writeAsStringSync('''
+schema_version = 1
+[packs."owner/demo".source]
+kind = "github"
+repository = "owner/demo"
+[packs."owner/demo".update]
+track = { kind = "release", artifact = "archive" }
+''');
+      final releases = _RecordingReleases();
+      final result =
+          await PackLifecycleService.withDependencies(
+            fileSystem: fs,
+            pluginDrivers: registry(),
+            acquisition: _LocalAcquisition(source.path, fileSystem: fs),
+            releaseResolver: releases,
+          ).execute(
+            request(
+              pack: 'owner/demo',
+              dryRun: true,
+              release: 'v1.2.0',
+              bump: 'minor',
+              includePrerelease: true,
+            ),
+          );
+
+      expect(result.exitCode, 0);
+      expect(releases.exactTags, ['v1.2.0']);
+      expect(releases.policies.single.bump, ReleaseBump.minor);
+      expect(releases.policies.single.includePrerelease, isTrue);
+      expect(writes(), isEmpty);
+    });
+
     test('a lane write failure leaves other lanes independent', () async {
       final drivers = registry(failRun: const {PortablePluginLane.codex});
       final result = await service(drivers)
@@ -709,5 +757,82 @@ void writePlugin(fslib.Directory source, String name, {bool mcp = false}) {
             },
           }),
         );
+  }
+}
+
+/// Acquires a fixed local directory as the Pack source.
+final class _LocalAcquisition implements AcquisitionService {
+  _LocalAcquisition(this.path, {required this.fileSystem});
+
+  final String path;
+  final fslib.FileSystem fileSystem;
+
+  @override
+  Future<AcquisitionWorkspace> acquire(AcquisitionRequest request) async =>
+      AcquisitionWorkspace(
+        selectedRoot: path,
+        selectedFile: null,
+        fileSystem: fileSystem,
+        provenance: AcquisitionProvenance(
+          kind: AcquisitionLocatorKind.local,
+          requestedLocator: request.locator,
+          resolvedLocator: path,
+          subpath: request.subpath,
+          temporary: false,
+          directFile: false,
+          durableLocalDirectory: true,
+          requestedRef: request.ref,
+          resolvedCommit: '0123456789012345678901234567890123456789',
+        ),
+      );
+}
+
+/// Records the release options it was asked to resolve.
+final class _RecordingReleases implements GithubReleaseResolver {
+  final List<String?> exactTags = [];
+  final List<ReleasePolicy> policies = [];
+
+  static const _repository = GithubRepositoryIdentity(
+    host: 'github.com',
+    repository: 'owner/demo',
+    id: 42,
+  );
+
+  @override
+  Future<GithubReleaseInventory> inspect({
+    required GitHubPackSource source,
+  }) async =>
+      GithubReleaseInventory(repository: _repository, releases: const []);
+
+  @override
+  Future<GithubReleaseResolution> resolve({
+    required GitHubPackSource source,
+    required ReleaseTrack track,
+    required ReleasePolicy policy,
+    ReleaseCandidate? current,
+    String? exactTag,
+  }) async {
+    exactTags.add(exactTag);
+    policies.add(policy);
+    final selected = policy.select(
+      candidates: const [ReleaseCandidate(literalTag: 'v1.2.0', id: '100')],
+      current: current,
+      exactTag: exactTag,
+    );
+    return GithubReleaseResolution(
+      release: GithubReleaseEvidence(
+        repository: _repository,
+        id: int.parse(selected.id!),
+        literalTag: selected.literalTag,
+        isDraft: false,
+        isPrerelease: false,
+        commit: '0123456789012345678901234567890123456789',
+      ),
+      acquisition: GithubArchiveAcquisition(
+        repositoryUri: Uri.parse('https://github.com/owner/demo'),
+        gitRef: selected.literalTag,
+        commit: '0123456789012345678901234567890123456789',
+      ),
+    );
   }
 }
