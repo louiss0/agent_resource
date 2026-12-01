@@ -1082,6 +1082,20 @@ path = 7
         }
       });
 
+      test('the MCP selection reads Plugin roots as boundaries', () {
+        final catalog = PackConfiguration.parse(r'''
+schema_version = 1
+[[catalog.mcp]]
+name = "github"
+command = "npx"
+[[catalog.plugins]]
+path = "."
+''', catalogScope: PackCatalogSection.mcp).catalog;
+
+        expect(catalog.mcp.map((entry) => entry.name), ['github']);
+        expect(catalog.plugins.map((entry) => entry.path), ['.']);
+      });
+
       test('a standalone declaration inside a Plugin root is a conflict', () {
         final issues = pluginIssues(r'''
 [[catalog.skills]]
@@ -1111,8 +1125,7 @@ path = "plugins/kit"
       });
 
       test('a Skill or Prompt that contains a Plugin root is a conflict', () {
-        final issues = pluginIssues(
-          r'''
+        final issues = pluginIssues(r'''
 [[catalog.skills]]
 path = "."
 [[catalog.skills]]
@@ -1127,9 +1140,7 @@ profile = "claude"
 path = "plugins/kit"
 [[catalog.plugins]]
 path = "vendor/kit"
-''',
-          scope: PackCatalogSection.all,
-        );
+''', scope: PackCatalogSection.all);
 
         expect(issues.map((issue) => issue.keyPath), [
           'catalog.skills[0].path',
@@ -1227,7 +1238,7 @@ path = "plugins/kit"
         );
       });
 
-      test('an explicit MCP selection never reads the Plugin section', () {
+      test('an explicit MCP selection never refuses on the Plugin section', () {
         final catalog = PackConfiguration.parse(r'''
 schema_version = 1
 [[catalog.plugins]]

@@ -528,6 +528,11 @@ interface class PackLifecycleService {
           sourceRoot: acquired.workspace.selectedRoot,
           stateRoot: context.stateRoot(LifecycleScope.user),
           reviewedResolutions: request.approveMcpCollision.toSet(),
+          declaredPluginRoots: [
+            for (final entry
+                in catalog?.plugins ?? const <PluginCatalogEntry>[])
+              entry.path,
+          ],
         ),
       );
       final source = _sourceJson(pack, acquired.workspace.provenance);
@@ -1537,7 +1542,13 @@ interface class PackLifecycleService {
     try {
       final workspace = acquired.workspace;
       final catalog = _readSourceCatalog(workspace, type: PackResourceType.mcp);
-      final discovered = _mcpAdmission.discoverNative(workspace.selectedRoot);
+      final discovered = _mcpAdmission.discoverNative(
+        workspace.selectedRoot,
+        declaredPluginRoots: [
+          for (final entry in catalog?.plugins ?? const <PluginCatalogEntry>[])
+            entry.path,
+        ],
+      );
       final candidates = <PackDiscoveryCandidate>[];
       final seen = <String>{};
       for (final declaration in catalog?.mcp ?? const <PackMcpDeclaration>[]) {

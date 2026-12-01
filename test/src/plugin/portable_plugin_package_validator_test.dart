@@ -939,31 +939,27 @@ void main() {
         }
       });
 
-      test(
-        'reports an unreadable $label',
-        () {
-          _writeJson(p.join(root, 'plugin.json'), _manifest());
-          if (file == 'mcp.json') {
-            _writeJson(p.join(root, 'mcp.json'), {
-              r'$schema': portablePluginMcpSchema,
-              'mcpServers': <String, Object?>{},
-            });
-          }
-          final target = File(p.join(root, file));
-          Process.runSync('chmod', ['000', target.path]);
-          addTearDown(() => Process.runSync('chmod', ['644', target.path]));
+      test('reports an unreadable $label', () {
+        _writeJson(p.join(root, 'plugin.json'), _manifest());
+        if (file == 'mcp.json') {
+          _writeJson(p.join(root, 'mcp.json'), {
+            r'$schema': portablePluginMcpSchema,
+            'mcpServers': <String, Object?>{},
+          });
+        }
+        final target = File(p.join(root, file));
+        Process.runSync('chmod', ['000', target.path]);
+        addTearDown(() => Process.runSync('chmod', ['644', target.path]));
 
-          final report = _validator.validate(root);
+        final report = _validator.validate(root);
 
-          expect(report.valid, isFalse);
-          expect(_errorCodes(report), ['${prefix}_UNREADABLE']);
-          expect(report.diagnostics.single.field, file);
-          if (file == 'mcp.json') {
-            expect(report.mcpState, PortablePluginMcpState.invalid);
-          }
-        },
-        skip: _permissionSkip,
-      );
+        expect(report.valid, isFalse);
+        expect(_errorCodes(report), ['${prefix}_UNREADABLE']);
+        expect(report.diagnostics.single.field, file);
+        if (file == 'mcp.json') {
+          expect(report.mcpState, PortablePluginMcpState.invalid);
+        }
+      }, skip: _permissionSkip);
     }
 
     test('reports an unreadable package directory', () {

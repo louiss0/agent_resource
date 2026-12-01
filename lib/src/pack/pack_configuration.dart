@@ -1477,6 +1477,7 @@ final class _Parser {
         mcp: List<PackMcpDeclaration>.unmodifiable(
           _parseMcpCatalog(catalog['mcp']),
         ),
+        plugins: _boundaryPluginRoots(catalog['plugins']),
       );
     }
     final skills = catalogScope == PackCatalogSection.agents
@@ -1523,6 +1524,18 @@ final class _Parser {
       mcp: const <PackMcpDeclaration>[],
       plugins: plugins,
     );
+  }
+
+  /// The safe declared Plugin roots read as boundaries for an MCP selection.
+  /// Declared Plugin roots are MCP boundaries even without a marker: native
+  /// MCP files inside one are Plugin internals. The MCP selection never
+  /// refuses on the Plugin section, so unsafe or conflicting entries are
+  /// dropped without an issue; Plugin operations still refuse them.
+  List<PluginCatalogEntry> _boundaryPluginRoots(Object? value) {
+    final mark = issues.length;
+    final roots = _parsePluginCatalog(value);
+    issues.removeRange(mark, issues.length);
+    return List<PluginCatalogEntry>.unmodifiable(roots);
   }
 
   /// Parses `[[catalog.plugins]]`. Each root must be a safe Pack-relative
