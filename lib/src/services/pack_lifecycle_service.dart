@@ -1659,7 +1659,11 @@ interface class PackLifecycleService {
         discoveryRoot: pack.discovery.pluginsDirectory,
       );
       final candidates = PluginCandidateDiscovery(fileSystem: _fileSystem)
-          .discover(workspace.selectedRoot, source);
+          .discover(
+            workspace.selectedRoot,
+            source,
+            omittedLinkPaths: _packRelativeOmittedLinks(workspace),
+          );
       final selected = resolvePluginSelection(candidates, request.only);
       final planner = PluginInstallPlanner(
         fileSystem: _fileSystem,
@@ -1840,6 +1844,22 @@ interface class PackLifecycleService {
     if (request.configPath case final config?) ...['--config', config],
   ];
 
+  /// The omitted source links of [workspace] as Pack-relative paths. The
+  /// acquisition records them relative to the materialized tree, which is
+  /// the selected root unless a subpath selects a directory inside it.
+  List<String> _packRelativeOmittedLinks(AcquisitionWorkspace workspace) {
+    final subpath = workspace.provenance.subpath;
+    return [
+      for (final omitted in workspace.omittedLinkPaths)
+        if (subpath == null)
+          omitted
+        else if (omitted == subpath)
+          '.'
+        else if (omitted.startsWith('$subpath/'))
+          omitted.substring(subpath.length + 1),
+    ];
+  }
+
   Future<PackDiscoveryReport> _discoverPlugins(
     PackDiscoveryRequest request,
   ) async {
@@ -1899,7 +1919,11 @@ interface class PackLifecycleService {
         discoveryRoot: pack.discovery.pluginsDirectory,
       );
       final plugins = PluginCandidateDiscovery(fileSystem: _fileSystem)
-          .discover(workspace.selectedRoot, source);
+          .discover(
+            workspace.selectedRoot,
+            source,
+            omittedLinkPaths: _packRelativeOmittedLinks(workspace),
+          );
       return PackDiscoveryReport(
         pack: pack.key,
         source: _sourceJson(pack, workspace.provenance),

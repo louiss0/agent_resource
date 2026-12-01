@@ -58,10 +58,16 @@ final class const PluginCandidateDiscovery({
 }) {
   /// The candidates of the Pack source rooted at [sourceRoot], sorted by
   /// Pack-relative root.
+  ///
+  /// [omittedLinkPaths] are the Pack-relative `/` paths of source links the
+  /// acquisition left out of the materialized tree. A Plugin that lost such
+  /// a member is incomplete, so its report carries an error: the package is
+  /// never validated, previewed or installed without it.
   List<PluginCandidate> discover(
     String sourceRoot,
-    PluginCandidateSource source,
-  ) {
+    PluginCandidateSource source, {
+    Iterable<String> omittedLinkPaths = const <String>[],
+  }) {
     final roots = switch (source) {
       DeclaredPluginRoots(:final entries) => [
         for (final entry in entries) entry.path,
@@ -84,7 +90,11 @@ final class const PluginCandidateDiscovery({
           path: path,
           report: linked != null
               ? _linkedRootReport(path, root)
-              : validator.validate(path),
+              : _withOmittedLinks(
+                  validator.validate(path),
+                  root,
+                  omittedLinkPaths,
+                ),
         ),
       );
     }
@@ -184,6 +194,42 @@ final class const PluginCandidateDiscovery({
         mcpServerNames: const [],
         extensionNamespaces: const [],
       );
+
+  /// [report] with an error for every omitted source link inside the Plugin
+  /// [root], whose package is then incomplete.
+  PortablePluginPackageReport _withOmittedLinks(
+    PortablePluginPackageReport report,
+    String root,
+    Iterable<String> omittedLinkPaths,
+  ) {
+    final omitted = [
+      for (final path in omittedLinkPaths)
+        if (pluginBoundaryContains(root, path)) path,
+    ]..sort();
+    if (omitted.isEmpty) return report;
+    return PortablePluginPackageReport(
+      root: report.root,
+      diagnostics: [
+        ...report.diagnostics,
+        for (final path in omitted)
+          ValidationDiagnostic(
+            code: 'PLUGIN_LINK_OMITTED',
+            category: DiagnosticCategory.specification,
+            severity: DiagnosticSeverity.error,
+            field: null,
+            message:
+                'The acquisition omitted the source link '
+                '${ValidationDiagnostics.escape(path)}, so the Plugin package '
+                'is incomplete.',
+          ),
+      ],
+      manifestName: report.manifestName,
+      skills: report.skills,
+      mcpState: report.mcpState,
+      mcpServerNames: report.mcpServerNames,
+      extensionNamespaces: report.extensionNamespaces,
+    );
+  }
 
   /// The absolute path of a Pack-relative [relative] path, refusing any
   /// linked segment so that discovery never leaves the Pack source.
