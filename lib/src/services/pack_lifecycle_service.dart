@@ -40,6 +40,10 @@ import '../pack/github_release_resolver.dart';
 import '../pack/pack_change_set.dart';
 import '../pack/pack_configuration.dart';
 import '../pack/pack_discovery.dart';
+import '../plugin/plugin_install_plan.dart';
+import '../plugin/plugin_lane_drivers.dart';
+import '../plugin/plugin_selection.dart';
+import '../plugin/portable_plugin_compatibility.dart' show PortablePluginLane;
 import '../plugin/plugin_candidate_discovery.dart';
 import '../plugin/plugin_catalog_source.dart';
 import '../pack/pack_mcp_admission.dart';
@@ -121,9 +125,14 @@ final class const PackLifecycleRequest({
   final String? stateDir,
   final String? configPath,
   final String? target,
+  final List<String> targets = const <String>[],
   final List<String> only = const <String>[],
   final String? method,
   final String? reviewedPlan,
+  final bool clientInstall = false,
+  final bool ackClientsStopped = false,
+  final bool ackSharedActivation = false,
+  final bool allowIncompatibleTargets = false,
   final String? release,
   final String? bump,
   final bool includePrerelease = false,
@@ -146,6 +155,7 @@ final class const PackLifecycleRequest({
   final List<String> promptTargets = const <String>[],
   final bool dropPromptTargets = false,
   final Future<bool> Function(PackPlan plan)? planReview,
+  final Future<bool> Function(PluginInstallPlan plan)? pluginReview,
 });
 
 /// The read-only discovery request of one configured pack.
@@ -211,6 +221,7 @@ interface class PackLifecycleService {
     fslib.FileSystem fileSystem = const local.LocalFileSystem(),
     this._state,
     this._mcpValidation,
+    this._pluginDrivers = PluginLaneDriverRegistry.empty,
   }) : _fileSystem = fileSystem,
        _acquisition = null,
        _admission = SkillAdmission(fileSystem: fileSystem),
@@ -227,6 +238,7 @@ interface class PackLifecycleService {
     this.prompts = const PackPrompts(),
     this.operatingSystem,
     this._mcpValidation,
+    this._pluginDrivers = PluginLaneDriverRegistry.empty,
   }) : _fileSystem = fileSystem,
        _acquisition = acquisition ?? AcquisitionService(fileSystem: fileSystem),
        _admission = admission ?? SkillAdmission(fileSystem: fileSystem);
@@ -239,6 +251,9 @@ interface class PackLifecycleService {
   final PackPrompts prompts;
   final String? operatingSystem;
   final McpValidationService? _mcpValidation;
+
+  /// The registered harness lane drivers of Plugin installation.
+  final PluginLaneDriverRegistry _pluginDrivers;
 
   late final LifecycleStateService _lifecycleState =
       _state ?? LifecycleStateService(io: LifecycleIO(fs: _fileSystem));
@@ -269,6 +284,10 @@ interface class PackLifecycleService {
       _releaseResolver ?? const GithubReleaseResolver();
 
   Future<PackOperationResult> execute(PackLifecycleRequest request) async {
+    if (_requestResourceTypes(request).contains(PackResourceType.plugin)) {
+      _validateRequest(request);
+      return _executePluginRequest(request);
+    }
     var result = await _execute(request);
     result = await _registerAdHocPack(request, result);
     if (request.operation != PackOperation.install ||
@@ -361,13 +380,6 @@ interface class PackLifecycleService {
   Future<PackOperationResult> _execute(PackLifecycleRequest request) async {
     _validateRequest(request);
     final requestedTypes = _requestResourceTypes(request);
-    if (requestedTypes.contains(PackResourceType.plugin)) {
-      throw MambaException(
-        'Portable Plugin ${request.operation.name} is not yet available; '
-        'review Plugin candidates with `pack discover --type plugin`.',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
     if (requestedTypes.contains(PackResourceType.mcp)) {
       return _executeMcpPackRequest(request, requestedTypes);
     }
@@ -1572,6 +1584,226 @@ interface class PackLifecycleService {
   ///
   /// Plugin discovery is an explicit opt-in that cannot be combined with
   /// other kinds. It validates each candidate statically and never writes.
+  /// Installs explicitly selected intact Portable Plugins into explicitly
+  /// requested harness lanes.
+  ///
+  /// The whole Plugin × harness matrix is planned and preflighted before any
+  /// write, and every refusal of the approval contract happens before writes.
+  Future<PackOperationResult> _executePluginRequest(
+    PackLifecycleRequest request,
+  ) async {
+    if (request.operation != PackOperation.install) {
+      throw MambaException(
+        'Portable Plugin ${request.operation.name} is not yet available; '
+        'review Plugin candidates with `pack discover --type plugin`.',
+        exitCode: PackProcessStatus.invalidInput.code,
+      );
+    }
+    final lanes = _validatePluginInstallRequest(request);
+    final context = _context(request);
+    final configuration = _loadPackConfiguration(
+      context: context,
+      environment: request.environment,
+      configPath: request.configPath,
+      scope: request.scope,
+    );
+    final pack = _resolvePack(request.pack!, configuration, context);
+    if (pack == null) {
+      throw MambaException(
+        'No configured pack or source matches ${request.pack} in ${configuration.configPath}.',
+        exitCode: PackProcessStatus.invalidInput.code,
+      );
+    }
+    // Acquisition is read-only: only the registered lane drivers write.
+    final acquired = await _acquire(
+      pack,
+      configuration,
+      request: PackLifecycleRequest(
+        operation: PackOperation.install,
+        resourceType: PackResourceType.plugin,
+        pack: request.pack,
+        processWorkingDirectory: request.processWorkingDirectory,
+        environment: request.environment,
+        scope: request.scope,
+        cwd: request.cwd,
+        projectRoot: request.projectRoot,
+        home: request.home,
+        geminiDir: request.geminiDir,
+        stateDir: request.stateDir,
+        configPath: request.configPath,
+        dryRun: true,
+        yes: true,
+      ),
+    );
+    final workspace = acquired.workspace;
+    try {
+      final source = resolvePluginCandidateSource(
+        _readSourceCatalog(workspace, type: PackResourceType.plugin),
+        discoveryRoot: pack.discovery.pluginsDirectory,
+      );
+      final candidates = PluginCandidateDiscovery(fileSystem: _fileSystem)
+          .discover(workspace.selectedRoot, source);
+      final selected = resolvePluginSelection(candidates, request.only);
+      final planner = PluginInstallPlanner(
+        fileSystem: _fileSystem,
+        registry: _pluginDrivers,
+      );
+      final sourceJson = _sourceJson(pack, workspace.provenance);
+      PluginInstallPlanRequest planRequest(bool activate) =>
+          PluginInstallPlanRequest(
+            pack: pack.key,
+            source: sourceJson,
+            plugins: selected,
+            lanes: lanes,
+            scope: context.scope,
+            activate: activate,
+            cwd: context.cwd,
+            projectRoot: context.projectRoot,
+            home: context.home,
+            environment: request.environment,
+          );
+      final plan = await planner.plan(planRequest(request.clientInstall));
+      final approval = PluginInstallApproval(
+        clientInstall: request.clientInstall,
+        yes: request.yes,
+        ackClientsStopped: request.ackClientsStopped,
+        ackSharedActivation: request.ackSharedActivation,
+        allowIncompatibleTargets: request.allowIncompatibleTargets,
+        reviewedPlan: request.reviewedPlan,
+      );
+      Future<String> activationCommand() async => pluginActivationCommand(
+        request.clientInstall ? plan : await planner.plan(planRequest(true)),
+        selectors: request.only,
+        contextArguments: _pluginContextArguments(request),
+        allowIncompatibleTargets: request.allowIncompatibleTargets,
+      );
+      PackOperationResult result(PluginInstallReport report) =>
+          PackOperationResult(
+            operation: 'plugins.install',
+            outcome: report.outcome,
+            context: {
+              'scope': context.scope.name,
+              'targets': [
+                for (final lane in {...lanes}) lane.name,
+              ],
+            },
+            source: sourceJson,
+            resources: const <PackResourceResult>[],
+            dryRun: request.dryRun,
+            report: report,
+            exitCode: report.exitCode,
+          );
+      requireCurrentPluginPlan(plan, approval);
+      if (request.dryRun) {
+        return result(
+          PluginInstallReport(
+            plan: plan,
+            activationCommand: await activationCommand(),
+          ),
+        );
+      }
+      var allowIncompatible = request.allowIncompatibleTargets;
+      if (request.interactive && !request.yes) {
+        final review = request.pluginReview ?? _defaultPluginReview;
+        if (!await review(plan)) {
+          throw MambaException(
+            'Plugin installation cancelled; nothing was written.',
+            exitCode: PackProcessStatus.cancelled.code,
+          );
+        }
+        // The interactive acknowledgement covers the disclosed incompatible
+        // lanes, clients being stopped and any shared activation.
+        allowIncompatible = true;
+      } else {
+        requireUnattendedPluginApproval(plan, approval);
+      }
+      final matrix = await plan.run(
+        allowIncompatibleTargets: allowIncompatible,
+      );
+      return result(
+        PluginInstallReport(
+          plan: plan,
+          result: matrix,
+          activated: request.clientInstall,
+          activationCommand: request.clientInstall
+              ? null
+              : await activationCommand(),
+        ),
+      );
+    } finally {
+      await workspace.close();
+    }
+  }
+
+  /// Validates the explicit selectors and harness lanes of a Plugin install.
+  List<PortablePluginLane> _validatePluginInstallRequest(
+    PackLifecycleRequest request,
+  ) {
+    Never refuse(String message) => throw MambaException(
+      message,
+      exitCode: PackProcessStatus.invalidInput.code,
+    );
+    if (_requestResourceTypes(request).length > 1) {
+      refuse('--type plugin cannot be combined with other resource types.');
+    }
+    if (request.pack == null) refuse('A pack is required.');
+    if (request.only.isEmpty) {
+      refuse(
+        '--type plugin requires explicit Plugin selectors: pass --only with '
+        'a Pack-relative Plugin root or a unique manifest name. There is no '
+        'implicit all-Plugins selection.',
+      );
+    }
+    final names = PortablePluginLane.values.map((lane) => lane.name).join(', ');
+    final requested = [
+      ...request.targets,
+      if (request.targets.isEmpty && request.target != null) request.target!,
+    ];
+    if (requested.isEmpty) {
+      refuse(
+        '--type plugin requires one or more explicit --target values from '
+        '$names; no harness is inferred and there is no default of all '
+        'harnesses.',
+      );
+    }
+    final lanes = <PortablePluginLane>[];
+    for (final target in requested) {
+      final lane = PortablePluginLane.values.asNameMap()[target.trim()];
+      if (lane == null) {
+        refuse(
+          'Unsupported Plugin --target '
+          '${ValidationDiagnostics.escape(target)}; choose from $names.',
+        );
+      }
+      if (lanes.contains(lane)) {
+        refuse('Duplicate Plugin --target ${lane.name}.');
+      }
+      lanes.add(lane);
+    }
+    if (!request.clientInstall &&
+        (request.ackClientsStopped || request.ackSharedActivation)) {
+      refuse(
+        '--ack-clients-stopped and --ack-shared-activation acknowledge an '
+        'activation; they require --client-install.',
+      );
+    }
+    return lanes;
+  }
+
+  List<String> _pluginContextArguments(PackLifecycleRequest request) => [
+    if (request.cwd case final cwd?) ...['--cwd', cwd],
+    if (request.projectRoot case final root?) ...['--project-root', root],
+    if (request.home case final home?) ...['--home', home],
+    if (request.geminiDir case final dir?) ...['--gemini-dir', dir],
+    if (request.stateDir case final dir?) ...['--state', dir],
+    if (request.configPath case final config?) ...['--config', config],
+  ];
+
+  Future<bool> _defaultPluginReview(PluginInstallPlan plan) async {
+    stdout.writeln(plan.renderText().join('\n'));
+    return _promptYesNo(pluginReviewAcknowledgement(plan));
+  }
+
   Future<PackDiscoveryReport> _discoverPlugins(
     PackDiscoveryRequest request,
   ) async {

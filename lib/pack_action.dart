@@ -12,6 +12,7 @@ import 'src/installation/installation_plan.dart';
 import 'src/pack/release_policy.dart';
 import 'src/services/lifecycle_state_service.dart';
 import 'src/services/pack_lifecycle_service.dart';
+import 'src/plugin/plugin_install_plan.dart' show pluginReviewAcknowledgement;
 
 List<Command> packLifecycleCommands(
   PackResourceType resourceType,
@@ -68,7 +69,10 @@ final class PackActionCommand extends Command {
     bool Function()? stdoutIsTerminal,
     Future<bool> Function()? offerUserScope,
     Future<String?> Function()? selectScope,
+    Future<bool> Function(String review, String acknowledgement)?
+    confirmPluginPlan,
   }) : _offerUserScope = offerUserScope ?? _defaultOfferUserScope,
+       _confirmPluginPlan = confirmPluginPlan ?? _defaultConfirmPluginPlan,
        _stdinIsTerminal = stdinIsTerminal ?? (() => stdin.hasTerminal),
        _stdoutIsTerminal = stdoutIsTerminal ?? (() => stdout.hasTerminal),
        _selectScope =
@@ -97,7 +101,9 @@ final class PackActionCommand extends Command {
            },
            if (canonical) _type,
            if (_operation != PackOperation.validate) _method,
-           if (_operation == PackOperation.migrate) _reviewedPlan,
+           if (_operation == PackOperation.migrate ||
+               (canonical && _operation == PackOperation.install))
+             _reviewedPlan,
            if (_operation == PackOperation.install &&
                (_resourceType == PackResourceType.skill ||
                    _resourceType == PackResourceType.prompt))
@@ -127,6 +133,12 @@ final class PackActionCommand extends Command {
            _dryRun,
            if (_operation == PackOperation.migrate) _dropPromptTargets,
            if (_operation != PackOperation.validate) _yes,
+           if (canonical && _operation == PackOperation.install) ...const [
+             _clientInstall,
+             _ackClientsStopped,
+             _ackSharedActivation,
+             _allowIncompatibleTargets,
+           ],
          ],
          conflicts: {
            if (_operation != PackOperation.validate)
@@ -144,6 +156,16 @@ final class PackActionCommand extends Command {
   final bool Function() _stdinIsTerminal;
   final bool Function() _stdoutIsTerminal;
   final Future<String?> Function() _selectScope;
+  final Future<bool> Function(String review, String acknowledgement)
+  _confirmPluginPlan;
+  static Future<bool> _defaultConfirmPluginPlan(
+    String review,
+    String acknowledgement,
+  ) {
+    stdout.writeln(review);
+    return InstallationApprovalComponent(label: acknowledgement).render();
+  }
+
   static Future<bool> _defaultOfferUserScope() =>
       const InstallationApprovalComponent(
         label: 'Project context is unavailable. Use user scope instead?',
@@ -153,7 +175,13 @@ final class PackActionCommand extends Command {
   final PackResourceType _resourceType;
   final PackOperation _operation;
   final PackLifecycleService _service;
-  static final _target = StringOption('target');
+  static final _target = RepeatableStringOption(
+    'target',
+    regex: RegExp(r'^\s*\S[\s\S]*$'),
+    description:
+        'The consuming harness. Repeat with --type plugin to select several '
+        'of codex, claude and antigravity; other operations take one.',
+  );
   static final _harness = StringOption(
     'harness',
     description: 'The consuming harness of the pack operation.',
@@ -173,19 +201,15 @@ final class PackActionCommand extends Command {
     regex: RegExp(r'^\s*\S[\s\S]*$'),
     description: 'Select exactly one native item; requires exactly one --type.',
   );
-  // Portable Plugin installation is not available yet; Plugin candidates
-  // are reviewed with `pack discover --type plugin`.
   static final _type = RepeatableChoiceOption(
     'type',
-    [
-      for (final type in PackResourceType.values)
-        if (type != PackResourceType.plugin) type,
-    ],
+    PackResourceType.values,
     unique: true,
     description:
         'Select resource kinds; defaults to skill and agent. The prompt '
         'kind installs valid skill-backed Prompts through the native Skill '
-        'installation.',
+        'installation. The plugin kind is opt-in and installs explicitly '
+        'selected intact Portable Plugins into explicit --target harnesses.',
   );
   static final _method = ChoiceOption(
     'method',
@@ -193,7 +217,33 @@ final class PackActionCommand extends Command {
   );
   static final _reviewedPlan = StringOption(
     'reviewed-plan',
-    description: 'The plan ID of a reviewed migration preview; required to apply without confirmation.',
+    description:
+        'The plan ID of a reviewed migration or Plugin install preview; '
+        'required to apply without confirmation.',
+  );
+  static const _clientInstall = BooleanFlag(
+    'client-install',
+    description:
+        'Request the Plugin activation handoff; without it a Plugin is only '
+        'published for availability and is not installed.',
+  );
+  static const _ackClientsStopped = BooleanFlag(
+    'ack-clients-stopped',
+    description:
+        'Acknowledge that the affected harness clients are stopped before '
+        'Plugin activation.',
+  );
+  static const _ackSharedActivation = BooleanFlag(
+    'ack-shared-activation',
+    description:
+        'Acknowledge a Plugin activation that writes committed repository '
+        'content or configuration.',
+  );
+  static const _allowIncompatibleTargets = BooleanFlag(
+    'allow-incompatible-targets',
+    description:
+        'Skip incompatible Plugin × harness lanes and proceed with '
+        'compatible ones; the result stays nonzero.',
   );
   static final _release = StringOption('release');
   static final _bump = ChoiceOption('bump', choices: ReleaseBump.values);
@@ -344,6 +394,27 @@ final class PackActionCommand extends Command {
         );
       }
     }
+    final targets = mutating
+        ? valueOf(_target) ?? const <String>[]
+        : const <String>[];
+    final pluginInstall =
+        _canonical &&
+        _operation == PackOperation.install &&
+        (valueOf(_type)?.contains(PackResourceType.plugin) ?? false);
+    if (!pluginInstall && targets.length > 1) {
+      throw MambaException(
+        '--target accepts one harness; repeat it only with --type plugin.',
+        exitCode: 4,
+      );
+    }
+    if (pluginInstall && valueOf(_harness) != null) {
+      throw MambaException(
+        '--type plugin selects harnesses with repeatable --target values; '
+        'do not use --harness.',
+        exitCode: 4,
+      );
+    }
+    final installFlags = _canonical && _operation == PackOperation.install;
     final result = await _service.execute(
       PackLifecycleRequest(
         operation: _operation,
@@ -370,10 +441,24 @@ final class PackActionCommand extends Command {
         geminiDir: valueOf(_PackContextOptions.geminiDir),
         stateDir: valueOf(_PackContextOptions.state),
         configPath: valueOf(_PackContextOptions.config),
-        target: mutating ? valueOf(_harness) ?? valueOf(_target) : null,
+        target: mutating
+            ? valueOf(_harness) ?? (targets.isEmpty ? null : targets.first)
+            : null,
+        targets: pluginInstall ? targets : const <String>[],
+        clientInstall: installFlags && valueOf(_clientInstall),
+        ackClientsStopped: installFlags && valueOf(_ackClientsStopped),
+        ackSharedActivation: installFlags && valueOf(_ackSharedActivation),
+        allowIncompatibleTargets:
+            installFlags && valueOf(_allowIncompatibleTargets),
+        pluginReview: (plan) => _confirmPluginPlan(
+          plan.renderText().join('\n'),
+          pluginReviewAcknowledgement(plan),
+        ),
         only: only,
         method: mutating ? valueOf(_method)?.wireName : null,
-        reviewedPlan: _operation == PackOperation.migrate
+        reviewedPlan:
+            _operation == PackOperation.migrate ||
+                (_canonical && _operation == PackOperation.install)
             ? valueOf(_reviewedPlan)
             : null,
         dropPromptTargets:
@@ -412,10 +497,14 @@ final class PackActionCommand extends Command {
         interactive: interactive,
       ),
     );
-    return switch (format) {
+    final output = switch (format) {
       LifecycleOutputFormat.json => jsonEncode(result.envelope()),
       LifecycleOutputFormat.text => result.renderText(),
     };
+    if (result.exitCode != 0) {
+      throw MambaException(output, exitCode: result.exitCode);
+    }
+    return output;
   }
 }
 
