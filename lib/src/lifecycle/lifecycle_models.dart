@@ -5,16 +5,20 @@ import 'package:path/path.dart' as p;
 
 import '../installation/installation_plan.dart';
 import '../installation/installation_route.dart';
+import 'lifecycle_scope.dart';
 import 'lifecycle_validation.dart';
+
+// LifecycleScope lives in the lower-level lifecycle_scope module so the
+// installation-route layer can depend on it without closing an import cycle
+// through this record model. The re-export keeps every existing consumer of
+// this module unchanged.
+export 'lifecycle_scope.dart' show LifecycleScope;
 
 /// The shared lifecycle record model. Both halves of the lifecycle split —
 /// the store modules (ledger, backup, journal) and the engine — parse and
 /// serialize these types, so they live in a lifecycle-owned module no store
 /// or engine needs the facade to import. The facade re-exports every type
 /// here; serialization and validation behavior is unchanged.
-
-/// The scope a lifecycle operation or record applies to.
-enum LifecycleScope { project, user, all }
 
 /// The kind of artifact an installation manages.
 enum ArtifactKind {

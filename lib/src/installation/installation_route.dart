@@ -1,6 +1,6 @@
 import 'package:path/path.dart' as p;
 
-import '../lifecycle/lifecycle_models.dart';
+import '../lifecycle/lifecycle_scope.dart';
 import '../services/acquisition_service.dart';
 import 'installation_plan.dart';
 

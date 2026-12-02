@@ -7,7 +7,7 @@ import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
-import '../services/native_link_service.dart';
+import '../shared/native_links.dart';
 import '../shared/bounded_json.dart';
 
 /// The schema version every management document carries.

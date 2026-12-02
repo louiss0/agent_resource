@@ -2,25 +2,32 @@ import 'dart:io';
 
 import 'package:mamba/mamba.dart';
 
-import '../authoring/authoring_transaction.dart';
-import '../conversion/conversion_restore_evidence.dart';
 import 'lifecycle_models.dart';
 import 'lifecycle_validation.dart';
 import 'management_documents.dart';
 
 /// The private directories a state root may hold beside its ledger.
+///
+/// The conversion-restore and authoring directory names are frozen on-disk
+/// layout values owned by `conversion_restore_evidence.dart` and
+/// `authoring_transaction.dart` (`conversionRestoreDirectoryName`,
+/// `authoringTransactionDirectoryName`, `authoringRecoveryDirectoryName`,
+/// `authoringStagingDirectoryName`). They are inlined here because a rename
+/// would break the recovery of existing state, and the ledger store — the
+/// lowest layer — must not import the conversion or authoring evidence
+/// layers for a layout constant.
 const Set<String> _privateStateDirectories = <String>{
   'coordination',
   'conversions',
   'conversion-participants',
   // The private storage of the completed conversion inverse restore. It is
   // evidence of an inverse restore, not an installation ledger.
-  conversionRestoreDirectoryName,
+  'conversion-restores',
   // The private storage of the ordinary authoring authority. It is evidence
   // of an authoring act, not an installation ledger.
-  authoringTransactionDirectoryName,
-  authoringRecoveryDirectoryName,
-  authoringStagingDirectoryName,
+  'authoring-transactions',
+  'authoring-recovery',
+  'authoring-staging',
   // The protected storage of the retained instruction drafts. It holds
   // private instruction text, not an installation ledger.
   'instruction-drafts',

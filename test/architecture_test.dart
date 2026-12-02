@@ -78,6 +78,60 @@ void main() {
       );
     });
 
+    test('lifecycle store modules never import the facade or upper layers', () {
+      const storeModules = <String>[
+        'lib/src/lifecycle/management_documents.dart',
+        'lib/src/lifecycle/backup_store.dart',
+        'lib/src/lifecycle/ledger_store.dart',
+        'lib/src/lifecycle/transaction_journal.dart',
+      ];
+      final offenders = <String>[];
+      for (final module in storeModules) {
+        final source = File(module).readAsStringSync();
+        for (final line in source.split('\n')) {
+          final trimmed = line.trim();
+          if (!trimmed.startsWith('import ')) continue;
+          if (trimmed.contains('lifecycle_state_service.dart') ||
+              trimmed.contains('/services/') ||
+              trimmed.contains('/conversion/') ||
+              trimmed.contains('/authoring/')) {
+            offenders.add('$module: $trimmed');
+          }
+        }
+      }
+      expect(
+        offenders,
+        isEmpty,
+        reason:
+            'lifecycle store modules are the lowest layer; they may import '
+            'only shared lifecycle model/validation/management primitives, '
+            'never the facade, the service layer, or the conversion and '
+            'authoring evidence layers',
+      );
+    });
+
+    test('installation_route does not import the lifecycle record model', () {
+      final source = File(
+        'lib/src/installation/installation_route.dart',
+      ).readAsStringSync();
+      final offenders = <String>[];
+      for (final line in source.split('\n')) {
+        final trimmed = line.trim();
+        if (!trimmed.startsWith('import ')) continue;
+        if (trimmed.contains('lifecycle_models.dart')) {
+          offenders.add(trimmed);
+        }
+      }
+      expect(
+        offenders,
+        isEmpty,
+        reason:
+            'LifecycleScope lives in the lower-level lifecycle_scope module; '
+            'installation_route must not close an import cycle through the '
+            'lifecycle record model',
+      );
+    });
+
     test('shared bounded JSON parsing has no duplicate implementations', () {
       final offenders = <String>[];
       for (final entity in Directory(
