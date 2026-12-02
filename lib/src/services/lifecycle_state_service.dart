@@ -9,6 +9,7 @@ import 'package:mamba/mamba.dart';
 import 'package:path/path.dart' as p;
 
 import '../conversion/conversion_evidence.dart';
+import '../lifecycle/backup_store.dart';
 import '../lifecycle/ledger_store.dart';
 import '../lifecycle/management_documents.dart';
 import '../lifecycle/lifecycle_models.dart';
@@ -54,6 +55,11 @@ export '../lifecycle/lifecycle_models.dart'
         DerivedPromptWrite,
         DerivedPromptRecord,
         InstallationRecord;
+
+// The backup persistence store lives in lib/src/lifecycle/; the facade
+// re-exports the backup record types it previously defined so consumers
+// compile unchanged.
+export '../lifecycle/backup_store.dart' show BackupRecord, BackupDerivedPrompt;
 
 part 'lifecycle_canonical.dart';
 part 'route_migration_service.dart';
@@ -545,182 +551,6 @@ abstract interface class LifecycleResource {
   });
 }
 
-/// One derived Prompt template preserved alongside a managed backup. The
-/// artifact bytes live inside the backup directory so a later restore can
-/// republish the template at its recorded native path.
-final class BackupDerivedPrompt {
-  const BackupDerivedPrompt({
-    required this.path,
-    required this.baseline,
-    required this.artifactPath,
-  });
-
-  factory BackupDerivedPrompt.fromJson(
-    Object? value,
-    String backupDirectory,
-    p.Context path,
-  ) {
-    final map = _object(value, 'backup derived prompt');
-    final artifact = _absolutePath(_string(map, 'artifactPath'));
-    final basename = path.basename(artifact);
-    if (!path.equals(path.dirname(artifact), backupDirectory) ||
-        !RegExp(r'^prompt-\d+\.md$').hasMatch(basename)) {
-      throw const FormatException(
-        'Backup derived prompt artifact is not manager-owned.',
-      );
-    }
-    return BackupDerivedPrompt(
-      path: _absolutePath(_string(map, 'path')),
-      baseline: ArtifactBaseline.fromJson(map['baseline']),
-      artifactPath: artifact,
-    );
-  }
-
-  final String path;
-  final ArtifactBaseline baseline;
-  final String artifactPath;
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'path': path,
-    'baseline': baseline.toJson(),
-    'artifactPath': artifactPath,
-  };
-}
-
-final class BackupRecord {
-  const new({
-    required this.backupId,
-    required this.installationId,
-    required this.transactionId,
-    required this.kind,
-    required this.scope,
-    required this.location,
-    required this.nativeRoot,
-    required this.baseline,
-    required this.artifactPath,
-    required this.retention,
-    this.canonicalRecord,
-    this.derivedPrompts = const <BackupDerivedPrompt>[],
-  });
-
-  factory BackupRecord.fromJson(Object? value, String state) {
-    final map = _object(value, 'backup');
-    final backupId = _id(_string(map, 'backupId'), 'bak');
-    final kindName = _enumValue(
-      _string(map, 'artifactKind'),
-      ArtifactKind.values.map((value) => value.wireName).toList(),
-    );
-    final kind = ArtifactKind.values.firstWhere(
-      (value) => value.wireName == kindName,
-    );
-    final schemaVersion = _integer(map, 'schemaVersion');
-    if ((kind == ArtifactKind.skillCanonical && schemaVersion != 2) ||
-        (kind != ArtifactKind.skillCanonical && schemaVersion != 1)) {
-      throw const FormatException(
-        'Unsupported backup schema for artifact kind.',
-      );
-    }
-    if (kind != ArtifactKind.skillCanonical &&
-        map.containsKey('canonicalRecord')) {
-      throw const FormatException('Unexpected canonical backup evidence.');
-    }
-    final artifactPath = _absolutePath(_string(map, 'artifactPath'));
-    final path = p.posix.isAbsolute(state) ? p.posix : p.context;
-    final expectedDirectory = path.join(state, 'backups', backupId);
-    if (!path.equals(path.dirname(artifactPath), expectedDirectory) ||
-        path.basename(artifactPath) !=
-            switch (kind) {
-              ArtifactKind.skillCopy ||
-              ArtifactKind.skillCanonical => 'artifact',
-              ArtifactKind.skillLink => 'artifact-link.json',
-              ArtifactKind.agentFile =>
-                'artifact${path.extension(_string(map, 'location'))}',
-              ArtifactKind.promptTemplate => 'artifact.md',
-            }) {
-      throw const FormatException('Backup artifact path is not manager-owned.');
-    }
-    final scopeName = _enumValue(_string(map, 'scope'), const [
-      'project',
-      'user',
-    ]);
-    return BackupRecord(
-      backupId: backupId,
-      installationId: _id(_string(map, 'installationId'), 'ins'),
-      transactionId: _id(_string(map, 'transactionId'), 'trx'),
-      kind: kind,
-      scope: LifecycleScope.values.firstWhere(
-        (value) => value.name == scopeName,
-      ),
-      location: _absolutePath(_string(map, 'location')),
-      nativeRoot: _absolutePath(_string(map, 'nativeRoot')),
-      baseline: ArtifactBaseline.fromJson(map['baseline']),
-      artifactPath: artifactPath,
-      retention: _enumValue(_string(map, 'retention'), const [
-        'retained',
-        'cleaned',
-      ]),
-      canonicalRecord: kind == ArtifactKind.skillCanonical
-          ? InstallationRecord.fromJson(map['canonicalRecord'])
-          : null,
-      derivedPrompts: map['derivedPrompts'] == null
-          ? const <BackupDerivedPrompt>[]
-          : [
-              for (final value in _list(
-                map['derivedPrompts'],
-                'backup derived prompts',
-              ))
-                BackupDerivedPrompt.fromJson(value, expectedDirectory, path),
-            ],
-    );
-  }
-
-  final String backupId;
-  final String installationId;
-  final String transactionId;
-  final ArtifactKind kind;
-  final LifecycleScope scope;
-  final String location;
-  final String nativeRoot;
-  final ArtifactBaseline baseline;
-  final String artifactPath;
-  final String retention;
-  final InstallationRecord? canonicalRecord;
-  final List<BackupDerivedPrompt> derivedPrompts;
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'schemaVersion': kind == ArtifactKind.skillCanonical ? 2 : 1,
-    'backupId': backupId,
-    'installationId': installationId,
-    'transactionId': transactionId,
-    'artifactKind': kind.wireName,
-    'scope': scope.name,
-    'location': location,
-    'nativeRoot': nativeRoot,
-    'baseline': baseline.toJson(),
-    'artifactDigest': baseline.digest,
-    'artifactPath': artifactPath,
-    'retention': retention,
-    if (canonicalRecord != null) 'canonicalRecord': canonicalRecord!.toJson(),
-    if (derivedPrompts.isNotEmpty)
-      'derivedPrompts': [for (final prompt in derivedPrompts) prompt.toJson()],
-  };
-
-  BackupRecord copyWith({String? retention}) => BackupRecord(
-    backupId: backupId,
-    installationId: installationId,
-    transactionId: transactionId,
-    kind: kind,
-    scope: scope,
-    location: location,
-    nativeRoot: nativeRoot,
-    baseline: baseline,
-    artifactPath: artifactPath,
-    retention: retention ?? this.retention,
-    canonicalRecord: canonicalRecord,
-    derivedPrompts: derivedPrompts,
-  );
-}
-
 interface class LifecycleStateService {
   LifecycleStateService({this.io = const LifecycleIO()});
 
@@ -730,6 +560,16 @@ interface class LifecycleStateService {
   // same IO seam while the facade retains every existing method signature.
   late final ManagementDocuments _managementDocuments = ManagementDocuments(io);
   late final LedgerStore _ledgerStore = LedgerStore(io);
+
+  // The backup persistence store. Artifact analysis — the manifest digest
+  // and the artifact copy machinery — stays engine-side per the lifecycle
+  // split; the store receives narrow closures over it rather than importing
+  // the facade.
+  late final BackupStore _backupStore = BackupStore(
+    io: io,
+    manifest: _manifest,
+    copySource: _copySource,
+  );
 
   /// A new installation identifier.
   String newInstallationId() => _newId('ins');
@@ -4668,175 +4508,21 @@ interface class LifecycleStateService {
     String state,
     InstallationRecord record,
     String transactionId,
-  ) {
-    final backupId = _newId('bak');
-    final directory = io.fs.path.join(state, 'backups', backupId);
-    final artifact = io.fs.path.join(directory, switch (record.kind) {
-      ArtifactKind.skillCopy || ArtifactKind.skillCanonical => 'artifact',
-      ArtifactKind.skillLink => 'artifact-link.json',
-      ArtifactKind.agentFile =>
-        'artifact${io.fs.path.extension(record.location)}',
-      ArtifactKind.promptTemplate => 'artifact.md',
-    });
-    _makePrivate(directory);
-    if (record.kind == ArtifactKind.skillLink) {
-      _writeManagementJson(artifact, record.baseline.toJson());
-    } else {
-      _copySource(record.location, artifact, record.kind);
-    }
-    final actual = _manifest(artifact, record.kind);
-    if (actual.digest != record.baseline.digest) {
-      throw MambaException(
-        'The independent backup did not match the owned baseline.',
-        exitCode: 4,
-      );
-    }
-    final derived = <BackupDerivedPrompt>[];
-    for (var index = 0; index < record.derivedPrompts.length; index++) {
-      final prompt = record.derivedPrompts[index];
-      if (io.type(prompt.path, followLinks: false) ==
-          FileSystemEntityType.notFound) {
-        continue;
-      }
-      final promptArtifact = io.fs.path.join(directory, 'prompt-$index.md');
-      io.copyFile(prompt.path, promptArtifact);
-      final promptActual = _manifest(
-        promptArtifact,
-        ArtifactKind.promptTemplate,
-      );
-      if (promptActual.digest != prompt.baseline.digest) {
-        throw MambaException(
-          'The independent backup did not match the owned baseline.',
-          exitCode: 4,
-        );
-      }
-      derived.add(
-        BackupDerivedPrompt(
-          path: prompt.path,
-          baseline: prompt.baseline,
-          artifactPath: promptArtifact,
-        ),
-      );
-    }
-    final backup = BackupRecord(
-      backupId: backupId,
-      installationId: record.installationId,
-      transactionId: transactionId,
-      kind: record.kind,
-      scope: record.scope,
-      location: record.location,
-      nativeRoot: record.nativeRoot,
-      baseline: record.baseline,
-      artifactPath: artifact,
-      retention: 'retained',
-      canonicalRecord: record.kind == ArtifactKind.skillCanonical
-          ? record
-          : null,
-      derivedPrompts: derived,
-    );
-    _writeBackup(backup);
-    return backup;
-  }
+  ) =>
+      _backupStore.createBackup(state, record, transactionId);
 
-  void _writeBackup(BackupRecord backup) {
-    final state = io.fs.path.dirname(
-      io.fs.path.dirname(io.fs.path.dirname(backup.artifactPath)),
-    );
-    _writeManagementJson(
-      io.fs.path.join(state, 'backups', backup.backupId, 'backup.json'),
-      backup.toJson(),
-    );
-  }
+  void _writeBackup(BackupRecord backup) => _backupStore.writeBackup(backup);
 
-  List<BackupRecord> _readBackups(String state, Set<ArtifactKind> kinds) {
-    return runZoned(() {
-      final root = io.fs.path.join(state, 'backups');
-      if (io.type(root, followLinks: false) == FileSystemEntityType.notFound) {
-        return <BackupRecord>[];
-      }
-      if (io.type(root, followLinks: false) != FileSystemEntityType.directory) {
-        throw MambaException(
-          'Backup storage is not a directory: $root',
-          exitCode: 4,
-        );
-      }
-      final result = <BackupRecord>[];
-      for (final directory in io.list(root)) {
-        if (io.type(directory.path, followLinks: false) !=
-            FileSystemEntityType.directory) {
-          throw MambaException(
-            'Unexpected entry in backup storage: ${directory.path}',
-            exitCode: 4,
-          );
-        }
-        final metadata = io.fs.path.join(directory.path, 'backup.json');
-        if (io.type(metadata, followLinks: false) ==
-            FileSystemEntityType.notFound) {
-          throw MambaException(
-            'Backup metadata is missing: $metadata',
-            exitCode: 4,
-          );
-        }
-        final backup = _decodeBackup(metadata, state);
-        if (kinds.contains(backup.kind)) result.add(backup);
-      }
-      result.sort((left, right) => left.backupId.compareTo(right.backupId));
-      return result;
-    }, zoneValues: <Object, Object?>{metadataBudgetZone: MetadataBudget()});
-  }
+  List<BackupRecord> _readBackups(String state, Set<ArtifactKind> kinds) =>
+      _backupStore.readBackups(state, kinds);
 
-  BackupRecord _backupById(String state, String id, ArtifactKind kind) {
-    final metadata = io.fs.path.join(state, 'backups', id, 'backup.json');
-    if (!RegExp(r'^bak_[a-f0-9]{32}$').hasMatch(id) ||
-        io.type(metadata, followLinks: false) ==
-            FileSystemEntityType.notFound) {
-      throw MambaException(
-        'No retained backup $id exists in the selected scope.',
-        exitCode: 4,
-      );
-    }
-    final backup = _decodeBackup(metadata, state);
-    if (backup.backupId != id || backup.kind != kind) {
-      throw MambaException(
-        'Backup identity or artifact kind does not match.',
-        exitCode: 4,
-      );
-    }
-    return backup;
-  }
+  BackupRecord _backupById(String state, String id, ArtifactKind kind) =>
+      _backupStore.backupById(state, id, kind);
 
-  BackupRecord _decodeBackup(String metadata, String state) {
-    try {
-      return BackupRecord.fromJson(_readManagementJson(metadata), state);
-    } on FormatException catch (error) {
-      throw MambaException(
-        'Invalid backup record $metadata: ${error.message}',
-        exitCode: 4,
-      );
-    }
-  }
+  String _backupIntegrity(BackupRecord backup) =>
+      _backupStore.backupIntegrity(backup);
 
-  String _backupIntegrity(BackupRecord backup) {
-    try {
-      _verifyBackup(backup);
-      return 'unchanged';
-    } on Exception {
-      return 'unableToVerify';
-    }
-  }
-
-  void _verifyBackup(BackupRecord backup) {
-    if (backup.retention != 'retained') {
-      throw MambaException('The backup is not retained.', exitCode: 4);
-    }
-    if (_manifest(backup.artifactPath, backup.kind).digest !=
-        backup.baseline.digest) {
-      throw MambaException(
-        'The retained backup is changed or ambiguous.',
-        exitCode: 4,
-      );
-    }
-  }
+  void _verifyBackup(BackupRecord backup) => _backupStore.verifyBackup(backup);
 
   void _advanceTransaction(String path, String phase) {
     _writeTransaction(path, <String, Object?>{
