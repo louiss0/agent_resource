@@ -285,6 +285,58 @@ void main() {
     });
   });
 
+  group('LedgerStore.writeAll', () {
+    test('writes the exact replacement rows without sorting them', () {
+      final state = sandbox();
+      final later = record(seed: 2);
+      final earlier = record(seed: 1);
+      store.writeAll(state, <InstallationRecord>[
+        later,
+        earlier,
+      ], preserveUnknownKeys: false);
+      expect(readLedger(state)['installations'], <Object?>[
+        later.toJson(),
+        earlier.toJson(),
+      ]);
+    });
+
+    test('preserves unknown top-level keys when explicitly requested', () {
+      final state = sandbox();
+      writeLedger(state, <String, Object?>{
+        'schemaVersion': 1,
+        'installations': const <Object?>[],
+        'preserved': <String, Object?>{'nested': true},
+      });
+      store.writeAll(state, <InstallationRecord>[
+        record(),
+      ], preserveUnknownKeys: true);
+      final document = readLedger(state);
+      expect(document['preserved'], <String, Object?>{'nested': true});
+      expect(document['schemaVersion'], 1);
+    });
+
+    test(
+      'writes the exact schema-only document when preservation is disabled',
+      () {
+        final state = sandbox();
+        writeLedger(state, <String, Object?>{
+          'schemaVersion': 1,
+          'installations': const <Object?>[],
+          'preserved': 'dropped-by-write-all',
+        });
+        store.writeAll(
+          state,
+          const <InstallationRecord>[],
+          preserveUnknownKeys: false,
+        );
+        expect(readLedger(state), <String, Object?>{
+          'schemaVersion': 1,
+          'installations': const <Object?>[],
+        });
+      },
+    );
+  });
+
   group('LedgerStore.delete', () {
     test('deletes only the requested installation identity', () {
       final state = sandbox();

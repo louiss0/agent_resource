@@ -98,18 +98,31 @@ void main() {
   });
 
   group('BaselineEntry', () {
+    test('wire-valued entry types are stable and exposed as a typed view', () {
+      expect(
+        BaselineEntryType.values.map((type) => type.wireName).toList(),
+        <String>['file', 'directory', 'link'],
+      );
+      expect(fileEntry().entryType, BaselineEntryType.file);
+      expect(linkEntry().entryType, BaselineEntryType.link);
+    });
+
     test('file entries round-trip through json', () {
       final entry = fileEntry(sha256: 'a' * 64);
       final decoded = BaselineEntry.fromJson(entry.toJson());
       expect(decoded.path, entry.path);
       expect(decoded.type, 'file');
+      expect(decoded.entryType, BaselineEntryType.file);
       expect(decoded.sha256, 'a' * 64);
       expect(decoded.target, isNull);
     });
 
     test('link evidence is rejected on file entries', () {
       final json = fileEntry().toJson()..['target'] = '/somewhere';
-      expect(() => BaselineEntry.fromJson(json), throwsA(isA<FormatException>()));
+      expect(
+        () => BaselineEntry.fromJson(json),
+        throwsA(isA<FormatException>()),
+      );
     });
 
     test('link entries round-trip when complete', () {
@@ -122,12 +135,18 @@ void main() {
 
     test('incomplete link entries are rejected', () {
       final json = linkEntry().toJson()..remove('target');
-      expect(() => BaselineEntry.fromJson(json), throwsA(isA<FormatException>()));
+      expect(
+        () => BaselineEntry.fromJson(json),
+        throwsA(isA<FormatException>()),
+      );
     });
 
     test('negative lengths are rejected', () {
       final json = fileEntry().toJson()..['length'] = -1;
-      expect(() => BaselineEntry.fromJson(json), throwsA(isA<FormatException>()));
+      expect(
+        () => BaselineEntry.fromJson(json),
+        throwsA(isA<FormatException>()),
+      );
     });
   });
 
@@ -147,7 +166,10 @@ void main() {
         isNot(ArtifactBaseline([b, a]).digest),
       );
       expect(ArtifactBaseline([a, b]).digest, ArtifactBaseline([a, b]).digest);
-      expect(ArtifactBaseline([a, b]).digest, matches(RegExp(r'^[a-f0-9]{64}$')));
+      expect(
+        ArtifactBaseline([a, b]).digest,
+        matches(RegExp(r'^[a-f0-9]{64}$')),
+      );
     });
   });
 
@@ -173,7 +195,10 @@ void main() {
         baseline: ArtifactBaseline([fileEntry()]),
       );
       final json = exposure.toJson()..['target'] = 'pi';
-      expect(() => ExposureRecord.fromJson(json), throwsA(isA<FormatException>()));
+      expect(
+        () => ExposureRecord.fromJson(json),
+        throwsA(isA<FormatException>()),
+      );
     });
   });
 
@@ -204,25 +229,28 @@ void main() {
       expect(decoded.exposures, isEmpty);
     });
 
-    test('canonical records round-trip with exposures and schema version 2', () {
-      final original = record(
-        kind: ArtifactKind.skillCanonical,
-        exposures: <ExposureRecord>[
-          ExposureRecord(
-            path: '/exposed/skill-a',
-            target: 'codex',
-            nativeKind: 'symlink',
-            baseline: ArtifactBaseline([linkEntry()]),
-          ),
-        ],
-      );
-      final json = original.toJson();
-      expect(json['recordSchemaVersion'], 2);
-      expect(json.containsKey('exposures'), isTrue);
-      final decoded = InstallationRecord.fromJson(json);
-      expect(decoded.kind, ArtifactKind.skillCanonical);
-      expect(decoded.exposures.single.target, 'codex');
-    });
+    test(
+      'canonical records round-trip with exposures and schema version 2',
+      () {
+        final original = record(
+          kind: ArtifactKind.skillCanonical,
+          exposures: <ExposureRecord>[
+            ExposureRecord(
+              path: '/exposed/skill-a',
+              target: 'codex',
+              nativeKind: 'symlink',
+              baseline: ArtifactBaseline([linkEntry()]),
+            ),
+          ],
+        );
+        final json = original.toJson();
+        expect(json['recordSchemaVersion'], 2);
+        expect(json.containsKey('exposures'), isTrue);
+        final decoded = InstallationRecord.fromJson(json);
+        expect(decoded.kind, ArtifactKind.skillCanonical);
+        expect(decoded.exposures.single.target, 'codex');
+      },
+    );
 
     test('non-canonical records reject canonical evidence', () {
       final json = record().toJson()
@@ -271,6 +299,19 @@ void main() {
       );
     });
 
+    test('wire-valued installation lifecycle states are stable and typed', () {
+      expect(
+        InstallationLifecycle.values.map((state) => state.wireName).toList(),
+        <String>['live', 'removed'],
+      );
+      expect(record().lifecycleState, InstallationLifecycle.live);
+      final decoded = InstallationRecord.fromJson(
+        record().copyWith(lifecycle: 'removed').toJson(),
+      );
+      expect(decoded.lifecycle, 'removed');
+      expect(decoded.lifecycleState, InstallationLifecycle.removed);
+    });
+
     test('copyWith preserves untouched fields and clears the transaction', () {
       final original = record();
       final cleared = original.copyWith(clearTransaction: true);
@@ -279,6 +320,7 @@ void main() {
       expect(cleared.baseline.digest, original.baseline.digest);
       final updated = original.copyWith(lifecycle: 'removed');
       expect(updated.lifecycle, 'removed');
+      expect(updated.lifecycleState, InstallationLifecycle.removed);
       expect(updated.transactionId, original.transactionId);
     });
 
@@ -296,7 +338,9 @@ void main() {
         sourceKind: AcquisitionSourceKind.resource,
         sourceRelativePath: 'skill-a',
         scope: LifecycleScope.project,
-        targets: const <InstallationRouteTarget>[InstallationRouteTarget.claude],
+        targets: const <InstallationRouteTarget>[
+          InstallationRouteTarget.claude,
+        ],
         method: InstallationMethod.copy,
         derivedArtifacts: const <ManagedDerivedArtifact>[],
       );
@@ -319,7 +363,9 @@ void main() {
         sourceKind: AcquisitionSourceKind.resource,
         sourceRelativePath: 'skill-a',
         scope: LifecycleScope.project,
-        targets: const <InstallationRouteTarget>[InstallationRouteTarget.claude],
+        targets: const <InstallationRouteTarget>[
+          InstallationRouteTarget.claude,
+        ],
         method: InstallationMethod.sourceLink,
         derivedArtifacts: const <ManagedDerivedArtifact>[],
       );

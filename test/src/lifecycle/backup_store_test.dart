@@ -9,26 +9,25 @@ import 'package:file/memory.dart';
 import 'package:mamba/mamba.dart';
 import 'package:test/test.dart';
 
-/// A test-double manifest: digests the bytes of one regular file into a
+/// A test-double baseline computation: digests the bytes of one regular file into a
 /// single-entry baseline, mirroring what the engine's real `_manifest`
 /// produces for a flat artifact closely enough to exercise the store's
 /// digest comparisons.
 ArtifactBaseline Function(String, ArtifactKind) testManifest(
   MemoryFileSystem fs,
-) =>
-    (String path, ArtifactKind kind) {
-      final bytes = fs.file(path).readAsBytesSync();
-      return ArtifactBaseline([
-        BaselineEntry(
-          path: '.',
-          type: 'file',
-          length: bytes.length,
-          sha256: sha256.convert(bytes).toString(),
-          executable: false,
-          readOnly: false,
-        ),
-      ]);
-    };
+) => (String path, ArtifactKind kind) {
+  final bytes = fs.file(path).readAsBytesSync();
+  return ArtifactBaseline([
+    BaselineEntry(
+      path: '.',
+      type: 'file',
+      length: bytes.length,
+      sha256: sha256.convert(bytes).toString(),
+      executable: false,
+      readOnly: false,
+    ),
+  ]);
+};
 
 ArtifactBaseline baselineForBytes(List<int> bytes) => ArtifactBaseline([
   BaselineEntry(
@@ -47,8 +46,9 @@ InstallationRecord recordFor({
   required ArtifactKind kind,
   required List<int> content,
   List<DerivedPromptRecord> derivedPrompts = const <DerivedPromptRecord>[],
+  String locationName = 'skill',
 }) {
-  final location = '$root/live/skill';
+  final location = '$root/live/$locationName';
   fs.file(location)
     ..createSync(recursive: true)
     ..writeAsBytesSync(content, flush: true);
@@ -60,7 +60,7 @@ InstallationRecord recordFor({
     nativeForm: 'skill',
     location: location,
     nativeRoot: '$root/live',
-    name: 'skill',
+    name: locationName,
     nativeProfile: null,
     validatedProfiles: const <String>[],
     knownConsumers: const <String>[],
@@ -98,7 +98,7 @@ void main() {
     fs = MemoryFileSystem(style: FileSystemStyle.posix);
     store = BackupStore(
       io: LifecycleIO(fs: fs),
-      manifest: testManifest(fs),
+      computeBaseline: testManifest(fs),
       copySource: copySource,
     );
   });
@@ -113,23 +113,22 @@ void main() {
         kind: ArtifactKind.skillCopy,
         content: utf8.encode('skill bytes'),
       );
-      final backup = store.createBackup(
-        state,
-        record,
-        'trx_${'3' * 32}',
-      );
+      final backup = store.createBackup(state, record, 'trx_${'3' * 32}');
       expect(backup.backupId, matches(RegExp(r'^bak_[a-f0-9]{32}$')));
       expect(backup.installationId, record.installationId);
       expect(backup.kind, ArtifactKind.skillCopy);
       expect(backup.retention, 'retained');
+      expect(backup.retentionState, BackupRetention.retained);
       expect(
-        backup.artifactPath,
-        '$state/backups/${backup.backupId}/artifact',
+        BackupRetention.values.map((retention) => retention.wireName).toList(),
+        ['retained', 'cleaned'],
       );
       expect(
-        fs.file(backup.artifactPath).readAsStringSync(),
-        'skill bytes',
+        BackupIntegrity.values.map((integrity) => integrity.wireName).toList(),
+        ['unchanged', 'unableToVerify'],
       );
+      expect(backup.artifactPath, '$state/backups/${backup.backupId}/artifact');
+      expect(fs.file(backup.artifactPath).readAsStringSync(), 'skill bytes');
       final metadata = fs
           .file('$state/backups/${backup.backupId}/backup.json')
           .readAsStringSync();
@@ -157,7 +156,7 @@ void main() {
       );
       final corrupted = BackupStore(
         io: LifecycleIO(fs: fs),
-        manifest: testManifest(fs),
+        computeBaseline: testManifest(fs),
         copySource: (source, stage, kind, {linkDestination}) {
           fs.file(stage).createSync(recursive: true);
           fs.file(stage).writeAsStringSync('corrupted', flush: true);
@@ -213,6 +212,25 @@ void main() {
       expect(fs.file(prompt.artifactPath).readAsStringSync(), 'prompt bytes');
     });
 
+    test(
+      'agent artifacts keep their location extension through validation',
+      () {
+        final root = sandbox();
+        final state = '$root/state';
+        final record = recordFor(
+          fs: fs,
+          root: root,
+          kind: ArtifactKind.agentFile,
+          content: utf8.encode('agent bytes'),
+          locationName: 'agent.md',
+        );
+        final backup = store.createBackup(state, record, 'trx_${'3' * 32}');
+        expect(backup.artifactPath, endsWith('/artifact.md'));
+        final decoded = BackupRecord.fromJson(backup.toJson(), state);
+        expect(decoded.artifactPath, backup.artifactPath);
+      },
+    );
+
     test('writes linked artifact baselines as json metadata', () {
       final root = sandbox();
       final state = '$root/state';
@@ -224,18 +242,17 @@ void main() {
       );
       final linked = BackupStore(
         io: LifecycleIO(fs: fs),
-        // A link artifact is json metadata; the injected manifest reproduces
-        // the record baseline digest, which is what the engine machinery
-        // guarantees for a faithful copy.
-        manifest: (path, kind) => record.baseline,
+        // A link artifact is json metadata; the injected baseline computation
+        // reproduces the record baseline digest, which is what the engine
+        // machinery guarantees for a faithful copy.
+        computeBaseline: (path, kind) => record.baseline,
         copySource: copySource,
       );
       final backup = linked.createBackup(state, record, 'trx_${'3' * 32}');
       expect(backup.artifactPath, endsWith('artifact-link.json'));
       final written = jsonDecode(
-            fs.file(backup.artifactPath).readAsStringSync(),
-          )
-          as List<Object?>;
+        fs.file(backup.artifactPath).readAsStringSync(),
+      ) as List<Object?>;
       expect(written, hasLength(record.baseline.entries.length));
     });
   });
@@ -275,10 +292,10 @@ void main() {
       final first = store.createBackup(state, copyRecord, 'trx_${'3' * 32}');
       final second = store.createBackup(state, copyRecord, 'trx_${'4' * 32}');
       final all = store.readBackups(state, ArtifactKind.values.toSet());
-      expect(all.map((backup) => backup.backupId).toList(), [
-        first.backupId,
-        second.backupId,
-      ]..sort());
+      expect(
+        all.map((backup) => backup.backupId).toList(),
+        [first.backupId, second.backupId]..sort(),
+      );
       expect(
         store.readBackups(state, <ArtifactKind>{ArtifactKind.agentFile}),
         isEmpty,
@@ -368,11 +385,8 @@ void main() {
         ),
       );
       expect(
-        () => store.backupById(
-          state,
-          'bak_${'9' * 32}',
-          ArtifactKind.skillCopy,
-        ),
+        () =>
+            store.backupById(state, 'bak_${'9' * 32}', ArtifactKind.skillCopy),
         throwsA(isA<MambaException>()),
       );
     });
@@ -422,19 +436,22 @@ void main() {
   });
 
   group('BackupStore verification', () {
-    test('verifyBackup passes and integrity is unchanged for a sound backup', () {
-      final root = sandbox();
-      final state = '$root/state';
-      final record = recordFor(
-        fs: fs,
-        root: root,
-        kind: ArtifactKind.skillCopy,
-        content: utf8.encode('copy'),
-      );
-      final backup = store.createBackup(state, record, 'trx_${'3' * 32}');
-      expect(() => store.verifyBackup(backup), returnsNormally);
-      expect(store.backupIntegrity(backup), 'unchanged');
-    });
+    test(
+      'verifyBackup passes and integrity is unchanged for a sound backup',
+      () {
+        final root = sandbox();
+        final state = '$root/state';
+        final record = recordFor(
+          fs: fs,
+          root: root,
+          kind: ArtifactKind.skillCopy,
+          content: utf8.encode('copy'),
+        );
+        final backup = store.createBackup(state, record, 'trx_${'3' * 32}');
+        expect(() => store.verifyBackup(backup), returnsNormally);
+        expect(store.backupIntegrity(backup), BackupIntegrity.unchanged);
+      },
+    );
 
     test('verifyBackup refuses a backup that is not retained', () {
       final root = sandbox();
@@ -481,7 +498,7 @@ void main() {
           ),
         ),
       );
-      expect(store.backupIntegrity(backup), 'unableToVerify');
+      expect(store.backupIntegrity(backup), BackupIntegrity.unableToVerify);
     });
   });
 
@@ -574,14 +591,12 @@ void main() {
 
   group('backup store module boundaries', () {
     test('backup_store never imports the lifecycle engine', () {
-      final source = io.File(
-        'lib/src/lifecycle/backup_store.dart',
-      ).readAsStringSync();
+      final source = io.File('lib/src/lifecycle/backup_store.dart')
+          .readAsStringSync();
       final offenders = <String>[];
       for (final line in source.split('\n')) {
         final trimmed = line.trim();
-        if (!trimmed.startsWith('import ') &&
-            !trimmed.startsWith('export ')) {
+        if (!trimmed.startsWith('import ') && !trimmed.startsWith('export ')) {
           continue;
         }
         if (trimmed.contains('lifecycle_state_service') ||

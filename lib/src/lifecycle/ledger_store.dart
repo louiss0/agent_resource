@@ -146,7 +146,7 @@ final class LedgerStore {
           exitCode: 4,
         );
       }
-      if (record.lifecycle == 'live' &&
+      if (record.lifecycleState == InstallationLifecycle.live &&
           !locations.add(pathKey(record.location))) {
         throw MambaException(
           'Overlapping installation authority in $path.',
@@ -171,7 +171,7 @@ final class LedgerStore {
       (record) =>
           (installationId == null || record.installationId == installationId) &&
           (location == null || io.fs.path.equals(record.location, location)) &&
-          (!liveOnly || record.lifecycle == 'live'),
+          (!liveOnly || record.lifecycleState == InstallationLifecycle.live),
     );
     if (matches.length > 1) {
       throw MambaException(
@@ -196,8 +196,8 @@ final class LedgerStore {
       final conflictingAuthority = records.any(
         (current) =>
             current.installationId != record.installationId &&
-            current.lifecycle == 'live' &&
-            record.lifecycle == 'live' &&
+            current.lifecycleState == InstallationLifecycle.live &&
+            record.lifecycleState == InstallationLifecycle.live &&
             io.fs.path.equals(current.location, record.location),
       );
       if (conflictingAuthority) {
@@ -223,6 +223,33 @@ final class LedgerStore {
     _documents.write(path, <String, Object?>{
       ...existing,
       'schemaVersion': 1,
+      'installations': [for (final record in records) record.toJson()],
+    });
+  }
+
+  /// Replaces the ledger contents with exactly [records].
+  ///
+  /// This is the primitive for coordinated multi-record transactions whose
+  /// caller has already validated membership, ordering and ownership. It
+  /// deliberately performs no sorting, validation, insertion or deletion:
+  /// the supplied row order is the persisted row order. When
+  /// [preserveUnknownKeys] is true, unknown top-level keys already present in
+  /// the document are retained; when false, the persisted document contains
+  /// exactly the schema version and installation rows.
+  void writeAll(
+    String state,
+    List<InstallationRecord> records, {
+    required bool preserveUnknownKeys,
+  }) {
+    final path = io.fs.path.join(state, 'installations.json');
+    final existing =
+        preserveUnknownKeys &&
+            io.type(path, followLinks: false) != FileSystemEntityType.notFound
+        ? requireObject(_documents.read(path), 'installation ledger')
+        : const <String, Object?>{};
+    _documents.write(path, <String, Object?>{
+      ...existing,
+      'schemaVersion': managementSchemaVersion,
       'installations': [for (final record in records) record.toJson()],
     });
   }
@@ -280,7 +307,7 @@ final class LedgerStore {
         }
       }
       final other = find(otherState, location: location);
-      if (other != null && other.lifecycle == 'live') {
+      if (other != null && other.lifecycleState == InstallationLifecycle.live) {
         throw MambaException(
           'Another scope already owns this physical installation; authority is ambiguous.',
           exitCode: 4,

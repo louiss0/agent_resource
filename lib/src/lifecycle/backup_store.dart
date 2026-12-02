@@ -8,6 +8,52 @@ import 'lifecycle_models.dart';
 import 'lifecycle_validation.dart';
 import 'management_documents.dart';
 
+/// The durable retention state of one backup. The string field remains the
+/// compatibility boundary for existing callers and persisted documents; this
+/// enum is the typed domain view used inside the new store.
+enum BackupRetention {
+  retained('retained'),
+  cleaned('cleaned');
+
+  const BackupRetention(this.wireName);
+
+  final String wireName;
+}
+
+/// The verification outcome of one backup. This type is new with the store;
+/// the facade converts it to the pre-existing output strings at its boundary.
+enum BackupIntegrity {
+  unchanged('unchanged'),
+  unableToVerify('unableToVerify');
+
+  const BackupIntegrity(this.wireName);
+
+  final String wireName;
+}
+
+BackupRetention _backupRetentionFromWire(String value) =>
+    BackupRetention.values.firstWhere(
+      (retention) => retention.wireName == value,
+      orElse: () =>
+          throw FormatException('Unsupported backup retention: $value'),
+    );
+
+/// The manager-owned artifact file name for one backup kind.
+///
+/// [artifactLocation] is lazy so validation preserves the existing order in
+/// which malformed backup fields are examined; only agent-file artifacts need
+/// the location extension.
+String _backupArtifactFileName(
+  ArtifactKind kind,
+  p.Context path,
+  String Function() artifactLocation,
+) => switch (kind) {
+  ArtifactKind.skillCopy || ArtifactKind.skillCanonical => 'artifact',
+  ArtifactKind.skillLink => 'artifact-link.json',
+  ArtifactKind.agentFile => 'artifact${path.extension(artifactLocation())}',
+  ArtifactKind.promptTemplate => 'artifact.md',
+};
+
 /// One derived Prompt template preserved alongside a managed backup. The
 /// artifact bytes live inside the backup directory so a later restore can
 /// republish the template at its recorded native path.
@@ -89,19 +135,18 @@ final class BackupRecord {
         map.containsKey('canonicalRecord')) {
       throw const FormatException('Unexpected canonical backup evidence.');
     }
-    final artifactPath = requireAbsolutePath(requireString(map, 'artifactPath'));
+    final artifactPath = requireAbsolutePath(
+      requireString(map, 'artifactPath'),
+    );
     final path = p.posix.isAbsolute(state) ? p.posix : p.context;
     final expectedDirectory = path.join(state, 'backups', backupId);
     if (!path.equals(path.dirname(artifactPath), expectedDirectory) ||
         path.basename(artifactPath) !=
-            switch (kind) {
-              ArtifactKind.skillCopy ||
-              ArtifactKind.skillCanonical => 'artifact',
-              ArtifactKind.skillLink => 'artifact-link.json',
-              ArtifactKind.agentFile =>
-                'artifact${path.extension(requireString(map, 'location'))}',
-              ArtifactKind.promptTemplate => 'artifact.md',
-            }) {
+            _backupArtifactFileName(
+              kind,
+              path,
+              () => requireString(map, 'location'),
+            )) {
       throw const FormatException('Backup artifact path is not manager-owned.');
     }
     final scopeName = requireEnumValue(requireString(map, 'scope'), const [
@@ -120,10 +165,12 @@ final class BackupRecord {
       nativeRoot: requireAbsolutePath(requireString(map, 'nativeRoot')),
       baseline: ArtifactBaseline.fromJson(map['baseline']),
       artifactPath: artifactPath,
-      retention: requireEnumValue(requireString(map, 'retention'), const [
-        'retained',
-        'cleaned',
-      ]),
+      retention: _backupRetentionFromWire(
+        requireEnumValue(requireString(map, 'retention'), const [
+          'retained',
+          'cleaned',
+        ]),
+      ).wireName,
       canonicalRecord: kind == ArtifactKind.skillCanonical
           ? InstallationRecord.fromJson(map['canonicalRecord'])
           : null,
@@ -148,9 +195,17 @@ final class BackupRecord {
   final String nativeRoot;
   final ArtifactBaseline baseline;
   final String artifactPath;
+
+  /// The persisted retention spelling. [retentionState] is the typed view;
+  /// this string remains source- and wire-compatible with existing callers.
   final String retention;
   final InstallationRecord? canonicalRecord;
   final List<BackupDerivedPrompt> derivedPrompts;
+
+  /// The typed view of [retention]. Parsing a manually constructed invalid
+  /// string is a format failure; documents decoded through [BackupRecord.fromJson]
+  /// have already been validated against the same wire values.
+  BackupRetention get retentionState => _backupRetentionFromWire(retention);
 
   Map<String, Object?> toJson() => <String, Object?>{
     'schemaVersion': kind == ArtifactKind.skillCanonical ? 2 : 1,
@@ -193,7 +248,7 @@ final class BackupRecord {
 /// copy and digest machinery stays engine-side per the lifecycle split spec,
 /// so the narrow seams the store cannot own are injected at construction:
 ///
-/// - [manifest] computes the independent baseline of one artifact path;
+/// - [computeBaseline] computes the independent baseline of one artifact path;
 /// - [copySource] copies one live artifact into the backup directory.
 ///
 /// Every write flows through the management-document primitives, so backup
@@ -202,7 +257,7 @@ final class BackupRecord {
 final class BackupStore {
   BackupStore({
     required this.io,
-    required this.manifest,
+    required this.computeBaseline,
     required this.copySource,
   }) : documents = ManagementDocuments(io);
 
@@ -210,7 +265,8 @@ final class BackupStore {
   final LifecycleIO io;
 
   /// Computes the independent artifact baseline for one backed-up path.
-  final ArtifactBaseline Function(String path, ArtifactKind kind) manifest;
+  final ArtifactBaseline Function(String path, ArtifactKind kind)
+  computeBaseline;
 
   /// Copies one live artifact into the backup directory.
   final String? Function(
@@ -234,20 +290,17 @@ final class BackupStore {
   ) {
     final backupId = ManagementDocuments.newId('bak');
     final directory = io.fs.path.join(state, 'backups', backupId);
-    final artifact = io.fs.path.join(directory, switch (record.kind) {
-      ArtifactKind.skillCopy || ArtifactKind.skillCanonical => 'artifact',
-      ArtifactKind.skillLink => 'artifact-link.json',
-      ArtifactKind.agentFile =>
-        'artifact${io.fs.path.extension(record.location)}',
-      ArtifactKind.promptTemplate => 'artifact.md',
-    });
+    final artifact = io.fs.path.join(
+      directory,
+      _backupArtifactFileName(record.kind, io.fs.path, () => record.location),
+    );
     documents.protectDirectory(directory);
     if (record.kind == ArtifactKind.skillLink) {
       documents.write(artifact, record.baseline.toJson());
     } else {
       copySource(record.location, artifact, record.kind);
     }
-    final actual = manifest(artifact, record.kind);
+    final actual = computeBaseline(artifact, record.kind);
     if (actual.digest != record.baseline.digest) {
       throw MambaException(
         'The independent backup did not match the owned baseline.',
@@ -263,7 +316,7 @@ final class BackupStore {
       }
       final promptArtifact = io.fs.path.join(directory, 'prompt-$index.md');
       io.copyFile(prompt.path, promptArtifact);
-      final promptActual = manifest(
+      final promptActual = computeBaseline(
         promptArtifact,
         ArtifactKind.promptTemplate,
       );
@@ -291,7 +344,7 @@ final class BackupStore {
       nativeRoot: record.nativeRoot,
       baseline: record.baseline,
       artifactPath: artifact,
-      retention: 'retained',
+      retention: BackupRetention.retained.wireName,
       canonicalRecord: record.kind == ArtifactKind.skillCanonical
           ? record
           : null,
@@ -301,11 +354,18 @@ final class BackupStore {
     return backup;
   }
 
+  /// Resolves `$state` from a manager-owned artifact path without exposing a
+  /// speculative general-purpose path API. The layout is fixed as
+  /// `$state/backups/<backup-id>/<artifact-name>`.
+  String _stateRootForArtifact(String artifactPath) {
+    final backupDirectory = io.fs.path.dirname(artifactPath);
+    final backupsDirectory = io.fs.path.dirname(backupDirectory);
+    return io.fs.path.dirname(backupsDirectory);
+  }
+
   /// Publishes the metadata document of one backup atomically.
   void writeBackup(BackupRecord backup) {
-    final state = io.fs.path.dirname(
-      io.fs.path.dirname(io.fs.path.dirname(backup.artifactPath)),
-    );
+    final state = _stateRootForArtifact(backup.artifactPath);
     documents.write(
       io.fs.path.join(state, 'backups', backup.backupId, 'backup.json'),
       backup.toJson(),
@@ -387,22 +447,22 @@ final class BackupStore {
   }
 
   /// Reports whether one backup verifies unchanged; verification failures
-  /// degrade to `unableToVerify` rather than throwing.
-  String backupIntegrity(BackupRecord backup) {
+  /// degrade to [BackupIntegrity.unableToVerify] rather than throwing.
+  BackupIntegrity backupIntegrity(BackupRecord backup) {
     try {
       verifyBackup(backup);
-      return 'unchanged';
+      return BackupIntegrity.unchanged;
     } on Exception {
-      return 'unableToVerify';
+      return BackupIntegrity.unableToVerify;
     }
   }
 
   /// Verifies one retained backup against its owned baseline.
   void verifyBackup(BackupRecord backup) {
-    if (backup.retention != 'retained') {
+    if (backup.retentionState != BackupRetention.retained) {
       throw MambaException('The backup is not retained.', exitCode: 4);
     }
-    if (manifest(backup.artifactPath, backup.kind).digest !=
+    if (computeBaseline(backup.artifactPath, backup.kind).digest !=
         backup.baseline.digest) {
       throw MambaException(
         'The retained backup is changed or ambiguous.',

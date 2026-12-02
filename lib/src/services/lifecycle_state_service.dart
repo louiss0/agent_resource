@@ -47,6 +47,8 @@ export '../lifecycle/lifecycle_models.dart'
     show
         LifecycleScope,
         ArtifactKind,
+        BaselineEntryType,
+        InstallationLifecycle,
         ModificationStatus,
         LifecycleResult,
         LifecycleCandidate,
@@ -59,8 +61,9 @@ export '../lifecycle/lifecycle_models.dart'
 
 // The backup persistence store lives in lib/src/lifecycle/; the facade
 // re-exports the backup record types it previously defined so consumers
-// compile unchanged.
-export '../lifecycle/backup_store.dart' show BackupRecord, BackupDerivedPrompt;
+// compile unchanged, plus the additive typed backup enums.
+export '../lifecycle/backup_store.dart'
+    show BackupRecord, BackupDerivedPrompt, BackupIntegrity, BackupRetention;
 
 // The lifecycle context and input compatibility types live in
 // lib/src/lifecycle/; the facade re-exports every type it previously defined
@@ -86,7 +89,6 @@ const maxSkillDepth = 32;
 const maxSkillFileBytes = 64 * 1024 * 1024;
 const maxSkillAggregateBytes = 256 * 1024 * 1024;
 final _coordinationZone = Object();
-
 
 /// Native validation and uniqueness supplied by the Skill and Agent slices.
 abstract interface class LifecycleResource {
@@ -127,7 +129,7 @@ interface class LifecycleStateService {
   // the facade.
   late final BackupStore _backupStore = BackupStore(
     io: io,
-    manifest: _manifest,
+    computeBaseline: _manifest,
     copySource: _copySource,
   );
 
@@ -276,16 +278,7 @@ interface class LifecycleStateService {
           );
         }
       }
-      final path = io.fs.path.join(state, 'installations.json');
-      final existing =
-          io.type(path, followLinks: false) == FileSystemEntityType.notFound
-          ? const <String, Object?>{}
-          : _object(_readManagementJson(path), 'installation ledger');
-      _writeManagementJson(path, <String, Object?>{
-        ...existing,
-        'schemaVersion': managementSchemaVersion,
-        'installations': [for (final record in updated) record.toJson()],
-      });
+      _ledgerStore.writeAll(state, updated, preserveUnknownKeys: true);
     }
   }
 
@@ -352,16 +345,7 @@ interface class LifecycleStateService {
         );
       }
     }
-    final path = io.fs.path.join(state, 'installations.json');
-    final existing =
-        io.type(path, followLinks: false) == FileSystemEntityType.notFound
-        ? const <String, Object?>{}
-        : _object(_readManagementJson(path), 'installation ledger');
-    _writeManagementJson(path, <String, Object?>{
-      ...existing,
-      'schemaVersion': managementSchemaVersion,
-      'installations': [for (final record in updated) record.toJson()],
-    });
+    _ledgerStore.writeAll(state, updated, preserveUnknownKeys: true);
   }
 
   /// Runs a coordinated operation under the lifecycle lock domain.
@@ -2389,13 +2373,11 @@ interface class LifecycleStateService {
         ]..sort(
           (left, right) => left.installationId.compareTo(right.installationId),
         );
-    _writeManagementJson(
-      io.fs.path.join(state, 'installations.json'),
-      <String, Object?>{
-        'schemaVersion': managementSchemaVersion,
-        'installations': [for (final record in restored) record.toJson()],
-      },
-    );
+    // This rollback intentionally writes the exact ledger document shape it
+    // wrote before the store split: unknown top-level keys are not preserved
+    // here. The store API makes that behavior explicit without revalidating
+    // or reordering the rows the coordinated recovery path already selected.
+    _ledgerStore.writeAll(state, restored, preserveUnknownKeys: false);
   }
 
   void _commitCoordinatedRecords(
@@ -3656,8 +3638,7 @@ interface class LifecycleStateService {
     String state,
     InstallationRecord record,
     String transactionId,
-  ) =>
-      _backupStore.createBackup(state, record, transactionId);
+  ) => _backupStore.createBackup(state, record, transactionId);
 
   void _writeBackup(BackupRecord backup) => _backupStore.writeBackup(backup);
 
@@ -3668,7 +3649,7 @@ interface class LifecycleStateService {
       _backupStore.backupById(state, id, kind);
 
   String _backupIntegrity(BackupRecord backup) =>
-      _backupStore.backupIntegrity(backup);
+      _backupStore.backupIntegrity(backup).wireName;
 
   void _verifyBackup(BackupRecord backup) => _backupStore.verifyBackup(backup);
 
@@ -4863,9 +4844,6 @@ interface class LifecycleStateService {
 
   Object? _readManagementJson(String path) => _managementDocuments.read(path);
 
-  void _writeManagementJson(String path, Object? value) =>
-      _managementDocuments.write(path, value);
-
   Future<T> _serialized<T>(
     LifecycleContext context,
     String location,
@@ -5104,8 +5082,7 @@ ArtifactKind _contentKind(ArtifactKind kind) => switch (kind) {
   _ => kind,
 };
 
-ArtifactKind _artifactKindFromWire(String value) =>
-    artifactKindFromWire(value);
+ArtifactKind _artifactKindFromWire(String value) => artifactKindFromWire(value);
 
 String _resourceLabel(ArtifactKind kind) =>
     kind == ArtifactKind.agentFile ? 'agent' : 'skill';
@@ -5124,15 +5101,10 @@ void _sameCandidate(LifecycleCandidate left, LifecycleCandidate right) {
 Map<String, Object?> _object(Object? value, String label) =>
     requireObject(value, label);
 
-List<Object?> _list(Object? value, String label) =>
-    requireList(value, label);
+List<Object?> _list(Object? value, String label) => requireList(value, label);
 
-String _string(Map<String, Object?> map, String key) =>
-    requireString(map, key);
+String _string(Map<String, Object?> map, String key) => requireString(map, key);
 
 List<String> _stringList(Object? value) => requireStringList(value);
 
 String _absolutePath(String value) => requireAbsolutePath(value);
-
-
-/// Duplicate-key, depth and node enforcing JSON parser for management data.
