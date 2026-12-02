@@ -609,17 +609,7 @@ extension CanonicalLifecycleOperations on LifecycleStateService {
   }
 
   List<_CanonicalChange> _canonicalPromptRemovals(InstallationRecord record) =>
-      [
-        for (final prompt in record.derivedPrompts)
-          _CanonicalChange(
-            location: prompt.path,
-            nativeRoot: io.fs.path.dirname(prompt.path),
-            kind: ArtifactKind.promptTemplate,
-            removeOld: true,
-            publishNew: false,
-            oldBaseline: prompt.baseline,
-          ),
-      ];
+      _transactionJournal.canonicalPromptRemovals(record);
 
   void _requireCanonicalPromptAuthority(
     LifecycleContext context,
@@ -722,93 +712,6 @@ extension CanonicalLifecycleOperations on LifecycleStateService {
       _verifyBaseline(exposure.path, exposure.baseline, ArtifactKind.skillLink);
     }
   }
-}
-
-final class _CanonicalChange {
-  const _CanonicalChange({
-    required this.location,
-    required this.nativeRoot,
-    required this.kind,
-    required this.removeOld,
-    required this.publishNew,
-    this.oldBaseline,
-    this.newBaseline,
-    this.stagedPath,
-    this.quarantinePath,
-  });
-
-  final String location;
-  final String nativeRoot;
-  final ArtifactKind kind;
-  final bool removeOld;
-  final bool publishNew;
-  final ArtifactBaseline? oldBaseline;
-  final ArtifactBaseline? newBaseline;
-  final String? stagedPath;
-  final String? quarantinePath;
-
-  _CanonicalChange withTransaction(String transactionId) => _CanonicalChange(
-    location: location,
-    nativeRoot: nativeRoot,
-    kind: kind,
-    removeOld: removeOld,
-    publishNew: publishNew,
-    oldBaseline: oldBaseline,
-    newBaseline: newBaseline,
-    stagedPath: publishNew
-        ? p.join(
-            p.dirname(nativeRoot),
-            '.agent-resource',
-            'staging',
-            transactionId,
-            '${sha256.convert(utf8.encode(location)).toString().substring(0, 16)}-${p.basename(location)}',
-          )
-        : null,
-    quarantinePath: removeOld
-        ? p.join(
-            p.dirname(nativeRoot),
-            '.agent-resource',
-            'quarantine',
-            transactionId,
-            '${sha256.convert(utf8.encode(location)).toString().substring(0, 16)}-${p.basename(location)}',
-          )
-        : null,
-  );
-
-  factory _CanonicalChange.fromJson(Object? value) {
-    final map = _object(value, 'canonical change');
-    return _CanonicalChange(
-      location: _absolutePath(_string(map, 'location')),
-      nativeRoot: _absolutePath(_string(map, 'nativeRoot')),
-      kind: _artifactKindFromWire(_string(map, 'artifactKind')),
-      removeOld: _bool(map, 'removeOld'),
-      publishNew: _bool(map, 'publishNew'),
-      oldBaseline: map['oldBaseline'] == null
-          ? null
-          : ArtifactBaseline.fromJson(map['oldBaseline']),
-      newBaseline: map['newBaseline'] == null
-          ? null
-          : ArtifactBaseline.fromJson(map['newBaseline']),
-      stagedPath: map['stagedPath'] == null
-          ? null
-          : _absolutePath(_string(map, 'stagedPath')),
-      quarantinePath: map['quarantinePath'] == null
-          ? null
-          : _absolutePath(_string(map, 'quarantinePath')),
-    );
-  }
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'location': location,
-    'nativeRoot': nativeRoot,
-    'artifactKind': kind.wireName,
-    'removeOld': removeOld,
-    'publishNew': publishNew,
-    if (oldBaseline != null) 'oldBaseline': oldBaseline!.toJson(),
-    if (newBaseline != null) 'newBaseline': newBaseline!.toJson(),
-    if (stagedPath != null) 'stagedPath': stagedPath,
-    if (quarantinePath != null) 'quarantinePath': quarantinePath,
-  };
 }
 
 List<_CanonicalChange> _canonicalChanges(
