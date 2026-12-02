@@ -454,20 +454,11 @@ final class RouteMigrationService {
             (left, right) =>
                 left.installationId.compareTo(right.installationId),
           );
-          final ledgerPath = paths.join(stateRoot, 'installations.json');
-          final existing =
-              io.type(ledgerPath, followLinks: false) ==
-                  FileSystemEntityType.notFound
-              ? const <String, Object?>{}
-              : _object(
-                  state._readManagementJson(ledgerPath),
-                  'installation ledger',
-                );
-          state._writeManagementJson(ledgerPath, <String, Object?>{
-            ...existing,
-            'schemaVersion': managementSchemaVersion,
-            'installations': [for (final record in records) record.toJson()],
-          });
+          state._ledgerStore.writeAll(
+            stateRoot,
+            records,
+            preserveUnknownKeys: true,
+          );
           committed = true;
         } on Object catch (error) {
           // The write may have landed before it reported failure. Compensate

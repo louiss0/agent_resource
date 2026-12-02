@@ -1,7 +1,11 @@
 import 'package:path/path.dart' as p;
 
+// Deliberate dependency seam: this file is inside the lifecycle record
+// model's transitive closure, so it cannot import LifecycleScope from the
+// lifecycle facade without closing a store -> service cycle. The narrower
+// scope module keeps the dependency direction lower than the lifecycle stores.
 import '../lifecycle/lifecycle_scope.dart';
-import '../services/acquisition_service.dart';
+import 'acquisition_model.dart';
 import 'installation_plan.dart';
 
 /// A consuming harness or the legacy shared storage destination.

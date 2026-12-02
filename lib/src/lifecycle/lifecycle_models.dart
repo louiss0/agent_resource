@@ -54,6 +54,44 @@ ArtifactKind artifactKindFromWire(String value) => switch (value) {
   _ => throw FormatException('Unsupported artifact kind: $value'),
 };
 
+/// The type of one baseline entry. Public model fields and persisted JSON
+/// retain their historical strings; these wire-valued enums are additive typed
+/// views for validation and new store code.
+enum BaselineEntryType {
+  file('file'),
+  directory('directory'),
+  link('link');
+
+  const BaselineEntryType(this.wireName);
+
+  final String wireName;
+}
+
+/// The lifecycle state of one installation row. The public string field and
+/// persisted JSON are the compatibility boundary; this enum is the typed view.
+enum InstallationLifecycle {
+  live('live'),
+  removed('removed');
+
+  const InstallationLifecycle(this.wireName);
+
+  final String wireName;
+}
+
+BaselineEntryType _baselineEntryTypeFromWire(String value) =>
+    BaselineEntryType.values.firstWhere(
+      (type) => type.wireName == value,
+      orElse: () =>
+          throw FormatException('Unsupported baseline entry type: $value'),
+    );
+
+InstallationLifecycle _installationLifecycleFromWire(String value) =>
+    InstallationLifecycle.values.firstWhere(
+      (state) => state.wireName == value,
+      orElse: () =>
+          throw FormatException('Unsupported installation lifecycle: $value'),
+    );
+
 /// The outcome of one lifecycle command, rendered either as a json envelope
 /// or as terminal text.
 final class LifecycleResult {
@@ -86,9 +124,7 @@ final class LifecycleResult {
             buffer.writeln('$indent${entry.key}:');
             render(entry.value, '$indent  ');
           } else {
-            buffer.writeln(
-              '$indent${entry.key}: ${terminalSafe(entry.value)}',
-            );
+            buffer.writeln('$indent${entry.key}: ${terminalSafe(entry.value)}');
           }
         }
       } else if (value is List) {
@@ -148,11 +184,13 @@ final class BaselineEntry {
     final map = requireObject(value, 'baseline entry');
     final entry = BaselineEntry(
       path: requireRelativePath(requireString(map, 'path')),
-      type: requireEnumValue(requireString(map, 'type'), const [
-        'file',
-        'directory',
-        'link',
-      ]),
+      type: _baselineEntryTypeFromWire(
+        requireEnumValue(requireString(map, 'type'), const [
+          'file',
+          'directory',
+          'link',
+        ]),
+      ).wireName,
       length: requireNonNegativeInteger(map, 'length'),
       sha256: requireDigest(map['sha256']),
       executable: requireBool(map, 'executable'),
@@ -163,7 +201,7 @@ final class BaselineEntry {
           ? null
           : requireAbsolutePath(requireString(map, 'originalParent')),
     );
-    if (entry.type == 'link') {
+    if (entry.entryType == BaselineEntryType.link) {
       if (entry.path != '.' ||
           entry.length != 0 ||
           entry.sha256 != null ||
@@ -189,6 +227,10 @@ final class BaselineEntry {
   final String? target;
   final String? nativeKind;
   final String? originalParent;
+
+  /// The typed view of [type]. The string field remains the compatibility
+  /// boundary for existing callers and persisted baseline documents.
+  BaselineEntryType get entryType => _baselineEntryTypeFromWire(type);
 
   Map<String, Object?> toJson() => <String, Object?>{
     'path': path,
@@ -367,10 +409,12 @@ final class InstallationRecord {
       validatedProfiles: requireStringList(map['validatedProfiles']),
       knownConsumers: requireStringList(map['knownConsumers']),
       baseline: ArtifactBaseline.fromJson(map['baseline']),
-      lifecycle: requireEnumValue(requireString(map, 'lifecycle'), const [
-        'live',
-        'removed',
-      ]),
+      lifecycle: _installationLifecycleFromWire(
+        requireEnumValue(requireString(map, 'lifecycle'), const [
+          'live',
+          'removed',
+        ]),
+      ).wireName,
       origin: requireObject(map['origin'], 'origin'),
       backupIds: [
         for (final id in requireStringList(map['backupIds']))
@@ -408,6 +452,9 @@ final class InstallationRecord {
   final List<String> validatedProfiles;
   final List<String> knownConsumers;
   final ArtifactBaseline baseline;
+
+  /// The persisted lifecycle spelling. [lifecycleState] is the typed view;
+  /// this string remains source- and wire-compatible with existing callers.
   final String lifecycle;
   final Map<String, Object?> origin;
   final List<String> backupIds;
@@ -415,6 +462,12 @@ final class InstallationRecord {
   final List<ExposureRecord> exposures;
   final List<DerivedPromptRecord> derivedPrompts;
   final InstallationRoute? installationRoute;
+
+  /// The typed view of [lifecycle]. Documents decoded through
+  /// [InstallationRecord.fromJson] have already been validated against the
+  /// same wire values.
+  InstallationLifecycle get lifecycleState =>
+      _installationLifecycleFromWire(lifecycle);
 
   InstallationRecord copyWith({
     ArtifactKind? kind,
