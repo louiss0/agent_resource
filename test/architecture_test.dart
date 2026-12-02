@@ -53,6 +53,31 @@ void main() {
       );
     });
 
+    test('transaction journal never imports the facade, services, or conversion', () {
+      final source = File('lib/src/lifecycle/transaction_journal.dart')
+          .readAsStringSync();
+      final offenders = <String>[];
+      for (final line in source.split('\n')) {
+        final trimmed = line.trim();
+        if (!trimmed.startsWith('import ')) continue;
+        if (trimmed.contains('lifecycle_state_service.dart') ||
+            trimmed.contains('/services/') ||
+            trimmed.contains('/conversion/') ||
+            trimmed.contains('backup_store') ||
+            trimmed.contains('ledger_store')) {
+          offenders.add(trimmed);
+        }
+      }
+      expect(
+        offenders,
+        isEmpty,
+        reason:
+            'the transaction journal is a lower layer; cross-route evidence '
+            'decoding is injected instead of importing the conversion layer '
+            'or the lifecycle facade',
+      );
+    });
+
     test('shared bounded JSON parsing has no duplicate implementations', () {
       final offenders = <String>[];
       for (final entity in Directory(
