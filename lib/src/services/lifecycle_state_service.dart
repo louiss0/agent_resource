@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:file/file.dart' as fslib;
@@ -10,7 +9,7 @@ import 'package:mamba/mamba.dart';
 import 'package:path/path.dart' as p;
 
 import '../conversion/conversion_evidence.dart';
-import '../shared/bounded_json.dart';
+import '../lifecycle/management_documents.dart';
 import '../conversion/derived_prompt.dart';
 import '../conversion/route_journal_evidence.dart';
 import '../conversion/conversion_restore_evidence.dart';
@@ -21,15 +20,23 @@ import '../authoring/authoring_transaction.dart';
 import '../installation/installation_plan.dart';
 import '../installation/installation_route.dart';
 import '../skill_files.dart';
-import 'native_link_service.dart';
 import 'configuration_publication_service.dart';
 import 'route_recovery_service.dart';
 import 'skill_lifecycle_service.dart';
 
+// The management-document primitives live in lib/src/lifecycle/; the
+// facade re-exports the seam type and the caps consumers already import.
+export '../lifecycle/management_documents.dart'
+    show
+        LifecycleIO,
+        managementSchemaVersion,
+        maxManagementDocumentBytes,
+        maxManagementDepth,
+        maxManagementNodes,
+        maxManagementAggregateBytes;
+
 part 'lifecycle_canonical.dart';
 part 'route_migration_service.dart';
-
-const managementSchemaVersion = 1;
 
 /// The private directories a state root may hold beside its ledger.
 const Set<String> _privateStateDirectories = <String>{
@@ -52,32 +59,11 @@ const Set<String> _privateStateDirectories = <String>{
   // holds instruction text, not an installation ledger.
   'context-templates',
 };
-const maxManagementDocumentBytes = 8 * 1024 * 1024;
-const maxManagementDepth = 32;
-const maxManagementNodes = 100000;
 const maxSkillEntries = 10000;
 const maxSkillDepth = 32;
 const maxSkillFileBytes = 64 * 1024 * 1024;
 const maxSkillAggregateBytes = 256 * 1024 * 1024;
-const maxManagementAggregateBytes = 64 * 1024 * 1024;
-final _metadataBudgetZone = Object();
 final _coordinationZone = Object();
-
-final class _MetadataBudget {
-  var bytes = 0;
-}
-
-void _chargeManagementBytes(int count, Zone? zone) {
-  final budget = zone?[_metadataBudgetZone];
-  if (budget is! _MetadataBudget) return;
-  budget.bytes += count;
-  if (budget.bytes > maxManagementAggregateBytes) {
-    throw MambaException(
-      'Management metadata exceeds the 64 MiB per-transaction budget.',
-      exitCode: 3,
-    );
-  }
-}
 
 enum LifecycleScope { project, user, all }
 
@@ -1178,101 +1164,20 @@ final class InstallationRecord {
   };
 }
 
-/// Narrow filesystem seam used by deterministic failure tests. The default
-/// implementation performs only local filesystem operations.
-class LifecycleIO {
-  const new({this.fs = const local.LocalFileSystem()});
-
-  final fslib.FileSystem fs;
-
-  void before(String operation, String path) {}
-
-  FileSystemEntityType type(String path, {required bool followLinks}) =>
-      fs.typeSync(path, followLinks: followLinks);
-
-  List<FileSystemEntity> list(String path) =>
-      fs.directory(path).listSync(followLinks: false);
-
-  List<int> read(String path, int maxBytes) {
-    before('read', path);
-    final file = fs.file(path).openSync();
-    try {
-      return file.readSync(maxBytes + 1);
-    } finally {
-      file.closeSync();
-    }
-  }
-
-  void createDirectory(String path) {
-    before('createDirectory', path);
-    fs.directory(path).createSync(recursive: true);
-  }
-
-  void copyFile(String source, String destination) {
-    before('copy', source);
-    fs.file(source).copySync(destination);
-  }
-
-  void rename(String source, String destination) {
-    before('rename', source);
-    final type = this.type(source, followLinks: false);
-    switch (type) {
-      case FileSystemEntityType.file:
-        fs.file(source).renameSync(destination);
-      case FileSystemEntityType.directory:
-        fs.directory(source).renameSync(destination);
-      case FileSystemEntityType.link:
-        fs.link(source).renameSync(destination);
-      default:
-        throw FileSystemException('Cannot rename unsupported entry', source);
-    }
-  }
-
-  void delete(String path) {
-    before('delete', path);
-    final type = this.type(path, followLinks: false);
-    switch (type) {
-      case FileSystemEntityType.file:
-        fs.file(path).deleteSync();
-      case FileSystemEntityType.directory:
-        fs.directory(path).deleteSync(recursive: true);
-      case FileSystemEntityType.link:
-        fs.link(path).deleteSync();
-      default:
-        throw FileSystemException('Cannot delete unsupported entry', path);
-    }
-  }
-
-  void deleteEmptyDirectory(String path) {
-    before('deleteEmptyDirectory', path);
-    fs.directory(path).deleteSync();
-  }
-
-  void write(String path, List<int> bytes) {
-    before('write', path);
-    fs.file(path).writeAsBytesSync(bytes, flush: true);
-  }
-
-  String linkKind(String path) => const NativeLinkService().inspectKind(path);
-
-  String readLink(String path) => const NativeLinkService().readTarget(path);
-
-  void createLink(String path, String target) {
-    before('createLink', path);
-    const NativeLinkService().createDirectoryLink(path, target);
-  }
-}
-
 interface class LifecycleStateService {
   LifecycleStateService({this.io = const LifecycleIO()});
 
   final LifecycleIO io;
 
+  // The management-document primitives, wired from the same IO seam.
+  late final ManagementDocuments _managementDocuments = ManagementDocuments(io);
+
   /// A new installation identifier.
   String newInstallationId() => _newId('ins');
 
   /// Makes one management directory private.
-  void protectDirectory(String path) => _makePrivate(path);
+  void protectDirectory(String path) =>
+      _managementDocuments.protectDirectory(path);
 
   /// Writes one protected management document.
   ///
@@ -1280,16 +1185,8 @@ interface class LifecycleStateService {
   /// seam. Conversion phase changes replace the same document, so this method
   /// deliberately does not depend on platform-specific rename-overwrite
   /// behavior.
-  void writeProtectedDocument(String path, List<int> bytes) {
-    if (bytes.length > maxManagementDocumentBytes) {
-      throw MambaException('Management update exceeds 8 MiB.', exitCode: 3);
-    }
-    _chargeManagementBytes(bytes.length, Zone.current);
-    final directory = io.fs.path.dirname(path);
-    io.createDirectory(directory);
-    _makePrivate(directory);
-    io.write(path, bytes);
-  }
+  void writeProtectedDocument(String path, List<int> bytes) =>
+      _managementDocuments.writeProtectedDocument(path, bytes);
 
   /// Applies one coordinated ownership transition.
   ///
@@ -1565,7 +1462,6 @@ interface class LifecycleStateService {
   }
 
   static final _inProcessLocks = <String, Future<void>>{};
-  static final _random = Random.secure();
 
   /// Ensures the native installation ledger exists alongside other management
   /// artifacts, such as parent-unit records created earlier in the same scope.
@@ -3274,7 +3170,7 @@ interface class LifecycleStateService {
             '${left['transactionId']}'.compareTo('${right['transactionId']}'),
       );
       return result;
-    }, zoneValues: <Object, Object?>{_metadataBudgetZone: _MetadataBudget()});
+    }, zoneValues: <Object, Object?>{metadataBudgetZone: MetadataBudget()});
   }
 
   Map<String, Object?> _transactionById(
@@ -5337,7 +5233,7 @@ interface class LifecycleStateService {
       }
       result.sort((left, right) => left.backupId.compareTo(right.backupId));
       return result;
-    }, zoneValues: <Object, Object?>{_metadataBudgetZone: _MetadataBudget()});
+    }, zoneValues: <Object, Object?>{metadataBudgetZone: MetadataBudget()});
   }
 
   BackupRecord _backupById(String state, String id, ArtifactKind kind) {
@@ -5927,7 +5823,7 @@ interface class LifecycleStateService {
       throw const FormatException('Missing inverse restore evidence.');
     }
     final bytes = io.read(path, maxConversionRestoreEvidenceBytes);
-    _chargeManagementBytes(bytes.length, Zone.current);
+    chargeManagementBytes(bytes.length, Zone.current);
     final ConversionRestoreEvidence evidence;
     try {
       evidence = ConversionRestoreEvidence.decode(utf8.decode(bytes));
@@ -5950,7 +5846,7 @@ interface class LifecycleStateService {
       throw const FormatException('Missing conversion participant evidence.');
     }
     final bytes = io.read(path, maxConversionEvidenceBytes);
-    _chargeManagementBytes(bytes.length, Zone.current);
+    chargeManagementBytes(bytes.length, Zone.current);
     final evidence = ConversionEvidence.decode(utf8.decode(bytes));
     if (io.fs.path.basename(path) != '${evidence.transactionId}.json') {
       throw const FormatException('Conversion evidence identity mismatch.');
@@ -6759,39 +6655,10 @@ interface class LifecycleStateService {
     _writeManagementJson(path, value);
   }
 
-  Object? _readManagementJson(String path) {
-    final bytes = io.read(path, maxManagementDocumentBytes);
-    _chargeManagementBytes(bytes.length, Zone.current);
-    if (bytes.length > maxManagementDocumentBytes) {
-      throw MambaException(
-        'Management document exceeds 8 MiB: $path',
-        exitCode: 3,
-      );
-    }
-    try {
-      return BoundedJsonParser(utf8.decode(bytes, allowMalformed: false))
-          .parse();
-    } on FormatException catch (error) {
-      throw MambaException(
-        'Invalid management document $path: ${error.message}',
-        exitCode: 4,
-      );
-    }
-  }
+  Object? _readManagementJson(String path) => _managementDocuments.read(path);
 
-  void _writeManagementJson(String path, Object? value) {
-    final bytes = utf8.encode(jsonEncode(value));
-    _chargeManagementBytes(bytes.length, Zone.current);
-    if (bytes.length > maxManagementDocumentBytes) {
-      throw MambaException('Management update exceeds 8 MiB.', exitCode: 3);
-    }
-    io.createDirectory(io.fs.path.dirname(path));
-    _makePrivate(io.fs.path.dirname(path));
-    final temporary = '$path.${_newId('tmp')}.tmp';
-    _requireAbsent(temporary);
-    io.write(temporary, bytes);
-    io.rename(temporary, path);
-  }
+  void _writeManagementJson(String path, Object? value) =>
+      _managementDocuments.write(path, value);
 
   Future<T> _serialized<T>(
     LifecycleContext context,
@@ -6846,7 +6713,7 @@ interface class LifecycleStateService {
       return await runZoned(
         guarded,
         zoneValues: <Object, Object?>{
-          _metadataBudgetZone: _MetadataBudget(),
+          metadataBudgetZone: MetadataBudget(),
           _coordinationZone: keys,
         },
       );
@@ -6934,11 +6801,7 @@ interface class LifecycleStateService {
     }
   }
 
-  void _requireAbsent(String path) {
-    if (io.type(path, followLinks: false) != FileSystemEntityType.notFound) {
-      throw MambaException('The destination is occupied: $path', exitCode: 4);
-    }
-  }
+  void _requireAbsent(String path) => _managementDocuments.requireAbsent(path);
 
   void _requireApproval(LifecycleContext context, String operation) {
     if (!context.approved) {
@@ -7012,67 +6875,7 @@ interface class LifecycleStateService {
     return path;
   }
 
-  void _makePrivate(String path) {
-    if (io.type(path, followLinks: false) == FileSystemEntityType.notFound) {
-      io.createDirectory(path);
-    }
-    if (io.type(path, followLinks: false) != FileSystemEntityType.directory) {
-      throw MambaException(
-        'Private storage is not a directory: $path',
-        exitCode: 4,
-      );
-    }
-    if (io.fs is! local.LocalFileSystem) return;
-    if (Platform.isWindows) {
-      final username = Platform.environment['USERNAME'];
-      if (username == null || username.trim().isEmpty) {
-        throw MambaException(
-          'Cannot verify the Windows owner for private management storage.',
-          exitCode: 4,
-        );
-      }
-      final restricted = Process.runSync('icacls', [
-        path,
-        '/inheritance:r',
-        '/grant:r',
-        '$username:(OI)(CI)F',
-        'SYSTEM:(OI)(CI)F',
-        'Administrators:(OI)(CI)F',
-      ]);
-      if (restricted.exitCode != 0) {
-        throw MambaException(
-          'Could not restrict Windows management storage ACLs: $path',
-          exitCode: 4,
-        );
-      }
-      final verification = Process.runSync('icacls', [path]);
-      final acl = '${verification.stdout}'.toLowerCase();
-      final broadGrants = ['everyone', 'authenticated users', 'builtin\\users'];
-      if (verification.exitCode != 0 ||
-          !acl.contains(username.toLowerCase()) ||
-          broadGrants.any(acl.contains)) {
-        throw MambaException(
-          'Windows management storage privacy could not be verified: $path',
-          exitCode: 4,
-        );
-      }
-      return;
-    }
-    final result = Process.runSync('chmod', ['700', path]);
-    if (result.exitCode != 0) {
-      throw MambaException(
-        'Could not make management storage private: $path',
-        exitCode: 4,
-      );
-    }
-    final mode = FileStat.statSync(path).mode;
-    if (mode & 0x3F != 0) {
-      throw MambaException(
-        'Management storage is not private: $path',
-        exitCode: 4,
-      );
-    }
-  }
+  void _makePrivate(String path) => _managementDocuments.protectDirectory(path);
 
   void _removeIfPresent(String path) {
     if (io.type(path, followLinks: false) != FileSystemEntityType.notFound) {
@@ -7080,10 +6883,7 @@ interface class LifecycleStateService {
     }
   }
 
-  static String _newId(String prefix) {
-    final bytes = List<int>.generate(16, (_) => _random.nextInt(256));
-    return '${prefix}_${bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join()}';
-  }
+  static String _newId(String prefix) => ManagementDocuments.newId(prefix);
 }
 
 final class _InstallPreparation {
