@@ -32,6 +32,27 @@ void main() {
       );
     });
 
+    test('ledger store never imports the facade or service layer', () {
+      final source = File('lib/src/lifecycle/ledger_store.dart')
+          .readAsStringSync();
+      final offenders = <String>[];
+      for (final line in source.split('\n')) {
+        final trimmed = line.trim();
+        if (!trimmed.startsWith('import ')) continue;
+        if (trimmed.contains('lifecycle_state_service.dart') ||
+            trimmed.contains('/services/')) {
+          offenders.add(trimmed);
+        }
+      }
+      expect(
+        offenders,
+        isEmpty,
+        reason:
+            'the ledger store is a lower layer; cross-scope context resolution '
+            'is injected instead of importing the lifecycle facade',
+      );
+    });
+
     test('shared bounded JSON parsing has no duplicate implementations', () {
       final offenders = <String>[];
       for (final entity in Directory(
