@@ -9,6 +9,7 @@ import 'package:mamba/mamba.dart';
 import 'package:path/path.dart' as p;
 
 import '../conversion/conversion_evidence.dart';
+import '../lifecycle/ledger_store.dart';
 import '../lifecycle/management_documents.dart';
 import '../lifecycle/lifecycle_models.dart';
 import '../lifecycle/lifecycle_validation.dart';
@@ -57,27 +58,6 @@ export '../lifecycle/lifecycle_models.dart'
 part 'lifecycle_canonical.dart';
 part 'route_migration_service.dart';
 
-/// The private directories a state root may hold beside its ledger.
-const Set<String> _privateStateDirectories = <String>{
-  'coordination',
-  'conversions',
-  'conversion-participants',
-  // The private storage of the completed conversion inverse restore. It is
-  // evidence of an inverse restore, not an installation ledger.
-  conversionRestoreDirectoryName,
-  // The private storage of the ordinary authoring authority. It is evidence
-  // of an authoring act, not an installation ledger.
-  authoringTransactionDirectoryName,
-  authoringRecoveryDirectoryName,
-  authoringStagingDirectoryName,
-  // The protected storage of the retained instruction drafts. It holds
-  // private instruction text, not an installation ledger.
-  'instruction-drafts',
-  'authoring-receipts',
-  // The harness-neutral, user-scope storage of named context templates. It
-  // holds instruction text, not an installation ledger.
-  'context-templates',
-};
 const maxSkillEntries = 10000;
 const maxSkillDepth = 32;
 const maxSkillFileBytes = 64 * 1024 * 1024;
@@ -746,8 +726,10 @@ interface class LifecycleStateService {
 
   final LifecycleIO io;
 
-  // The management-document primitives, wired from the same IO seam.
+  // The management-document and ledger persistence modules, wired from the
+  // same IO seam while the facade retains every existing method signature.
   late final ManagementDocuments _managementDocuments = ManagementDocuments(io);
+  late final LedgerStore _ledgerStore = LedgerStore(io);
 
   /// A new installation identifier.
   String newInstallationId() => _newId('ins');
@@ -3986,18 +3968,8 @@ interface class LifecycleStateService {
     return 'committed';
   }
 
-  void _deleteRecord(String state, String installationId) {
-    final records = _readRecords(state)
-        .where((record) => record.installationId != installationId)
-        .toList();
-    _writeManagementJson(
-      io.fs.path.join(state, 'installations.json'),
-      <String, Object?>{
-        'schemaVersion': 1,
-        'installations': [for (final record in records) record.toJson()],
-      },
-    );
-  }
+  void _deleteRecord(String state, String installationId) =>
+      _ledgerStore.delete(state, installationId);
 
   Future<LifecycleResult> restore({
     required LifecycleResource resource,
@@ -6029,201 +6001,35 @@ interface class LifecycleStateService {
     }
   }
 
-  void _ensureLedger(String state) {
-    final path = io.fs.path.join(state, 'installations.json');
-    if (io.type(path, followLinks: false) != FileSystemEntityType.notFound) {
-      _readRecords(state);
-      return;
-    }
-    if (io.type(state, followLinks: false) != FileSystemEntityType.notFound) {
-      final unexpected = io
-          .list(state)
-          .where(
-            (entry) => !_privateStateDirectories.contains(
-              io.fs.path.basename(entry.path),
-            ),
-          );
-      if (unexpected.isNotEmpty) {
-        throw MambaException(
-          'Installation ownership evidence is missing from non-empty state: $path',
-          exitCode: 4,
-        );
-      }
-    }
-    _writeManagementJson(path, <String, Object?>{
-      'schemaVersion': 1,
-      'installations': const <Object?>[],
-    });
-  }
+  void _ensureLedger(String state) => _ledgerStore.ensure(state);
 
-  List<InstallationRecord> _readRecords(String state) {
-    final path = io.fs.path.join(state, 'installations.json');
-    if (io.type(path, followLinks: false) == FileSystemEntityType.notFound) {
-      if (io.type(state, followLinks: false) == FileSystemEntityType.notFound) {
-        return <InstallationRecord>[];
-      }
-      final unexpected = io
-          .list(state)
-          .where(
-            (entry) => !_privateStateDirectories.contains(
-              io.fs.path.basename(entry.path),
-            ),
-          );
-      if (unexpected.isEmpty) return <InstallationRecord>[];
-      throw MambaException(
-        'Installation ownership evidence is missing: $path',
-        exitCode: 4,
-      );
-    }
-    final Object? document;
-    final Map<String, Object?> map;
-    try {
-      document = _readManagementJson(path);
-      map = _object(document, 'installation ledger');
-    } on FormatException catch (error) {
-      throw MambaException(
-        'Invalid installation ledger $path: ${error.message}',
-        exitCode: 4,
-      );
-    }
-    if (map['schemaVersion'] != managementSchemaVersion) {
-      throw MambaException(
-        'Unsupported installation ledger schema: $path. Use a compatible '
-        'previous Agent Resource CLI to recover or remove this state; it was '
-        'not modified.',
-        exitCode: 4,
-      );
-    }
-    final List<InstallationRecord> records;
-    try {
-      records = [
-        for (final value in _list(map['installations'], 'installations'))
-          InstallationRecord.fromJson(value),
-      ];
-    } on FormatException catch (error) {
-      throw MambaException(
-        'Invalid installation record in $path: ${error.message}',
-        exitCode: 4,
-      );
-    }
-    final ids = <String>{};
-    final locations = <String>{};
-    for (final record in records) {
-      if (!ids.add(record.installationId)) {
-        throw MambaException(
-          'Duplicate installation identity in $path.',
-          exitCode: 4,
-        );
-      }
-      if (record.lifecycle == 'live' &&
-          !locations.add(_pathKey(record.location))) {
-        throw MambaException(
-          'Overlapping installation authority in $path.',
-          exitCode: 4,
-        );
-      }
-    }
-    return records;
-  }
+  List<InstallationRecord> _readRecords(String state) =>
+      _ledgerStore.read(state);
 
-  void _refuseCrossScopeOwnership(LifecycleContext context, String location) {
-    for (final scope in const [LifecycleScope.project, LifecycleScope.user]) {
-      if (scope == context.scope) continue;
-      final String otherState;
-      try {
-        otherState = context.stateRoot(scope);
-      } on MambaException {
-        continue;
-      }
-      final ledger = io.fs.path.join(otherState, 'installations.json');
-      if (io.type(ledger, followLinks: false) ==
-          FileSystemEntityType.notFound) {
-        final stateType = io.type(otherState, followLinks: false);
-        final lockOnly =
-            stateType != FileSystemEntityType.notFound &&
-            io
-                .list(otherState)
-                .every(
-                  (entry) => io.fs.path.basename(entry.path) == 'coordination',
-                );
-        if (stateType == FileSystemEntityType.notFound || lockOnly) {
-          continue;
-        }
-      }
-      final other = _findRecord(otherState, location: location);
-      if (other != null && other.lifecycle == 'live') {
-        throw MambaException(
-          'Another scope already owns this physical installation; authority is ambiguous.',
-          exitCode: 4,
-        );
-      }
-    }
-  }
+  void _refuseCrossScopeOwnership(LifecycleContext context, String location) =>
+      _ledgerStore.refuseCrossScopeOwnership(
+        location,
+        currentScope: context.scope,
+        stateRoot: (scope) => context.stateRoot(scope),
+      );
 
   InstallationRecord? _findRecord(
     String state, {
     String? installationId,
     String? location,
     bool liveOnly = false,
-  }) {
-    final matches = _readRecords(state).where(
-      (record) =>
-          (installationId == null || record.installationId == installationId) &&
-          (location == null || io.fs.path.equals(record.location, location)) &&
-          (!liveOnly || record.lifecycle == 'live'),
-    );
-    if (matches.length > 1) {
-      throw MambaException(
-        'Ambiguous managed installation records.',
-        exitCode: 4,
-      );
-    }
-    return matches.isEmpty ? null : matches.single;
-  }
+  }) => _ledgerStore.find(
+    state,
+    installationId: installationId,
+    location: location,
+    liveOnly: liveOnly,
+  );
 
   void _commitRecords(
     String state,
     List<InstallationRecord> upsert,
     Map<String, Object?> transaction,
-  ) {
-    final records = _readRecords(state).toList();
-    for (final record in upsert) {
-      final index = records.indexWhere(
-        (current) => current.installationId == record.installationId,
-      );
-      final conflictingAuthority = records.any(
-        (current) =>
-            current.installationId != record.installationId &&
-            current.lifecycle == 'live' &&
-            record.lifecycle == 'live' &&
-            io.fs.path.equals(current.location, record.location),
-      );
-      if (conflictingAuthority) {
-        throw MambaException(
-          'A different managed installation already owns ${record.location}.',
-          exitCode: 4,
-        );
-      }
-      if (index < 0) {
-        records.add(record);
-      } else {
-        records[index] = record;
-      }
-    }
-    records.sort(
-      (left, right) => left.installationId.compareTo(right.installationId),
-    );
-    final path = io.fs.path.join(state, 'installations.json');
-    final existing =
-        io.type(path, followLinks: false) == FileSystemEntityType.notFound
-        ? const <String, Object?>{}
-        : _object(_readManagementJson(path), 'installation ledger');
-    _writeManagementJson(path, <String, Object?>{
-      ...existing,
-      'schemaVersion': 1,
-      'installations': [for (final record in records) record.toJson()],
-    });
-  }
+  ) => _ledgerStore.commit(state, upsert);
 
   Map<String, Object?> _readTransaction(String path) =>
       _object(_readManagementJson(path), 'transaction');
@@ -6489,8 +6295,7 @@ ArtifactKind _artifactKindFromWire(String value) =>
 String _resourceLabel(ArtifactKind kind) =>
     kind == ArtifactKind.agentFile ? 'agent' : 'skill';
 
-String _pathKey(String path) =>
-    Platform.isWindows ? p.normalize(path).toLowerCase() : p.normalize(path);
+String _pathKey(String path) => pathKey(path);
 
 void _sameCandidate(LifecycleCandidate left, LifecycleCandidate right) {
   if (left.name != right.name || left.nativeForm != right.nativeForm) {
