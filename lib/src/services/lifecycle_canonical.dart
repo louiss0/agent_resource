@@ -344,10 +344,9 @@ extension CanonicalLifecycleOperations on LifecycleStateService {
         ],
       );
       final transactionId = LifecycleStateService._newId('trx');
-      final transactionPath = p.join(
+      final transactionPath = _transactionJournal.transactionPath(
         state,
-        'transactions',
-        '$transactionId.json',
+        transactionId,
       );
       final preparedChanges = changes
           .map((change) => change.withTransaction(transactionId))
@@ -662,8 +661,7 @@ extension CanonicalLifecycleOperations on LifecycleStateService {
       io.createDirectory(p.dirname(change.quarantinePath!));
       io.rename(change.location, change.quarantinePath!);
       completed.add('$index-remove');
-      _writeTransaction(transactionPath, <String, Object?>{
-        ..._readTransaction(transactionPath),
+      _updateTransaction(transactionPath, <String, Object?>{
         'completedActions': completed,
         'phase': change.publishNew ? 'quarantined' : 'published',
       });
@@ -674,8 +672,7 @@ extension CanonicalLifecycleOperations on LifecycleStateService {
       _requireAbsent(change.location);
       io.rename(change.stagedPath!, change.location);
       completed.add('$index-publish');
-      _writeTransaction(transactionPath, <String, Object?>{
-        ..._readTransaction(transactionPath),
+      _updateTransaction(transactionPath, <String, Object?>{
         'completedActions': completed,
         'phase': 'published',
       });

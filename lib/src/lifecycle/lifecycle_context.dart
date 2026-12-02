@@ -66,6 +66,12 @@ final class LifecycleRootOverrides {
 /// Captured process and request context. No environment lookup is deferred
 /// until after a command has begun an operation.
 final class LifecycleOptions {
+  // The eight root fields intentionally mirror LifecycleRootOverrides here:
+  // existing callers construct const LifecycleOptions values with individual
+  // root parameters, and Dart const-initializer rules do not permit those
+  // parameters to be repackaged into one stored LifecycleRootOverrides object.
+  // Scope-specific root resolution is centralized below so the compatibility
+  // fields are a thin input boundary rather than repeated policy.
   const new({
     required this.processWorkingDirectory,
     this.environment = const <String, String>{},
@@ -360,17 +366,25 @@ final class LifecycleContext implements HarnessUserRoots {
     );
   }
 
-  String claudeSkillsRoot() => scope == LifecycleScope.project
-      ? fs.path.join(projectRoot, '.claude', 'skills')
-      : fs.path.join(claudeConfigRoot(), 'skills');
+  String _scopedNativeResourceRoot(
+    String projectHarnessDirectory,
+    String Function() userHarnessRoot,
+    String resourceDirectory,
+  ) => scope == LifecycleScope.project
+      ? fs.path.join(projectRoot, projectHarnessDirectory, resourceDirectory)
+      : fs.path.join(userHarnessRoot(), resourceDirectory);
 
-  String codexSkillsRoot() => scope == LifecycleScope.project
-      ? fs.path.join(projectRoot, '.codex', 'skills')
-      : fs.path.join(codexRoot(), 'skills');
+  String claudeSkillsRoot() =>
+      _scopedNativeResourceRoot('.claude', claudeConfigRoot, 'skills');
 
-  String sharedSkillsRoot() => scope == LifecycleScope.project
-      ? fs.path.join(projectRoot, '.agents', 'skills')
-      : fs.path.join(requireHome(), '.agents', 'skills');
+  String codexSkillsRoot() =>
+      _scopedNativeResourceRoot('.codex', codexRoot, 'skills');
+
+  String sharedSkillsRoot() => _scopedNativeResourceRoot(
+    '.agents',
+    () => fs.path.join(requireHome(), '.agents'),
+    'skills',
+  );
 
   String claudeAgentsRoot([String? boundary]) =>
       fs.path.join(boundary ?? projectRoot, '.claude', 'agents');
@@ -378,13 +392,11 @@ final class LifecycleContext implements HarnessUserRoots {
   String codexAgentsRoot([String? boundary]) =>
       fs.path.join(boundary ?? projectRoot, '.codex', 'agents');
 
-  String piAgentsRoot() => scope == LifecycleScope.project
-      ? fs.path.join(projectRoot, '.pi', 'agents')
-      : fs.path.join(piAgentRoot(), 'agents');
+  String piAgentsRoot() =>
+      _scopedNativeResourceRoot('.pi', piAgentRoot, 'agents');
 
-  String piSkillsRoot() => scope == LifecycleScope.project
-      ? fs.path.join(projectRoot, '.pi', 'skills')
-      : fs.path.join(piAgentRoot(), 'skills');
+  String piSkillsRoot() =>
+      _scopedNativeResourceRoot('.pi', piAgentRoot, 'skills');
 
   String piSharedAgentsRoot() {
     if (scope != LifecycleScope.project) {

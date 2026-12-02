@@ -50,6 +50,24 @@ final class LedgerStore {
   final LifecycleIO io;
   final ManagementDocuments _documents;
 
+  /// Refuses state containing anything other than known private directories
+  /// when ownership evidence is absent.
+  void _requireOnlyPrivateStateEntries(
+    String state,
+    String missingEvidenceMessage,
+  ) {
+    final unexpected = io
+        .list(state)
+        .where(
+          (entry) => !_privateStateDirectories.contains(
+            io.fs.path.basename(entry.path),
+          ),
+        );
+    if (unexpected.isNotEmpty) {
+      throw MambaException(missingEvidenceMessage, exitCode: 4);
+    }
+  }
+
   /// Ensures that [state] contains a valid schema-versioned empty ledger.
   ///
   /// A non-empty state root without ownership evidence is refused, except for
@@ -62,22 +80,13 @@ final class LedgerStore {
       return;
     }
     if (io.type(state, followLinks: false) != FileSystemEntityType.notFound) {
-      final unexpected = io
-          .list(state)
-          .where(
-            (entry) => !_privateStateDirectories.contains(
-              io.fs.path.basename(entry.path),
-            ),
-          );
-      if (unexpected.isNotEmpty) {
-        throw MambaException(
-          'Installation ownership evidence is missing from non-empty state: $path',
-          exitCode: 4,
-        );
-      }
+      _requireOnlyPrivateStateEntries(
+        state,
+        'Installation ownership evidence is missing from non-empty state: $path',
+      );
     }
     _documents.write(path, <String, Object?>{
-      'schemaVersion': 1,
+      'schemaVersion': managementSchemaVersion,
       'installations': const <Object?>[],
     });
   }
@@ -93,18 +102,11 @@ final class LedgerStore {
       if (io.type(state, followLinks: false) == FileSystemEntityType.notFound) {
         return <InstallationRecord>[];
       }
-      final unexpected = io
-          .list(state)
-          .where(
-            (entry) => !_privateStateDirectories.contains(
-              io.fs.path.basename(entry.path),
-            ),
-          );
-      if (unexpected.isEmpty) return <InstallationRecord>[];
-      throw MambaException(
+      _requireOnlyPrivateStateEntries(
+        state,
         'Installation ownership evidence is missing: $path',
-        exitCode: 4,
       );
+      return <InstallationRecord>[];
     }
     final Object? document;
     final Map<String, Object?> map;
@@ -222,7 +224,7 @@ final class LedgerStore {
         : requireObject(_documents.read(path), 'installation ledger');
     _documents.write(path, <String, Object?>{
       ...existing,
-      'schemaVersion': 1,
+      'schemaVersion': managementSchemaVersion,
       'installations': [for (final record in records) record.toJson()],
     });
   }
@@ -265,7 +267,7 @@ final class LedgerStore {
     _documents.write(
       io.fs.path.join(state, 'installations.json'),
       <String, Object?>{
-        'schemaVersion': 1,
+        'schemaVersion': managementSchemaVersion,
         'installations': [for (final record in records) record.toJson()],
       },
     );

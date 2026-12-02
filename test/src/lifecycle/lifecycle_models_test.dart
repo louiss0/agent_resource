@@ -322,6 +322,10 @@ void main() {
       expect(updated.lifecycle, 'removed');
       expect(updated.lifecycleState, InstallationLifecycle.removed);
       expect(updated.transactionId, original.transactionId);
+      expect(
+        () => original.copyWith(lifecycle: 'unvalidated'),
+        throwsA(isA<FormatException>()),
+      );
     });
 
     test('routes matching the record round-trip', () {

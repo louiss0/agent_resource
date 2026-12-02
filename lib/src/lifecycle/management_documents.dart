@@ -193,6 +193,12 @@ final class ManagementDocuments {
   /// the destination, so a crash never leaves a half-written document behind.
   void write(String path, Object? value) {
     final bytes = utf8.encode(jsonEncode(value));
+    // The charge/cap ordering is compatibility-sensitive: this atomic write
+    // has historically charged the attempted metadata bytes before rejecting
+    // an oversized document, while writeProtectedDocument checks the cap
+    // first. Do not unify the order without an explicit failure-precedence
+    // migration because near-budget oversized writes can otherwise fail with
+    // a different error.
     chargeManagementBytes(bytes.length, Zone.current);
     if (bytes.length > maxManagementDocumentBytes) {
       throw MambaException('Management update exceeds 8 MiB.', exitCode: 3);

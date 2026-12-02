@@ -13,6 +13,7 @@ import '../lifecycle/backup_store.dart';
 import '../lifecycle/ledger_store.dart';
 import '../lifecycle/lifecycle_context.dart';
 import '../lifecycle/management_documents.dart';
+import '../lifecycle/transaction_completion.dart';
 import '../lifecycle/transaction_journal.dart';
 import '../lifecycle/lifecycle_models.dart';
 import '../lifecycle/lifecycle_validation.dart';
@@ -142,6 +143,19 @@ interface class LifecycleStateService {
     decodeRouteJournal: (encoded) =>
         RouteJournalEvidence.decode(encoded, io.fs.path).toJson(),
   );
+
+  // The document-driven transaction completion coordinator. It owns journal
+  // completion state machines and coordinated record reconciliation above the
+  // persistence stores; this narrow engine adapter retains artifact baseline,
+  // canonical authority, and staging interpretation in the facade.
+  late final TransactionCompletion _transactionCompletion =
+      TransactionCompletion(
+        io: io,
+        journal: _transactionJournal,
+        ledger: _ledgerStore,
+        backups: _backupStore,
+        engine: _LifecycleTransactionCompletionEngine(this),
+      );
 
   /// A new installation identifier.
   String newInstallationId() => _newId('ins');
@@ -465,10 +479,9 @@ interface class LifecycleStateService {
             ? io.fs.path.basename(location)
             : current.candidate.name,
       );
-      final transactionPath = io.fs.path.join(
+      final transactionPath = _transactionJournal.transactionPath(
         state,
-        'transactions',
-        '$transactionId.json',
+        transactionId,
       );
       var published = false;
       var committed = false;
@@ -555,15 +568,13 @@ interface class LifecycleStateService {
         _requireAbsent(location);
         io.rename(stage, location);
         published = true;
-        _writeTransaction(transactionPath, <String, Object?>{
-          ..._readTransaction(transactionPath),
+        _updateTransaction(transactionPath, <String, Object?>{
           'phase': 'published',
         });
         _verifyBaseline(location, baseline, resource.kind);
         _commitRecords(state, [record], const <String, Object?>{});
         committed = true;
-        _writeTransaction(transactionPath, <String, Object?>{
-          ..._readTransaction(transactionPath),
+        _updateTransaction(transactionPath, <String, Object?>{
           'installationId': installationId,
           'phase': 'committed',
         });
@@ -643,10 +654,9 @@ interface class LifecycleStateService {
     return _serialized(context, primary, () async {
       final state = context.stateRoot();
       final transactionId = _newId('trx');
-      final transactionPath = io.fs.path.join(
+      final transactionPath = _transactionJournal.transactionPath(
         state,
-        'transactions',
-        '$transactionId.json',
+        transactionId,
       );
       _blockPendingAcrossScopes(context, primary);
       // One unit publishes several native paths. A pending transaction reserves
@@ -1022,8 +1032,7 @@ interface class LifecycleStateService {
           _requireAbsent(entry.path);
           io.rename(staged[index]!, entry.path);
           published.add(index);
-          _writeTransaction(transactionPath, <String, Object?>{
-            ..._readTransaction(transactionPath),
+          _updateTransaction(transactionPath, <String, Object?>{
             'publishedIndices': published,
             'phase': 'published',
           });
@@ -1039,15 +1048,13 @@ interface class LifecycleStateService {
         commitAttempted = true;
         _commitRecords(state, newRecords, const <String, Object?>{});
         committed = true;
-        _writeTransaction(transactionPath, <String, Object?>{
-          ..._readTransaction(transactionPath),
+        _updateTransaction(transactionPath, <String, Object?>{
           'phase': 'committedCleanupPending',
         });
         for (final root in stagingRoots) {
           _removeIfPresent(root);
         }
-        _writeTransaction(transactionPath, <String, Object?>{
-          ..._readTransaction(transactionPath),
+        _updateTransaction(transactionPath, <String, Object?>{
           'phase': 'committed',
         });
         return ResourceUnitPublicationResult(
@@ -1123,8 +1130,7 @@ interface class LifecycleStateService {
         }
         if (restored) {
           try {
-            _writeTransaction(transactionPath, <String, Object?>{
-              ..._readTransaction(transactionPath),
+            _updateTransaction(transactionPath, <String, Object?>{
               'phase': 'failedRestored',
             });
           } on Exception catch (journalError) {
@@ -1223,10 +1229,9 @@ interface class LifecycleStateService {
       }
       final installationId = _newId('ins');
       final transactionId = _newId('trx');
-      final transactionPath = io.fs.path.join(
+      final transactionPath = _transactionJournal.transactionPath(
         state,
-        'transactions',
-        '$transactionId.json',
+        transactionId,
       );
       final record = InstallationRecord(
         installationId: installationId,
@@ -1265,8 +1270,7 @@ interface class LifecycleStateService {
       try {
         _commitRecords(state, [record], const <String, Object?>{});
         committed = true;
-        _writeTransaction(transactionPath, <String, Object?>{
-          ..._readTransaction(transactionPath),
+        _updateTransaction(transactionPath, <String, Object?>{
           'phase': 'committed',
         });
       } catch (error) {
@@ -1426,10 +1430,9 @@ interface class LifecycleStateService {
             ? io.fs.path.basename(record.location)
             : record.name,
       );
-      final transactionPath = io.fs.path.join(
+      final transactionPath = _transactionJournal.transactionPath(
         state,
-        'transactions',
-        '$transactionId.json',
+        transactionId,
       );
       final quarantine = _quarantinePath(
         record.nativeRoot,
@@ -1740,10 +1743,9 @@ interface class LifecycleStateService {
       requireObserved(record);
       _blockPendingAcrossScopes(context, record.location);
       final transactionId = _newId('trx');
-      final transactionPath = io.fs.path.join(
+      final transactionPath = _transactionJournal.transactionPath(
         state,
-        'transactions',
-        '$transactionId.json',
+        transactionId,
       );
       final quarantine = _quarantinePath(
         record.nativeRoot,
@@ -1959,11 +1961,15 @@ interface class LifecycleStateService {
         );
       }
       _requireApproval(context, 'recovery');
-      final recovered = await RouteRecoveryService(state: this).recover(
-        context,
-        transactionId,
-        action: RouteRecoveryAction.parse(action),
-      );
+      final recovered =
+          await RouteRecoveryService(
+            state: this,
+            transactionJournal: _transactionJournal,
+          ).recover(
+            context,
+            transactionId,
+            action: RouteRecoveryAction.parse(action),
+          );
       return LifecycleResult(
         command: '${_resourceLabel(resource.kind)} recover',
         outcome: 'recovered',
@@ -2131,7 +2137,7 @@ interface class LifecycleStateService {
     Map<String, Object?> transaction,
   ) {
     final id = transaction['transactionId']! as String;
-    final path = io.fs.path.join(state, 'transactions', '$id.json');
+    final path = _transactionJournal.transactionPath(state, id);
     final entries = _resourceUnitJournalEntries(transaction);
     final published = _intList(transaction['publishedIndices']);
     for (final index in published.reversed) {
@@ -2166,78 +2172,14 @@ interface class LifecycleStateService {
   String _completeResourceUnitTransaction(
     String state,
     Map<String, Object?> transaction,
-  ) {
-    final id = transaction['transactionId']! as String;
-    final path = io.fs.path.join(state, 'transactions', '$id.json');
-    final entries = _resourceUnitJournalEntries(transaction);
-    final published = _intList(transaction['publishedIndices']);
-    for (final index in entries.keys) {
-      final entry = entries[index]!;
-      final location = entry['location']! as String;
-      final baseline = ArtifactBaseline.fromJson(entry['newBaseline']);
-      final kind = _artifactKindFromWire(entry['artifactKind']! as String);
-      if (!published.contains(index)) {
-        final staged = entry['stagedPath']! as String;
-        _verifyBaseline(staged, baseline, kind);
-        _requireAbsent(location);
-        io.createDirectory(io.fs.path.dirname(location));
-        _requireAbsent(location);
-        io.rename(staged, location);
-        published.add(index);
-        _writeTransaction(path, <String, Object?>{
-          ..._readTransaction(path),
-          'publishedIndices': published,
-          'phase': 'published',
-        });
-      }
-      _verifyBaseline(location, baseline, kind);
-    }
-    final newRecords = _coordinatedRecords(transaction, 'newRecords');
-    for (final record in newRecords) {
-      _verifyCoordinatedRecordState(record);
-    }
-    _commitCoordinatedRecords(state, transaction, newRecords);
-    _writeTransaction(path, <String, Object?>{
-      ..._readTransaction(path),
-      'phase': 'committedCleanupPending',
-    });
-    for (final entry in entries.values) {
-      final staged = entry['stagedPath']! as String;
-      if (io.type(staged, followLinks: false) !=
-          FileSystemEntityType.notFound) {
-        _verifyBaseline(
-          staged,
-          ArtifactBaseline.fromJson(entry['newBaseline']),
-          _artifactKindFromWire(entry['artifactKind']! as String),
-        );
-        io.delete(staged);
-      }
-    }
-    final stagingRoots = <String>{
-      for (final entry in entries.values)
-        io.fs.path.dirname(entry['stagedPath']! as String),
-    };
-    for (final root in stagingRoots) {
-      if (io.type(root, followLinks: false) != FileSystemEntityType.notFound) {
-        if (io.list(root).isNotEmpty) {
-          throw MambaException(
-            'Committed staging cleanup has unexpected remaining evidence: $root',
-            exitCode: 6,
-          );
-        }
-        io.delete(root);
-      }
-    }
-    _advanceTransaction(path, 'committed');
-    return 'committed';
-  }
+  ) => _transactionCompletion.completeResourceUnit(state, transaction);
 
   String _rollbackCanonicalTransaction(
     String state,
     Map<String, Object?> transaction,
   ) {
     final id = transaction['transactionId']! as String;
-    final path = io.fs.path.join(state, 'transactions', '$id.json');
+    final path = _transactionJournal.transactionPath(state, id);
     final changes = _canonicalJournalChanges(transaction);
     final completed = _stringList(transaction['completedActions']);
     if (!_rollbackCanonicalActions(changes, completed, this)) {
@@ -2271,48 +2213,7 @@ interface class LifecycleStateService {
   String _completeCanonicalTransaction(
     String state,
     Map<String, Object?> transaction,
-  ) {
-    final id = transaction['transactionId']! as String;
-    final path = io.fs.path.join(state, 'transactions', '$id.json');
-    final changes = _canonicalJournalChanges(transaction);
-    final completed = _stringList(transaction['completedActions']);
-    final desired = InstallationRecord.fromJson(transaction['newRecord']);
-    final cleanupPending = transaction['phase'] == 'committedCleanupPending';
-    if (cleanupPending &&
-        !_coordinatedRecordsMatch(state, const [], [
-          desired,
-        ], committed: true)) {
-      throw MambaException(
-        'The canonical ledger changed before cleanup recovery.',
-        exitCode: 6,
-      );
-    }
-    for (var index = 0; index < changes.length; index++) {
-      _applyCanonicalChange(changes[index], completed, path, index);
-    }
-    _verifyCoordinatedRecordState(desired);
-    _requireCanonicalPromptRemovalsApplied(
-      changes,
-      cleanupPending: cleanupPending,
-    );
-    _commitCoordinatedRecords(state, transaction, [desired]);
-    _writeTransaction(path, <String, Object?>{
-      ..._readTransaction(path),
-      'phase': 'committedCleanupPending',
-    });
-    for (final change in changes.where((change) => change.removeOld)) {
-      final quarantine = change.quarantinePath!;
-      if (cleanupPending &&
-          io.type(quarantine, followLinks: false) ==
-              FileSystemEntityType.notFound) {
-        continue;
-      }
-      _verifyBaseline(quarantine, change.oldBaseline!, change.kind);
-      io.delete(quarantine);
-    }
-    _advanceTransaction(path, 'committed');
-    return 'committed';
-  }
+  ) => _transactionCompletion.completeCanonical(state, transaction);
 
   Map<int, Map<String, Object?>> _resourceUnitJournalEntries(
     Map<String, Object?> transaction,
@@ -2324,11 +2225,6 @@ interface class LifecycleStateService {
 
   List<int> _intList(Object? value) =>
       _transactionJournal.nonNegativeIntList(value);
-
-  List<InstallationRecord> _coordinatedRecords(
-    Map<String, Object?> transaction,
-    String key,
-  ) => _transactionJournal.coordinatedRecords(transaction, key);
 
   void _verifyCoordinatedRecordState(InstallationRecord record) {
     if (record.kind == ArtifactKind.skillCanonical) {
@@ -2343,111 +2239,29 @@ interface class LifecycleStateService {
   void _restoreCoordinatedRecords(
     String state,
     Map<String, Object?> transaction,
-  ) {
-    final oldRecords = _coordinatedRecords(transaction, 'oldRecords');
-    final newRecords = _coordinatedRecords(transaction, 'newRecords');
-    final current = _readRecords(state);
-    final expected = <String, List<InstallationRecord>>{};
-    for (final record in [...oldRecords, ...newRecords]) {
-      expected.putIfAbsent(record.installationId, () => []).add(record);
-    }
-    for (final record in current) {
-      final alternatives = expected[record.installationId];
-      if (alternatives != null &&
-          alternatives.every(
-            (candidate) =>
-                jsonEncode(candidate.toJson()) != jsonEncode(record.toJson()),
-          )) {
-        throw MambaException(
-          'Management evidence changed after the coordinated transaction.',
-          exitCode: 6,
-        );
-      }
-    }
-    final ids = expected.keys.toSet();
-    final restored =
-        [
-          for (final record in current)
-            if (!ids.contains(record.installationId)) record,
-          ...oldRecords,
-        ]..sort(
-          (left, right) => left.installationId.compareTo(right.installationId),
-        );
-    // This rollback intentionally writes the exact ledger document shape it
-    // wrote before the store split: unknown top-level keys are not preserved
-    // here. The store API makes that behavior explicit without revalidating
-    // or reordering the rows the coordinated recovery path already selected.
-    _ledgerStore.writeAll(state, restored, preserveUnknownKeys: false);
-  }
+  ) => _transactionCompletion.restoreCoordinatedRecords(state, transaction);
 
   void _commitCoordinatedRecords(
     String state,
     Map<String, Object?> transaction,
     List<InstallationRecord> desired,
-  ) {
-    final oldRecords = transaction['oldRecords'] != null
-        ? _coordinatedRecords(transaction, 'oldRecords')
-        : [InstallationRecord.fromJson(transaction['oldRecord'])];
-    final current = _readRecords(state);
-    for (final id in <String>{
-      for (final record in [...oldRecords, ...desired]) record.installationId,
-    }) {
-      final actual = current.where((record) => record.installationId == id);
-      if (actual.isEmpty) continue;
-      final expected = [
-        for (final record in [...oldRecords, ...desired])
-          if (record.installationId == id) record,
-      ];
-      if (expected.every(
-        (record) =>
-            jsonEncode(record.toJson()) != jsonEncode(actual.single.toJson()),
-      )) {
-        throw MambaException(
-          'Management evidence changed before coordinated recovery.',
-          exitCode: 6,
-        );
-      }
-    }
-    _commitRecords(state, desired, const <String, Object?>{});
-  }
+  ) => _transactionCompletion.commitCoordinatedRecords(
+    state,
+    transaction,
+    desired,
+  );
 
   bool _coordinatedRecordsMatch(
     String state,
     List<InstallationRecord> oldRecords,
     List<InstallationRecord> newRecords, {
     required bool committed,
-  }) {
-    final ids = <String>{
-      for (final record in [...oldRecords, ...newRecords])
-        record.installationId,
-    };
-    for (final id in ids) {
-      final actual = _findRecord(state, installationId: id);
-      if (committed) {
-        final expected = newRecords.where(
-          (record) => record.installationId == id,
-        );
-        if (expected.length != 1 ||
-            actual == null ||
-            jsonEncode(actual.toJson()) !=
-                jsonEncode(expected.single.toJson())) {
-          return false;
-        }
-      } else {
-        final expected = oldRecords.where(
-          (record) => record.installationId == id,
-        );
-        if (expected.isEmpty) {
-          if (actual != null) return false;
-        } else if (actual == null ||
-            jsonEncode(actual.toJson()) !=
-                jsonEncode(expected.single.toJson())) {
-          return false;
-        }
-      }
-    }
-    return true;
-  }
+  }) => _transactionCompletion.coordinatedRecordsMatch(
+    state,
+    oldRecords,
+    newRecords,
+    committed: committed,
+  );
 
   List<String> _availableRecoveryActions(Map<String, Object?> transaction) {
     final phase = transaction['phase'];
@@ -2488,10 +2302,9 @@ interface class LifecycleStateService {
     if (transaction['operation'] != 'cleanup') {
       _prepareStaging(transaction['nativeRoot']! as String);
     }
-    final path = io.fs.path.join(
+    final path = _transactionJournal.transactionPath(
       state,
-      'transactions',
-      '${transaction['transactionId']}.json',
+      transaction['transactionId']! as String,
     );
     final operation = transaction['operation']! as String;
     final location = transaction['location']! as String;
@@ -2685,258 +2498,14 @@ interface class LifecycleStateService {
   String _rollbackStoragePath(
     Map<String, Object?> transaction,
     String basename,
-  ) => io.fs.path.join(
-    io.fs.path.dirname(transaction['nativeRoot']! as String),
-    '.agent-resource',
-    'quarantine',
+  ) => _transactionJournal.quarantineEntryPath(
+    transaction['nativeRoot']! as String,
     transaction['transactionId']! as String,
     basename,
   );
 
-  String _completeTransaction(String state, Map<String, Object?> transaction) {
-    if (transaction['operation'] != 'cleanup') {
-      _prepareStaging(transaction['nativeRoot']! as String);
-    }
-    final path = io.fs.path.join(
-      state,
-      'transactions',
-      '${transaction['transactionId']}.json',
-    );
-    final phase = transaction['phase']! as String;
-    final operation = transaction['operation']! as String;
-    final kind = _artifactKindFromWire(transaction['artifactKind']! as String);
-    final location = transaction['location']! as String;
-    final oldValue = transaction['oldRecord'];
-    final old = oldValue == null ? null : InstallationRecord.fromJson(oldValue);
-    final quarantine = transaction['quarantinePath'] as String?;
-    final recordCommitted =
-        phase == 'committedCleanupPending' || phase == 'cleanupVerified';
-
-    void requireQuarantine(
-      ArtifactBaseline baseline,
-      ArtifactKind evidenceKind,
-    ) {
-      if (quarantine == null ||
-          io.type(quarantine, followLinks: false) ==
-              FileSystemEntityType.notFound) {
-        throw MambaException(
-          'Required pre-commit quarantine is missing or ambiguous.',
-          exitCode: 6,
-        );
-      }
-      _verifyBaseline(quarantine, baseline, evidenceKind);
-    }
-
-    void verifyRecord(InstallationRecord expected) {
-      final actual = _findRecord(
-        state,
-        installationId: expected.installationId,
-      );
-      if (actual == null ||
-          jsonEncode(actual.toJson()) != jsonEncode(expected.toJson())) {
-        throw MambaException(
-          'The committed installation record does not match transaction evidence.',
-          exitCode: 6,
-        );
-      }
-    }
-
-    BackupRecord? cleanupBackup;
-    if (operation == 'cleanup') {
-      cleanupBackup = _backupById(
-        state,
-        transaction['backupId']! as String,
-        kind,
-      );
-    }
-
-    // Pre-commit physical evidence is validated before any management write.
-    if (phase == 'quarantined' && operation == 'remove') {
-      if (old == null) {
-        throw const FormatException('Missing original record.');
-      }
-      _requireAbsent(location);
-      requireQuarantine(old.baseline, old.kind);
-      for (final prompt in _transactionPrompts(transaction)) {
-        final promptQuarantine = prompt.quarantinePath;
-        if (promptQuarantine == null ||
-            io.type(promptQuarantine, followLinks: false) ==
-                FileSystemEntityType.notFound) {
-          throw MambaException(
-            'Required pre-commit prompt quarantine is missing or ambiguous.',
-            exitCode: 6,
-          );
-        }
-        _verifyBaseline(
-          promptQuarantine,
-          prompt.baseline,
-          ArtifactKind.promptTemplate,
-        );
-        _requireAbsent(prompt.path);
-      }
-    } else if (phase == 'quarantined' && operation == 'cleanup') {
-      requireQuarantine(cleanupBackup!.baseline, cleanupBackup.kind);
-      _requireAbsent(cleanupBackup.artifactPath);
-    }
-
-    if (phase == 'prepared' && operation == 'adopt') {
-      verifyRecord(InstallationRecord.fromJson(transaction['newRecord']));
-    } else if (phase == 'published' ||
-        (phase == 'prepared' && operation == 'install') ||
-        (phase == 'absentVerified' && operation == 'restore') ||
-        (recordCommitted &&
-            (operation == 'replace' || operation == 'restore'))) {
-      final baseline = ArtifactBaseline.fromJson(transaction['newBaseline']);
-      if (phase == 'absentVerified' &&
-          io.type(location, followLinks: false) ==
-              FileSystemEntityType.notFound) {
-        final staged = transaction['stagedPath']! as String;
-        _verifyBaseline(staged, baseline, kind);
-        io.createDirectory(io.fs.path.dirname(location));
-        io.rename(staged, location);
-      }
-      _verifyBaseline(location, baseline, kind);
-      if (operation == 'restore') {
-        for (final prompt in _transactionPrompts(transaction)) {
-          if (io.type(prompt.path, followLinks: false) !=
-              FileSystemEntityType.notFound) {
-            _verifyBaseline(
-              prompt.path,
-              prompt.baseline,
-              ArtifactKind.promptTemplate,
-            );
-            continue;
-          }
-          if (prompt.wasPresent) {
-            throw MambaException(
-              'A pre-existing derived Prompt disappeared during restore: '
-              '${prompt.path}',
-              exitCode: 6,
-            );
-          }
-          final staged = prompt.stagedPath;
-          if (staged == null ||
-              io.type(staged, followLinks: false) ==
-                  FileSystemEntityType.notFound) {
-            throw MambaException(
-              'Staged derived Prompt is missing for restore: ${prompt.path}',
-              exitCode: 6,
-            );
-          }
-          _verifyBaseline(staged, prompt.baseline, ArtifactKind.promptTemplate);
-          io.createDirectory(io.fs.path.dirname(prompt.path));
-          io.rename(staged, prompt.path);
-        }
-      }
-      final expected = operation == 'install'
-          ? InstallationRecord.fromJson(transaction['newRecord'])
-          : old!.copyWith(
-              baseline: baseline,
-              lifecycle: 'live',
-              backupIds: <String>{
-                ...old.backupIds,
-                if (transaction['backupId'] is String && operation == 'replace')
-                  transaction['backupId']! as String,
-                if (transaction['outgoingBackupId'] is String)
-                  transaction['outgoingBackupId']! as String,
-              }.toList(),
-            );
-      if (recordCommitted) {
-        verifyRecord(expected);
-      } else {
-        _commitRecords(state, [expected], const <String, Object?>{});
-      }
-    } else if (operation == 'remove' &&
-        (phase == 'quarantined' || recordCommitted)) {
-      if (old == null) {
-        throw const FormatException('Missing original record.');
-      }
-      _requireAbsent(location);
-      final expected = old.copyWith(
-        lifecycle: 'removed',
-        backupIds: <String>{
-          ...old.backupIds,
-          transaction['backupId']! as String,
-        }.toList(),
-      );
-      if (recordCommitted) {
-        verifyRecord(expected);
-      } else {
-        _commitRecords(state, [expected], const <String, Object?>{});
-      }
-      for (final prompt in _transactionPrompts(transaction)) {
-        final promptQuarantine = prompt.quarantinePath;
-        if (promptQuarantine != null &&
-            io.type(promptQuarantine, followLinks: false) !=
-                FileSystemEntityType.notFound) {
-          _verifyBaseline(
-            promptQuarantine,
-            prompt.baseline,
-            ArtifactKind.promptTemplate,
-          );
-          io.delete(promptQuarantine);
-        } else if (io.type(prompt.path, followLinks: false) !=
-            FileSystemEntityType.notFound) {
-          _verifyBaseline(
-            prompt.path,
-            prompt.baseline,
-            ArtifactKind.promptTemplate,
-          );
-          io.delete(prompt.path);
-        }
-      }
-    } else if (operation == 'cleanup' &&
-        (phase == 'quarantined' || recordCommitted)) {
-      final backup = cleanupBackup!;
-      final record = _readRecords(
-        state,
-      ).firstWhere((record) => record.installationId == backup.installationId);
-      if (recordCommitted) {
-        if (backup.retention != 'cleaned' ||
-            record.backupIds.contains(backup.backupId)) {
-          throw MambaException(
-            'Cleanup metadata is not in its committed state.',
-            exitCode: 6,
-          );
-        }
-      } else {
-        _writeBackup(backup.copyWith(retention: 'cleaned'));
-        _commitRecords(state, [
-          record.copyWith(
-            backupIds: record.backupIds
-                .where((id) => id != backup.backupId)
-                .toList(),
-          ),
-        ], const <String, Object?>{});
-      }
-    } else if (!recordCommitted) {
-      throw MambaException(
-        'No interrupted publication or record transition is provable from $phase.',
-        exitCode: 6,
-      );
-    }
-
-    if (quarantine != null &&
-        io.type(quarantine, followLinks: false) !=
-            FileSystemEntityType.notFound) {
-      if (old != null) {
-        _verifyBaseline(quarantine, old.baseline, old.kind);
-      } else if (cleanupBackup != null) {
-        _verifyBaseline(quarantine, cleanupBackup.baseline, cleanupBackup.kind);
-      }
-      io.delete(quarantine);
-    } else if (operation != 'install' &&
-        operation != 'adopt' &&
-        !(operation == 'restore' && old?.lifecycle == 'removed') &&
-        phase != 'cleanupVerified') {
-      throw MambaException(
-        'Required quarantine is missing before cleanup verification.',
-        exitCode: 6,
-      );
-    }
-    _advanceTransaction(path, 'committed');
-    return 'committed';
-  }
+  String _completeTransaction(String state, Map<String, Object?> transaction) =>
+      _transactionCompletion.complete(state, transaction);
 
   void _deleteRecord(String state, String installationId) =>
       _ledgerStore.delete(state, installationId);
@@ -3008,10 +2577,9 @@ interface class LifecycleStateService {
       }
       _blockPendingAcrossScopes(context, record.location);
       final transactionId = _newId('trx');
-      final transactionPath = io.fs.path.join(
+      final transactionPath = _transactionJournal.transactionPath(
         state,
-        'transactions',
-        '$transactionId.json',
+        transactionId,
       );
       final stage = _stagePath(
         record.nativeRoot,
@@ -3306,11 +2874,7 @@ interface class LifecycleStateService {
       _verifyBackup(current);
       _blockPendingAcrossScopes(context, current.location);
       final transactionId = _newId('trx');
-      final path = io.fs.path.join(
-        state,
-        'transactions',
-        '$transactionId.json',
-      );
+      final path = _transactionJournal.transactionPath(state, transactionId);
       final quarantine = io.fs.path.join(
         state,
         'backups',
@@ -4253,7 +3817,7 @@ interface class LifecycleStateService {
     Set<String> excluded = const {},
     String? expectedScope,
   }) {
-    final root = io.fs.path.join(state, 'transactions');
+    final root = _transactionJournal.transactionsRoot(state);
     _requireUnlinkedCoordinationPath(root);
     final type = io.type(root, followLinks: false);
     if (type == FileSystemEntityType.notFound) return;
@@ -4336,7 +3900,7 @@ interface class LifecycleStateService {
       location: location,
       validatedPaths: validatedPaths,
     );
-    final root = io.fs.path.join(state, 'transactions');
+    final root = _transactionJournal.transactionsRoot(state);
     if (io.type(root, followLinks: false) != FileSystemEntityType.notFound) {
       for (final file in io.list(root)) {
         if (io.fs.path.extension(file.path) != '.json') continue;
@@ -4795,8 +4359,7 @@ interface class LifecycleStateService {
         io.createDirectory(io.fs.path.dirname(quarantine));
         io.rename(location, quarantine);
       }
-      _writeTransaction(transactionPath, <String, Object?>{
-        ...transaction,
+      _updateTransaction(transactionPath, <String, Object?>{
         'phase': 'failedRestored',
       });
       return io.type(location, followLinks: false) ==
@@ -4841,6 +4404,9 @@ interface class LifecycleStateService {
 
   void _writeTransaction(String path, Map<String, Object?> value) =>
       _transactionJournal.writeDocument(path, value);
+
+  void _updateTransaction(String path, Map<String, Object?> updates) =>
+      _transactionJournal.updateDocument(path, updates);
 
   Object? _readManagementJson(String path) => _managementDocuments.read(path);
 
@@ -5060,6 +4626,54 @@ interface class LifecycleStateService {
   }
 
   static String _newId(String prefix) => ManagementDocuments.newId(prefix);
+}
+
+/// Narrow engine adapter used by the lifecycle-owned completion coordinator.
+///
+/// These forwards are deliberately behavior-only: artifact baselines, staging
+/// authority, canonical authority, and canonical action interpretation remain
+/// engine responsibilities while document completion mechanics do not.
+final class _LifecycleTransactionCompletionEngine
+    implements TransactionCompletionEngine {
+  const _LifecycleTransactionCompletionEngine(this._service);
+
+  final LifecycleStateService _service;
+
+  @override
+  void prepareStaging(String nativeRoot) =>
+      _service._prepareStaging(nativeRoot);
+
+  @override
+  void verifyBaseline(
+    String path,
+    ArtifactBaseline expected,
+    ArtifactKind kind,
+  ) => _service._verifyBaseline(path, expected, kind);
+
+  @override
+  void requireAbsent(String path) => _service._requireAbsent(path);
+
+  @override
+  void verifyCoordinatedRecordState(InstallationRecord record) =>
+      _service._verifyCoordinatedRecordState(record);
+
+  @override
+  void requireCanonicalPromptRemovalsApplied(
+    List<CanonicalJournalChange> changes, {
+    bool cleanupPending = false,
+  }) => _service._requireCanonicalPromptRemovalsApplied(
+    changes,
+    cleanupPending: cleanupPending,
+  );
+
+  @override
+  void applyCanonicalChange(
+    CanonicalJournalChange change,
+    List<String> completed,
+    String transactionPath,
+    int index,
+  ) =>
+      _service._applyCanonicalChange(change, completed, transactionPath, index);
 }
 
 final class _InstallPreparation {

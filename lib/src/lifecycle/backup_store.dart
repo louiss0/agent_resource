@@ -225,6 +225,11 @@ final class BackupRecord {
       'derivedPrompts': [for (final prompt in derivedPrompts) prompt.toJson()],
   };
 
+  /// Copies the record, validating any replacement retention wire value.
+  ///
+  /// The parameter remains the historical string spelling for source and
+  /// wire compatibility; invalid values are rejected at this typed boundary
+  /// rather than being allowed to leak into a persisted document.
   BackupRecord copyWith({String? retention}) => BackupRecord(
     backupId: backupId,
     installationId: installationId,
@@ -235,7 +240,9 @@ final class BackupRecord {
     nativeRoot: nativeRoot,
     baseline: baseline,
     artifactPath: artifactPath,
-    retention: retention ?? this.retention,
+    retention: retention == null
+        ? this.retention
+        : _backupRetentionFromWire(retention).wireName,
     canonicalRecord: canonicalRecord,
     derivedPrompts: derivedPrompts,
   );
