@@ -7,6 +7,13 @@ import 'package:mamba/mamba.dart';
 /// Native operations for the one supported linked-artifact form: a true
 /// directory symlink. Windows reparse inspection never treats junctions or
 /// unknown reparse tags as equivalent authority.
+///
+/// Architecture exception: the service-shaped name is intentionally retained
+/// even though this implementation now lives in the shared layer. The type is
+/// a public compatibility seam re-exported by
+/// `lib/src/services/native_link_service.dart`; renaming it would break
+/// existing consumers without changing the layering boundary that the move
+/// was meant to fix.
 interface class NativeLinkService {
   const new();
 

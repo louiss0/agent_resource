@@ -158,9 +158,7 @@ void main() {
       journal.writeDocument(journalPath(trxIdB), installJournal(id: trxIdB));
       journal.writeDocument(journalPath(trxId), installJournal());
       fs.file('$state/transactions/notes.txt').writeAsStringSync('ignore me');
-      final result = journal.readTransactions(state, {
-        ArtifactKind.skillCopy,
-      });
+      final result = journal.readTransactions(state, {ArtifactKind.skillCopy});
       expect(
         [for (final transaction in result) transaction['transactionId']],
         [trxId, trxIdB],
@@ -175,15 +173,12 @@ void main() {
       sandbox();
       journal.writeDocument(journalPath(trxId), installJournal());
       final outer = MetadataBudget();
-      runZoned(
-        () {
-          final result = journal.readTransactions(state, {
-            ArtifactKind.skillCopy,
-          });
-          expect(result, isNotEmpty);
-        },
-        zoneValues: <Object, Object?>{metadataBudgetZone: outer},
-      );
+      runZoned(() {
+        final result = journal.readTransactions(state, {
+          ArtifactKind.skillCopy,
+        });
+        expect(result, isNotEmpty);
+      }, zoneValues: <Object, Object?>{metadataBudgetZone: outer});
       expect(
         outer.bytes,
         0,
@@ -207,7 +202,8 @@ void main() {
     test('rejects malformed ids with exit code 4', () {
       sandbox();
       expect(
-        () => journal.transactionById(state, 'not-a-trx', ArtifactKind.skillCopy),
+        () =>
+            journal.transactionById(state, 'not-a-trx', ArtifactKind.skillCopy),
         throwsA(
           isA<MambaException>().having(
             (error) => error.exitCode,
@@ -341,7 +337,11 @@ void main() {
       final validated = journal.validate(
         installJournal(
           overrides: {
-            'quarantinePath': journal.quarantinePath(nativeRoot, trxId, location),
+            'quarantinePath': journal.quarantinePath(
+              nativeRoot,
+              trxId,
+              location,
+            ),
           },
         ),
         state,
@@ -354,9 +354,7 @@ void main() {
       sandbox();
       expect(
         () => journal.validate(
-          installJournal(
-            overrides: const {'artifactKind': 'skill-canonical'},
-          ),
+          installJournal(overrides: const {'artifactKind': 'skill-canonical'}),
           state,
           trxId,
         ),
@@ -376,11 +374,8 @@ void main() {
         recordLocation: '/project/.claude/skills/other',
       );
       expect(
-        () => journal.validate(
-          installJournal(record: mismatched),
-          state,
-          trxId,
-        ),
+        () =>
+            journal.validate(installJournal(record: mismatched), state, trxId),
         throwsA(
           isA<MambaException>().having(
             (error) => error.message,
@@ -396,7 +391,9 @@ void main() {
       expect(
         () => journal.validate(
           installJournal(
-            overrides: {'newBaseline': baselineForBytes(const [9, 9]).toJson()},
+            overrides: {
+              'newBaseline': baselineForBytes(const [9, 9]).toJson(),
+            },
           ),
           state,
           trxId,
@@ -415,11 +412,7 @@ void main() {
       sandbox();
       expect(
         () => journal.validate(
-          installJournal(
-            overrides: const {
-              'derivedPrompts': <Object?>[],
-            },
-          ),
+          installJournal(overrides: const {'derivedPrompts': <Object?>[]}),
           state,
           trxId,
         ),
@@ -670,8 +663,7 @@ void main() {
     }) {
       final oldRecord = old ?? canonicalRecord();
       final newRecord = desired ?? canonicalRecord(content: const [4, 5, 6]);
-      final effectiveChanges =
-          changes ?? [contentChange(oldRecord, newRecord)];
+      final effectiveChanges = changes ?? [contentChange(oldRecord, newRecord)];
       return <String, Object?>{
         'schemaVersion': 2,
         'transactionId': trxId,
@@ -825,34 +817,37 @@ void main() {
       expect(validated['operation'], 'canonical-replace');
     });
 
-    test('rejects missing prompt removal evidence when replacing to no prompts', () {
-      sandbox();
-      const promptPath = '/project/.claude/commands/review.md';
-      final prompt = DerivedPromptRecord(
-        path: promptPath,
-        baseline: baselineForBytes(const [7]),
-      );
-      final oldRecord = canonicalRecord(derivedPrompts: [prompt]);
-      final newRecord = canonicalRecord(content: const [4, 5, 6]);
-      expect(
-        () => journal.validate(
-          canonicalJournal(
-            old: oldRecord,
-            desired: newRecord,
-            changes: [contentChange(oldRecord, newRecord)],
+    test(
+      'rejects missing prompt removal evidence when replacing to no prompts',
+      () {
+        sandbox();
+        const promptPath = '/project/.claude/commands/review.md';
+        final prompt = DerivedPromptRecord(
+          path: promptPath,
+          baseline: baselineForBytes(const [7]),
+        );
+        final oldRecord = canonicalRecord(derivedPrompts: [prompt]);
+        final newRecord = canonicalRecord(content: const [4, 5, 6]);
+        expect(
+          () => journal.validate(
+            canonicalJournal(
+              old: oldRecord,
+              desired: newRecord,
+              changes: [contentChange(oldRecord, newRecord)],
+            ),
+            state,
+            trxId,
           ),
-          state,
-          trxId,
-        ),
-        throwsA(
-          isA<MambaException>().having(
-            (error) => error.message,
-            'message',
-            contains('derived Prompt removals'),
+          throwsA(
+            isA<MambaException>().having(
+              (error) => error.message,
+              'message',
+              contains('derived Prompt removals'),
+            ),
           ),
-        ),
-      );
-    });
+        );
+      },
+    );
   });
 
   group('cross-route validation', () {
@@ -986,6 +981,35 @@ void main() {
     });
   });
 
+  group('transaction identity persistence', () {
+    test('owns the transaction document path layout', () {
+      expect(journal.transactionsRoot(state), '$state/transactions');
+      expect(
+        journal.transactionPath(state, trxId),
+        '$state/transactions/$trxId.json',
+      );
+    });
+
+    test('writes, reads, merges, and advances by transaction identity', () {
+      sandbox();
+      final document = installJournal();
+      journal.writeDocumentById(state, trxId, document);
+      expect(journal.readDocumentById(state, trxId), document);
+
+      journal.updateDocumentById(state, trxId, <String, Object?>{
+        'publishedIndices': const [0],
+        'phase': 'published',
+      });
+      expect(journal.readDocumentById(state, trxId)['publishedIndices'], const [
+        0,
+      ]);
+      expect(journal.readDocumentById(state, trxId)['operation'], 'install');
+
+      journal.advanceDocument(state, trxId, 'committed');
+      expect(journal.readDocumentById(state, trxId)['phase'], 'committed');
+    });
+  });
+
   group('path layout', () {
     test('stagePath and quarantinePath follow the deterministic layout', () {
       expect(
@@ -995,6 +1019,10 @@ void main() {
       expect(
         journal.quarantinePath(nativeRoot, trxId, location),
         '/project/.claude/.agent-resource/quarantine/$trxId/review',
+      );
+      expect(
+        journal.quarantineEntryPath(nativeRoot, trxId, 'rolled-back-new'),
+        '/project/.claude/.agent-resource/quarantine/$trxId/rolled-back-new',
       );
     });
   });

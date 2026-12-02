@@ -51,34 +51,35 @@ final class CanonicalJournalChange {
   final String? stagedPath;
   final String? quarantinePath;
 
-  CanonicalJournalChange withTransaction(String transactionId) =>
-      CanonicalJournalChange(
-        location: location,
-        nativeRoot: nativeRoot,
-        kind: kind,
-        removeOld: removeOld,
-        publishNew: publishNew,
-        oldBaseline: oldBaseline,
-        newBaseline: newBaseline,
-        stagedPath: publishNew
-            ? p.join(
-                p.dirname(nativeRoot),
-                '.agent-resource',
-                'staging',
-                transactionId,
-                '${sha256.convert(utf8.encode(location)).toString().substring(0, 16)}-${p.basename(location)}',
-              )
-            : null,
-        quarantinePath: removeOld
-            ? p.join(
-                p.dirname(nativeRoot),
-                '.agent-resource',
-                'quarantine',
-                transactionId,
-                '${sha256.convert(utf8.encode(location)).toString().substring(0, 16)}-${p.basename(location)}',
-              )
-            : null,
-      );
+  CanonicalJournalChange withTransaction(
+    String transactionId,
+  ) => CanonicalJournalChange(
+    location: location,
+    nativeRoot: nativeRoot,
+    kind: kind,
+    removeOld: removeOld,
+    publishNew: publishNew,
+    oldBaseline: oldBaseline,
+    newBaseline: newBaseline,
+    stagedPath: publishNew
+        ? p.join(
+            p.dirname(nativeRoot),
+            '.agent-resource',
+            'staging',
+            transactionId,
+            '${sha256.convert(utf8.encode(location)).toString().substring(0, 16)}-${p.basename(location)}',
+          )
+        : null,
+    quarantinePath: removeOld
+        ? p.join(
+            p.dirname(nativeRoot),
+            '.agent-resource',
+            'quarantine',
+            transactionId,
+            '${sha256.convert(utf8.encode(location)).toString().substring(0, 16)}-${p.basename(location)}',
+          )
+        : null,
+  );
 
   factory CanonicalJournalChange.fromJson(Object? value) {
     final map = requireObject(value, 'canonical change');
@@ -122,8 +123,9 @@ final class CanonicalJournalChange {
 /// writing under a state root, plus the pure journal interpreters shared by
 /// validation and engine execution. It owns no execution: filesystem
 /// rollback interpretation, quarantine or copy-back execution, staging,
-/// baseline verification, recovery policy and ledger reconciliation all
-/// remain engine-side.
+/// baseline verification and recovery policy remain engine-side. Document
+/// completion state machines and coordinated record reconciliation sit one
+/// layer above this store in `transaction_completion.dart`.
 ///
 /// Every write flows through the management-document primitives, so journal
 /// documents are published atomically; nothing here serializes concurrently —
@@ -160,13 +162,60 @@ final class TransactionJournal {
     documents.write(path, value);
   }
 
+  /// The manager-owned transaction journal directory under [state].
+  String transactionsRoot(String state) =>
+      io.fs.path.join(state, 'transactions');
+
+  /// The manager-owned path of one transaction document under [state].
+  ///
+  /// The journal owns the `state/transactions/<id>.json` layout so callers
+  /// never reconstruct persistence paths or depend on their spelling.
+  String transactionPath(String state, String transactionId) =>
+      io.fs.path.join(transactionsRoot(state), '$transactionId.json');
+
+  /// Reads one unvalidated journal document by state root and identity.
+  TransactionDocument readDocumentById(String state, String transactionId) =>
+      readDocument(transactionPath(state, transactionId));
+
+  /// Publishes one journal document by state root and identity.
+  void writeDocumentById(
+    String state,
+    String transactionId,
+    TransactionDocument value,
+  ) => writeDocument(transactionPath(state, transactionId), value);
+
+  /// Merges [updates] into one journal document by state root and identity.
+  ///
+  /// Existing evidence keys not present in [updates] are preserved exactly;
+  /// this is the single owner of the journal merge-then-write mechanism.
+  void updateDocumentById(
+    String state,
+    String transactionId,
+    Map<String, Object?> updates,
+  ) => writeDocumentById(state, transactionId, <String, Object?>{
+    ...readDocumentById(state, transactionId),
+    ...updates,
+  });
+
+  /// Advances one journal to [phase] by state root and transaction identity.
+  void advanceDocument(String state, String transactionId, String phase) =>
+      updateDocumentById(state, transactionId, <String, Object?>{
+        'phase': phase,
+      });
+
+  /// Merges [updates] into the journal document at [path].
+  ///
+  /// This path-based form exists for engine action evidence that already
+  /// carries a journal-owned path; new callers should prefer
+  /// [updateDocumentById] so transaction layout remains journal-owned.
+  void updateDocument(String path, Map<String, Object?> updates) {
+    writeDocument(path, <String, Object?>{...readDocument(path), ...updates});
+  }
+
   /// Advances one journal to [phase], merging the phase into the existing
   /// document so no other evidence is replaced.
   void advance(String path, String phase) {
-    writeDocument(path, <String, Object?>{
-      ...readDocument(path),
-      'phase': phase,
-    });
+    updateDocument(path, <String, Object?>{'phase': phase});
   }
 
   /// Reads every transaction journal under [state] whose artifact kind is in
@@ -178,7 +227,7 @@ final class TransactionJournal {
     Set<ArtifactKind> kinds,
   ) {
     return runZoned(() {
-      final root = io.fs.path.join(state, 'transactions');
+      final root = transactionsRoot(state);
       if (io.type(root, followLinks: false) == FileSystemEntityType.notFound) {
         return <TransactionDocument>[];
       }
@@ -212,7 +261,7 @@ final class TransactionJournal {
     if (!RegExp(r'^trx_[a-f0-9]{32}$').hasMatch(id)) {
       throw MambaException('Invalid transaction ID.', exitCode: 4);
     }
-    final path = io.fs.path.join(state, 'transactions', '$id.json');
+    final path = transactionPath(state, id);
     if (io.type(path, followLinks: false) != FileSystemEntityType.file) {
       throw MambaException(
         'No transaction $id exists in the selected scope.',
@@ -629,16 +678,21 @@ final class TransactionJournal {
       'resource-unit entries',
     ))
       requireNonNegativeValue(
-            requireObject(value, 'resource-unit entry')['index'],
-          ):
-          requireObject(value, 'resource-unit entry'),
+        requireObject(value, 'resource-unit entry')['index'],
+      ): requireObject(
+        value,
+        'resource-unit entry',
+      ),
   };
 
   /// Decodes the schema-version-2 canonical `changes` of one journal.
   List<CanonicalJournalChange> canonicalJournalChanges(
     TransactionDocument transaction,
   ) => [
-    for (final value in requireList(transaction['changes'], 'canonical changes'))
+    for (final value in requireList(
+      transaction['changes'],
+      'canonical changes',
+    ))
       CanonicalJournalChange.fromJson(value),
   ];
 
@@ -649,8 +703,8 @@ final class TransactionJournal {
   ];
 
   /// Decodes the `oldRecords`/`newRecords` journal key [key] into
-  /// installation records. Pure journal parsing; the record reconciliation
-  /// machinery itself remains engine-side.
+  /// installation records. Pure journal parsing shared with the completion
+  /// coordinator's record reconciliation machinery.
   List<InstallationRecord> coordinatedRecords(
     TransactionDocument transaction,
     String key,
@@ -688,15 +742,30 @@ final class TransactionJournal {
         name,
       );
 
+  /// The deterministic quarantine path of one storage entry name.
+  ///
+  /// Most artifacts use [quarantinePath], whose entry name is the artifact
+  /// basename; rollback-only synthetic entries use this primitive directly so
+  /// the quarantine layout still has one owner.
+  String quarantineEntryPath(
+    String nativeRoot,
+    String transactionId,
+    String entryName,
+  ) => io.fs.path.join(
+    io.fs.path.dirname(nativeRoot),
+    '.agent-resource',
+    'quarantine',
+    transactionId,
+    entryName,
+  );
+
   /// The deterministic quarantine path of one journaled artifact.
   String quarantinePath(
     String nativeRoot,
     String transactionId,
     String location,
-  ) => io.fs.path.join(
-    io.fs.path.dirname(nativeRoot),
-    '.agent-resource',
-    'quarantine',
+  ) => quarantineEntryPath(
+    nativeRoot,
     transactionId,
     io.fs.path.basename(location),
   );

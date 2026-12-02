@@ -1,8 +1,13 @@
 import 'dart:convert';
 
+import 'package:agent_resource/src/authoring/authoring_receipt.dart';
+import 'package:agent_resource/src/authoring/authoring_transaction.dart';
+import 'package:agent_resource/src/context/context_template_store.dart';
+import 'package:agent_resource/src/conversion/conversion_restore_evidence.dart';
 import 'package:agent_resource/src/lifecycle/ledger_store.dart';
 import 'package:agent_resource/src/lifecycle/lifecycle_models.dart';
 import 'package:agent_resource/src/lifecycle/management_documents.dart';
+import 'package:agent_resource/src/services/instruction_draft_service.dart';
 import 'package:file/memory.dart';
 import 'package:mamba/mamba.dart';
 import 'package:test/test.dart';
@@ -493,5 +498,19 @@ void main() {
         returnsNormally,
       );
     });
+  });
+
+  test('private state directory owners retain the frozen wire spellings', () {
+    // The ledger intentionally inlines these values because the lowest
+    // lifecycle layer must not import conversion, authoring, or service
+    // modules. This regression detector fails if an owner is renamed without
+    // migrating the ledger's compatibility list in the same deliberate change.
+    expect(conversionRestoreDirectoryName, 'conversion-restores');
+    expect(authoringTransactionDirectoryName, 'authoring-transactions');
+    expect(authoringRecoveryDirectoryName, 'authoring-recovery');
+    expect(authoringStagingDirectoryName, 'authoring-staging');
+    expect(instructionDraftDirectoryName, 'instruction-drafts');
+    expect(authoringReceiptDirectoryName, 'authoring-receipts');
+    expect(contextTemplatesDirectoryName, 'context-templates');
   });
 }

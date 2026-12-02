@@ -586,6 +586,10 @@ void main() {
       expect(cleaned.backupId, backup.backupId);
       expect(cleaned.artifactPath, backup.artifactPath);
       expect(backup.copyWith().retention, 'retained');
+      expect(
+        () => backup.copyWith(retention: 'unvalidated'),
+        throwsA(isA<FormatException>()),
+      );
     });
   });
 

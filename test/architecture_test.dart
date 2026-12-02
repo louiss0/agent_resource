@@ -23,6 +23,20 @@ Iterable<String> _intraLibDependencies(String file) sync* {
   }
 }
 
+/// Returns the dependency edges of [file] that [forbidden] rejects.
+List<String> _dependencyOffenders(
+  String file,
+  bool Function(String dependency) forbidden,
+) => [
+  for (final dependency in _intraLibDependencies(file))
+    if (forbidden(dependency)) '$file: $dependency',
+];
+
+bool _upperLayerDependency(String dependency) =>
+    dependency.contains('lib/src/services/') ||
+    dependency.contains('lib/src/conversion/') ||
+    dependency.contains('lib/src/authoring/');
+
 /// Returns the intra-lib transitive dependency closure of [roots].
 ///
 /// The scan follows exports as well as imports because either declaration can
@@ -38,6 +52,9 @@ Set<String> _dependencyClosure(Iterable<String> roots) {
   return seen;
 }
 
+List<String> _upperLayerClosureOffenders(Iterable<String> roots) =>
+    _dependencyClosure(roots).where(_upperLayerDependency).toList()..sort();
+
 void main() {
   group('service layer boundaries', () {
     final servicesDir = Directory('lib/src/services');
@@ -46,15 +63,14 @@ void main() {
       final offenders = <String>[];
       for (final entity in servicesDir.listSync(recursive: true)) {
         if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        final source = entity.readAsStringSync();
-        for (final line in source.split('\n')) {
-          final trimmed = line.trim();
-          if (!trimmed.startsWith('import ')) continue;
-          if (trimmed.contains('/components/') ||
-              trimmed.contains('components.dart')) {
-            offenders.add('${entity.path}: $trimmed');
-          }
-        }
+        offenders.addAll(
+          _dependencyOffenders(
+            entity.path,
+            (dependency) =>
+                dependency.contains('/components/') ||
+                dependency.endsWith('/components.dart'),
+          ),
+        );
       }
       expect(
         offenders,
@@ -67,17 +83,10 @@ void main() {
     });
 
     test('ledger store never imports the facade or service layer', () {
-      final source = File('lib/src/lifecycle/ledger_store.dart')
-          .readAsStringSync();
-      final offenders = <String>[];
-      for (final line in source.split('\n')) {
-        final trimmed = line.trim();
-        if (!trimmed.startsWith('import ')) continue;
-        if (trimmed.contains('lifecycle_state_service.dart') ||
-            trimmed.contains('/services/')) {
-          offenders.add(trimmed);
-        }
-      }
+      final offenders = _dependencyOffenders(
+        'lib/src/lifecycle/ledger_store.dart',
+        (dependency) => dependency.contains('lib/src/services/'),
+      );
       expect(
         offenders,
         isEmpty,
@@ -90,20 +99,13 @@ void main() {
     test(
       'transaction journal never imports the facade, services, or conversion',
       () {
-        final source = File('lib/src/lifecycle/transaction_journal.dart')
-            .readAsStringSync();
-        final offenders = <String>[];
-        for (final line in source.split('\n')) {
-          final trimmed = line.trim();
-          if (!trimmed.startsWith('import ')) continue;
-          if (trimmed.contains('lifecycle_state_service.dart') ||
-              trimmed.contains('/services/') ||
-              trimmed.contains('/conversion/') ||
-              trimmed.contains('backup_store') ||
-              trimmed.contains('ledger_store')) {
-            offenders.add(trimmed);
-          }
-        }
+        final offenders = _dependencyOffenders(
+          'lib/src/lifecycle/transaction_journal.dart',
+          (dependency) =>
+              _upperLayerDependency(dependency) ||
+              dependency.endsWith('backup_store.dart') ||
+              dependency.endsWith('ledger_store.dart'),
+        );
         expect(
           offenders,
           isEmpty,
@@ -122,20 +124,10 @@ void main() {
         'lib/src/lifecycle/ledger_store.dart',
         'lib/src/lifecycle/transaction_journal.dart',
       ];
-      final offenders = <String>[];
-      for (final module in storeModules) {
-        final source = File(module).readAsStringSync();
-        for (final line in source.split('\n')) {
-          final trimmed = line.trim();
-          if (!trimmed.startsWith('import ')) continue;
-          if (trimmed.contains('lifecycle_state_service.dart') ||
-              trimmed.contains('/services/') ||
-              trimmed.contains('/conversion/') ||
-              trimmed.contains('/authoring/')) {
-            offenders.add('$module: $trimmed');
-          }
-        }
-      }
+      final offenders = [
+        for (final module in storeModules)
+          ..._dependencyOffenders(module, _upperLayerDependency),
+      ];
       expect(
         offenders,
         isEmpty,
@@ -147,23 +139,28 @@ void main() {
       );
     });
 
+    test('transaction completion never imports the facade or upper layers', () {
+      final offenders = _dependencyOffenders(
+        'lib/src/lifecycle/transaction_completion.dart',
+        _upperLayerDependency,
+      );
+      expect(
+        offenders,
+        isEmpty,
+        reason:
+            'transaction completion coordinates lifecycle-owned stores through '
+            'injected engine hooks; it must not import the facade, service, '
+            'conversion, or authoring layers',
+      );
+    });
+
     test('lifecycle store transitive closure never reaches upper layers', () {
-      final closure = _dependencyClosure(const <String>[
+      final offenders = _upperLayerClosureOffenders(const <String>[
         'lib/src/lifecycle/management_documents.dart',
         'lib/src/lifecycle/backup_store.dart',
         'lib/src/lifecycle/ledger_store.dart',
         'lib/src/lifecycle/transaction_journal.dart',
       ]);
-      final offenders =
-          closure
-              .where(
-                (file) =>
-                    file.contains('/services/') ||
-                    file.contains('/conversion/') ||
-                    file.contains('/authoring/'),
-              )
-              .toList()
-            ..sort();
       expect(
         offenders,
         isEmpty,
@@ -174,17 +171,27 @@ void main() {
       );
     });
 
+    test(
+      'transaction completion transitive closure never reaches upper layers',
+      () {
+        final offenders = _upperLayerClosureOffenders(const <String>[
+          'lib/src/lifecycle/transaction_completion.dart',
+        ]);
+        expect(
+          offenders,
+          isEmpty,
+          reason:
+              'transaction completion may sit above the stores, but its whole '
+              'dependency closure must remain below the lifecycle engine',
+        );
+      },
+    );
+
     test('installation_route does not import the lifecycle record model', () {
-      final source = File('lib/src/installation/installation_route.dart')
-          .readAsStringSync();
-      final offenders = <String>[];
-      for (final line in source.split('\n')) {
-        final trimmed = line.trim();
-        if (!trimmed.startsWith('import ')) continue;
-        if (trimmed.contains('lifecycle_models.dart')) {
-          offenders.add(trimmed);
-        }
-      }
+      final offenders = _dependencyOffenders(
+        'lib/src/installation/installation_route.dart',
+        (dependency) => dependency.endsWith('lifecycle_models.dart'),
+      );
       expect(
         offenders,
         isEmpty,
@@ -192,6 +199,30 @@ void main() {
             'LifecycleScope lives in the lower-level lifecycle_scope module; '
             'installation_route must not close an import cycle through the '
             'lifecycle record model',
+      );
+    });
+
+    test('facade does not reconstruct journal layout or merge writes', () {
+      final sources = [
+        for (final file in const [
+          'lib/src/services/lifecycle_state_service.dart',
+          'lib/src/services/lifecycle_canonical.dart',
+          'lib/src/services/route_migration_service.dart',
+          'lib/src/services/route_recovery_service.dart',
+        ])
+          File(file).readAsStringSync(),
+      ];
+      expect(
+        sources.any(
+          (source) =>
+              source.contains("'transactions',") ||
+              source.contains('..._readTransaction'),
+        ),
+        isFalse,
+        reason:
+            'transaction journal path layout and merge-then-write mechanics '
+            'belong to TransactionJournal; the facade passes journal-owned '
+            'paths or transaction identities instead',
       );
     });
 

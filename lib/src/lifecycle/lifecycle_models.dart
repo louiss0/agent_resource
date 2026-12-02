@@ -219,6 +219,11 @@ final class BaselineEntry {
   }
 
   final String path;
+
+  /// The persisted entry-type spelling. This constructor parameter remains a
+  /// string for source and const-constructor compatibility; validation is the
+  /// responsibility of [BaselineEntry.fromJson] and callers that read the
+  /// typed [entryType] view.
   final String type;
   final int length;
   final String? sha256;
@@ -469,6 +474,11 @@ final class InstallationRecord {
   InstallationLifecycle get lifecycleState =>
       _installationLifecycleFromWire(lifecycle);
 
+  /// Copies the record, validating any replacement lifecycle wire value.
+  ///
+  /// The parameter remains the historical string spelling for source and
+  /// wire compatibility; invalid values are rejected at this typed boundary
+  /// rather than being allowed to leak into a persisted document.
   InstallationRecord copyWith({
     ArtifactKind? kind,
     String? nativeForm,
@@ -497,7 +507,9 @@ final class InstallationRecord {
     validatedProfiles: validatedProfiles ?? this.validatedProfiles,
     knownConsumers: knownConsumers ?? this.knownConsumers,
     baseline: baseline ?? this.baseline,
-    lifecycle: lifecycle ?? this.lifecycle,
+    lifecycle: lifecycle == null
+        ? this.lifecycle
+        : _installationLifecycleFromWire(lifecycle).wireName,
     origin: origin ?? this.origin,
     backupIds: backupIds ?? this.backupIds,
     transactionId: clearTransaction
