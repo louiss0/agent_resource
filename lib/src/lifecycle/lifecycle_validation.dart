@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:path/path.dart' as p;
 
 /// The shared document validators every lifecycle management record and the
@@ -140,6 +142,14 @@ void rejectTerminalControls(String value) {
     );
   }
 }
+
+/// Returns the normalized identity key used for one filesystem path.
+///
+/// Windows filesystem authority is case-insensitive, so keys are lowercase
+/// there; every other platform preserves case. The helper is shared by the
+/// ledger store and the engine so both sides detect exactly the same overlap.
+String pathKey(String path) =>
+    Platform.isWindows ? p.normalize(path).toLowerCase() : p.normalize(path);
 
 /// Replaces terminal control characters with question marks so untrusted
 /// document text never escapes into the terminal.
