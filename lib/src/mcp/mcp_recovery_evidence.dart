@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:mamba/mamba.dart';
 
-import '../services/parent_config_service.dart' show parseStrictJsonObject;
+import '../shared/bounded_json.dart' show parseStrictJsonObject;
 import 'mcp_native.dart' show mcpCanonicalDigest;
 import 'mcp_redaction.dart';
 import 'mcp_types.dart';

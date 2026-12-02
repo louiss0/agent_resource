@@ -6,6 +6,7 @@ import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
 import 'lifecycle_state_service.dart';
+import '../shared/bounded_json.dart' show parseStrictJsonObject;
 import 'parent_config_service.dart';
 
 /// Retires in-flight MCP parent-unit evidence from the parent-configuration

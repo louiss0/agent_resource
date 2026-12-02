@@ -2,6 +2,8 @@ import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
+import 'interactive_prompts.dart';
+
 import 'src/resource_lifecycle_boundaries.dart';
 
 import 'context_inject.dart';
@@ -58,6 +60,9 @@ final class ContextCommand extends GroupCommand {
         ContextTemplateAuthoringService(
           fileSystem: fileSystem,
           templates: service,
+          ask: interactiveGuidedValue,
+          select: interactiveContextTemplateSelect,
+          confirm: interactiveContextTemplateConfirm,
         );
     return <Command>[
       ContextListCommand(service),

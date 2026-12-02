@@ -6,9 +6,11 @@ import 'package:crypto/crypto.dart';
 import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
-import 'package:toml/toml.dart';
 
 import '../harness/harness_id.dart';
+import '../shared/bounded_json.dart';
+import '../shared/toml_editor.dart';
+import '../shared/json_document.dart';
 import 'lifecycle_state_service.dart';
 
 const parentDocumentLimit = 8 * 1024 * 1024;
@@ -919,11 +921,11 @@ interface class ParentConfigService {
     String unit,
   ) {
     if (context.harness == ParentHarness.claude) {
-      final document = _JsonDocument.parse(utf8.decode(bytes));
+      final document = JsonDocument.parse(utf8.decode(bytes));
       return document.valueAt(unit.split('.'));
     }
-    final map = _parseTomlDocument(utf8.decode(bytes)).toMap();
-    return _tomlValueAt(map, unit.split('.'));
+    final map = parseTomlDocumentStrict(utf8.decode(bytes)).toMap();
+    return tomlValueAt(map, unit.split('.'));
   }
 
   Object? _applyIntent(
@@ -985,9 +987,9 @@ interface class ParentConfigService {
     var text =
         source?.text ?? (context.harness == ParentHarness.claude ? '{}\n' : '');
     if (context.harness == ParentHarness.claude) {
-      var document = _JsonDocument.parse(text);
+      var document = JsonDocument.parse(text);
       for (final change in changes) {
-        document = document.setUnit(
+        document = document.setValue(
           change.unit.split('.'),
           proposed[change.unit],
           remove: change.action == ParentAction.remove,
@@ -995,7 +997,7 @@ interface class ParentConfigService {
       }
       text = document.text;
     } else {
-      text = _TomlEditor(text).apply(changes, proposed);
+      text = _applyTomlChanges(text, changes, proposed);
     }
     final bytes = utf8.encode(text);
     if (bytes.length > parentDocumentLimit) {
@@ -1015,7 +1017,7 @@ interface class ParentConfigService {
     final text = utf8.decode(bytes, allowMalformed: false);
     _structureLimit(text);
     if (context.harness == ParentHarness.claude) {
-      final document = _JsonDocument.parse(text);
+      final document = JsonDocument.parse(text);
       for (final entry in proposed.entries) {
         final actual = document.valueAt(entry.key.split('.'));
         if (jsonEncode(actual) != jsonEncode(entry.value)) {
@@ -1026,9 +1028,9 @@ interface class ParentConfigService {
         }
       }
     } else {
-      final map = _parseTomlDocument(text).toMap();
+      final map = parseTomlDocumentStrict(text).toMap();
       for (final entry in proposed.entries) {
-        final actual = _tomlValueAt(map, entry.key.split('.'));
+        final actual = tomlValueAt(map, entry.key.split('.'));
         if (jsonEncode(actual) != jsonEncode(entry.value)) {
           throw MambaException(
             'The proposed TOML candidate did not preserve ${entry.key}.',
@@ -1515,10 +1517,9 @@ interface class ParentConfigService {
     if (io.type(file, followLinks: false) == FileSystemEntityType.notFound) {
       return <Map<String, Object?>>[];
     }
-    final document =
-        _StrictJsonValue.parse(utf8.decode(io.read(file, parentDocumentLimit)))
-                .value
-            as Map<String, Object?>;
+    final document = parseStrictJson(
+      utf8.decode(io.read(file, parentDocumentLimit)),
+    ) as Map<String, Object?>;
     if (document['schemaVersion'] != 1) {
       throw MambaException('Unsupported parent-unit ledger.', exitCode: 4);
     }
@@ -1646,11 +1647,9 @@ interface class ParentConfigService {
       if (io.type(metadata, followLinks: false) != FileSystemEntityType.file) {
         throw MambaException('Parent backup metadata is missing.', exitCode: 4);
       }
-      final record =
-          _StrictJsonValue.parse(
-                utf8.decode(io.read(metadata, parentDocumentLimit)),
-              ).value
-              as Map<String, Object?>;
+      final record = parseStrictJson(
+        utf8.decode(io.read(metadata, parentDocumentLimit)),
+      ) as Map<String, Object?>;
       result.add(record);
     }
     return result;
@@ -1816,10 +1815,9 @@ interface class ParentConfigService {
   }
 
   void _advance(String path, String phase) {
-    final current =
-        _StrictJsonValue.parse(utf8.decode(io.read(path, parentDocumentLimit)))
-                .value
-            as Map<String, Object?>;
+    final current = parseStrictJson(
+      utf8.decode(io.read(path, parentDocumentLimit)),
+    ) as Map<String, Object?>;
     current['phase'] = phase;
     _writeJson(path, current);
   }
@@ -1828,14 +1826,6 @@ interface class ParentConfigService {
     final bytes = List<int>.generate(16, (_) => Random.secure().nextInt(256));
     return '${prefix}_${bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join()}';
   }
-}
-
-Map<String, Object?> parseStrictJsonObject(String text) {
-  final value = _StrictJsonValue.parse(text).value;
-  if (value is! Map<String, Object?>) {
-    throw MambaException('Expected a JSON object.');
-  }
-  return value;
 }
 
 ParentRequest parseParentRequest(
@@ -1858,9 +1848,7 @@ ParentRequest parseParentRequest(
   }
   final Map<String, Object?> map;
   try {
-    final parsed = _StrictJsonValue.parse(
-      utf8.decode(bytes, allowMalformed: false),
-    ).value;
+    final parsed = parseStrictJson(utf8.decode(bytes, allowMalformed: false));
     if (parsed is! Map<String, Object?>) {
       throw const FormatException('A parent request must be a JSON object.');
     }
@@ -2248,778 +2236,40 @@ void _requireEligible(
   }
 }
 
-TomlDocument _parseTomlDocument(String text) {
-  try {
-    final document = TomlDocument.parse(text);
-    document.toMap();
-    return document;
-  } on Object catch (error) {
-    throw MambaException(
-      'The TOML parent document is invalid: $error',
-      exitCode: 2,
-    );
-  }
-}
-
-Object? _tomlValueAt(Map<String, Object?> map, List<String> parts) {
-  Object? current = map;
-  for (final part in parts) {
-    if (current is! Map) return null;
-    if (!current.containsKey(part)) return null;
-    current = current[part];
-  }
-  return current;
-}
-
-final class _StrictJsonValue {
-  const _StrictJsonValue(this.value);
-  final Object? value;
-
-  static _StrictJsonValue parse(String source) {
-    final parser = _StrictJsonParser(source);
-    return _StrictJsonValue(parser.parse());
-  }
-}
-
-final class _StrictJsonParser {
-  _StrictJsonParser(this.source);
-  final String source;
-  var index = 0;
-  var nodes = 0;
-
-  Object? parse([int depth = 0]) {
-    if (depth > 64) {
-      throw const FormatException('JSON depth exceeds 64.');
-    }
-    if (++nodes > 100000) {
-      throw const FormatException('JSON node budget exhausted.');
-    }
-    _space();
-    if (index >= source.length) {
-      throw const FormatException('Unexpected JSON end.');
-    }
-    final char = source.codeUnitAt(index);
-    final Object? value;
-    if (char == 0x7B) {
-      value = _map(depth);
-    } else if (char == 0x5B) {
-      value = _array(depth);
-    } else if (char == 0x22) {
-      value = _string();
-    } else if (source.startsWith('true', index)) {
-      index += 4;
-      value = true;
-    } else if (source.startsWith('false', index)) {
-      index += 5;
-      value = false;
-    } else if (source.startsWith('null', index)) {
-      index += 4;
-      value = null;
-    } else {
-      value = _number();
-    }
-    if (depth == 0) {
-      _space();
-      if (index != source.length) throw const FormatException('Trailing JSON.');
-    }
-    return value;
-  }
-
-  Map<String, Object?> _map(int depth) {
-    index++;
-    final result = <String, Object?>{};
-    _space();
-    if (_take(0x7D)) return result;
-    while (true) {
-      _space();
-      if (index >= source.length || source.codeUnitAt(index) != 0x22) {
-        throw const FormatException('Expected JSON key.');
-      }
-      final key = _string();
-      if (result.containsKey(key)) {
-        throw FormatException('Duplicate JSON key: $key.');
-      }
-      _space();
-      if (!_take(0x3A)) throw const FormatException('Expected colon.');
-      result[key] = parse(depth + 1);
-      _space();
-      if (_take(0x7D)) return result;
-      if (!_take(0x2C)) throw const FormatException('Expected object comma.');
-    }
-  }
-
-  List<Object?> _array(int depth) {
-    index++;
-    final result = <Object?>[];
-    _space();
-    if (_take(0x5D)) return result;
-    while (true) {
-      result.add(parse(depth + 1));
-      _space();
-      if (_take(0x5D)) return result;
-      if (!_take(0x2C)) throw const FormatException('Expected array comma.');
-    }
-  }
-
-  String _string() {
-    final start = index;
-    index++;
-    while (index < source.length) {
-      final char = source.codeUnitAt(index++);
-      if (char == 0x22) {
-        return jsonDecode(source.substring(start, index)) as String;
-      }
-      if (char == 0x5C) {
-        if (index >= source.length) break;
-        index++;
-      } else if (char < 0x20) {
-        throw const FormatException('Control character in JSON string.');
-      }
-    }
-    throw const FormatException('Unterminated JSON string.');
-  }
-
-  num _number() {
-    final match = RegExp(
-      r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?',
-    ).matchAsPrefix(source, index);
-    if (match == null) throw const FormatException('Invalid JSON number.');
-    index = match.end;
-    return num.parse(match.group(0)!);
-  }
-
-  void _space() {
-    while (index < source.length &&
-        const [0x20, 0x09, 0x0A, 0x0D].contains(source.codeUnitAt(index))) {
-      index++;
-    }
-  }
-
-  bool _take(int char) {
-    if (index < source.length && source.codeUnitAt(index) == char) {
-      index++;
-      return true;
-    }
-    return false;
-  }
-}
-
-/// Source-preserving strict-JSON editor. Only approved member/value spans are
-/// replaced; all other bytes remain unchanged.
-final class _JsonDocument {
-  _JsonDocument._(this.ast);
-  final _JsonAst ast;
-  String get text => ast.text;
-
-  static _JsonDocument parse(String text) {
-    if (text.trim().isEmpty) return _JsonDocument._(_JsonAst.empty());
-    final ast = _JsonAst.parse(text);
-    if (ast.root.value is! Map<String, Object?>) {
-      throw MambaException(
-        'Claude settings must be a JSON object.',
-        exitCode: 2,
-      );
-    }
-    return _JsonDocument._(ast);
-  }
-
-  Object? valueAt(List<String> path) {
-    var current = ast.root.value;
-    for (final part in path) {
-      if (current is! Map || !current.containsKey(part)) return null;
-      current = current[part];
-    }
-    return current;
-  }
-
-  _JsonDocument setUnit(
-    List<String> path,
-    Object? value, {
-    required bool remove,
-  }) {
-    var current = _JsonDocument._(ast);
-    if (current.valueAt(path) == null && remove) return current;
-    final parent = current._objectAt(path.sublist(0, path.length - 1));
-    if (parent == null) {
-      final insertion = path.first;
-      final existing = current.valueAt([insertion]);
-      final subtree = existing is Map<String, Object?>
-          ? Map<String, Object?>.from(existing)
-          : <String, Object?>{};
-      var cursor = subtree;
-      for (final part in path.skip(1).take(path.length - 2)) {
-        final next = <String, Object?>{};
-        cursor[part] = next;
-        cursor = next;
-      }
-      if (!remove) cursor[path.last] = value;
-      return current.setUnit([insertion], subtree, remove: false);
-    }
-    final member = parent.members[path.last];
-    if (member == null) {
-      if (remove) return current;
-      return current._insert(path, parent, value);
-    }
-    if (remove) {
-      return current._remove(path, parent, member);
-    }
-    final target = member.value;
-    if (target.value is List && value is List) {
-      return current._membership(path, target, value);
-    }
-    final updated =
-        '${text.substring(0, target.start)}${jsonEncode(value)}${text.substring(target.end)}';
-    return _JsonDocument._(_JsonAst.parse(updated));
-  }
-
-  _JsonNode? _objectAt(List<String> path) {
-    var node = ast.root;
-    for (final part in path) {
-      if (node.value is! Map<String, Object?>) return null;
-      final member = node.members[part];
-      if (member == null) return null;
-      node = member.value;
-    }
-    return node.value is Map<String, Object?> ? node : null;
-  }
-
-  _JsonDocument _insert(List<String> path, _JsonNode parent, Object? value) {
-    final member = '"${path.last}": ${jsonEncode(value)}';
-    final close = parent.end - 1;
-    String insertion;
-    if (parent.members.isEmpty) {
-      insertion = parent.multiline ? '\n  $member\n' : member;
-    } else {
-      final first = parent.members.values.first;
-      final prefix = text.substring(parent.start + 1, first.keyStart);
-      final newlineIndex = prefix.lastIndexOf('\n');
-      if (newlineIndex >= 0) {
-        final indent = prefix.substring(newlineIndex + 1);
-        insertion = ',\n$indent$member';
-      } else {
-        insertion = ', $member';
-      }
-    }
-    final updated =
-        '${text.substring(0, close)}$insertion${text.substring(close)}';
-    return _JsonDocument._(_JsonAst.parse(updated));
-  }
-
-  _JsonDocument _remove(
-    List<String> path,
-    _JsonNode parent,
-    _JsonMember member,
-  ) {
-    final members = parent.members.values.toList();
-    final index = members.indexOf(member);
-    final int start;
-    final int end;
-    if (index < members.length - 1) {
-      start = member.memberStart;
-      end = members[index + 1].memberStart;
-    } else if (index > 0) {
-      start = members[index - 1].value.end;
-      end = member.value.end;
-    } else {
-      start = member.memberStart;
-      end = member.value.end;
-    }
-    final updated = text.substring(0, start) + text.substring(end);
-    return _JsonDocument._(_JsonAst.parse(updated));
-  }
-
-  _JsonDocument _membership(
-    List<String> path,
-    _JsonNode array,
-    List<Object?> desired,
-  ) {
-    final wanted = desired.map((item) => jsonEncode(item)).toSet();
-    final existing = <String, _JsonNode>{};
-    for (final item in array.items) {
-      existing[jsonEncode(item.value)] = item;
-    }
-    var updated = text;
-    for (final entry in existing.entries) {
-      if (wanted.contains(entry.key)) continue;
-      final index = array.items.indexOf(entry.value);
-      final items = array.items;
-      final int start;
-      final int end;
-      if (index < items.length - 1) {
-        start = entry.value.start;
-        end = items[index + 1].start;
-      } else if (index > 0) {
-        start = items[index - 1].end;
-        end = entry.value.end;
-      } else {
-        start = entry.value.start;
-        end = entry.value.end;
-      }
-      updated = updated.substring(0, start) + updated.substring(end);
-      return _JsonDocument._(_JsonAst.parse(updated))
-          .setUnit(path, desired, remove: false);
-    }
-    for (final item in desired) {
-      if (existing.containsKey(jsonEncode(item))) continue;
-      final close = array.end - 1;
-      final insertion = array.items.isEmpty
-          ? jsonEncode(item)
-          : ', ${jsonEncode(item)}';
-      updated =
-          updated.substring(0, close) + insertion + updated.substring(close);
-      return _JsonDocument._(_JsonAst.parse(updated))
-          .setUnit(path, desired, remove: false);
-    }
-    return _JsonDocument._(_JsonAst.parse(updated));
-  }
-}
-
-final class _JsonAst {
-  _JsonAst._(this.text, this.root);
-  final String text;
-  final _JsonNode root;
-
-  factory _JsonAst.empty() => _JsonAst._(
-    '{}\n',
-    _JsonNode(0, 2, const <String, Object?>{}, const {}, const [], false),
-  );
-
-  static _JsonAst parse(String text) {
-    final parser = _JsonAstParser(text);
-    final node = parser.node(0);
-    parser.space();
-    if (parser.index != text.length) {
-      throw const FormatException('Trailing JSON content.');
-    }
-    if (node.value is! Map<String, Object?>) {
-      throw const FormatException('Expected a JSON object.');
-    }
-    return _JsonAst._(text, node);
-  }
-}
-
-final class _JsonNode {
-  _JsonNode(
-    this.start,
-    this.end,
-    this.value,
-    this.members,
-    this.items,
-    this.multiline,
-  );
-  final int start;
-  final int end;
-  final Object? value;
-  final Map<String, _JsonMember> members;
-  final List<_JsonNode> items;
-  final bool multiline;
-}
-
-final class _JsonMember {
-  _JsonMember(this.key, this.keyStart, this.value, this.memberStart);
-  final String key;
-  final int keyStart;
-  final _JsonNode value;
-  final int memberStart;
-}
-
-final class _JsonAstParser {
-  _JsonAstParser(this.source);
-  final String source;
-  var index = 0;
-  var nodes = 0;
-
-  _JsonNode node(int depth) {
-    if (depth > 64) {
-      throw const FormatException('JSON depth exceeds 64.');
-    }
-    if (++nodes > 100000) {
-      throw const FormatException('JSON node budget exhausted.');
-    }
-    space();
-    if (index >= source.length) {
-      throw const FormatException('Unexpected JSON end.');
-    }
-    final char = source.codeUnitAt(index);
-    if (char == 0x7B) return object(depth);
-    if (char == 0x5B) return array(depth);
-    final start = index;
-    final value = _value();
-    return _JsonNode(start, index, value, const {}, const [], false);
-  }
-
-  _JsonNode object(int depth) {
-    final start = index++;
-    final members = <String, _JsonMember>{};
-    space();
-    if (take(0x7D)) {
-      return _JsonNode(
-        start,
-        index,
-        const <String, Object?>{},
-        members,
-        const <_JsonNode>[],
-        source.substring(start, index).contains('\n'),
-      );
-    }
-    var memberStart = index;
-    while (true) {
-      space();
-      final keyStart = index;
-      final key = string();
-      if (members.containsKey(key)) {
-        throw FormatException('Duplicate JSON key: $key.');
-      }
-      space();
-      if (!take(0x3A)) throw const FormatException('Expected colon.');
-      final valueNode = node(depth + 1);
-      members[key] = _JsonMember(key, keyStart, valueNode, memberStart);
-      space();
-      if (take(0x7D)) {
-        return _JsonNode(
-          start,
-          index,
-          _membersValue(members),
-          members,
-          const <_JsonNode>[],
-          source.substring(start, index).contains('\n'),
-        );
-      }
-      if (!take(0x2C)) throw const FormatException('Expected object comma.');
-      memberStart = index;
-    }
-  }
-
-  _JsonNode array(int depth) {
-    final start = index++;
-    final items = <_JsonNode>[];
-    space();
-    if (take(0x5D)) {
-      return _JsonNode(
-        start,
-        index,
-        <Object?>[],
-        const <String, _JsonMember>{},
-        items,
-        source.substring(start, index).contains('\n'),
-      );
-    }
-    while (true) {
-      items.add(node(depth + 1));
-      space();
-      if (take(0x5D)) {
-        return _JsonNode(
-          start,
-          index,
-          [for (final item in items) item.value],
-          const <String, _JsonMember>{},
-          items,
-          source.substring(start, index).contains('\n'),
-        );
-      }
-      if (!take(0x2C)) throw const FormatException('Expected array comma.');
-    }
-  }
-
-  Map<String, Object?> _membersValue(Map<String, _JsonMember> members) =>
-      <String, Object?>{
-        for (final entry in members.entries) entry.key: entry.value.value.value,
-      };
-
-  Object? _value() {
-    if (index >= source.length) {
-      throw const FormatException('Unexpected JSON end.');
-    }
-    final char = source.codeUnitAt(index);
-    if (char == 0x22) return string();
-    if (source.startsWith('true', index)) {
-      index += 4;
-      return true;
-    }
-    if (source.startsWith('false', index)) {
-      index += 5;
-      return false;
-    }
-    if (source.startsWith('null', index)) {
-      index += 4;
-      return null;
-    }
-    final match = RegExp(
-      r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?',
-    ).matchAsPrefix(source, index);
-    if (match == null) throw const FormatException('Invalid JSON value.');
-    index = match.end;
-    return num.parse(match.group(0)!);
-  }
-
-  String string() {
-    final start = index++;
-    while (index < source.length) {
-      final char = source.codeUnitAt(index++);
-      if (char == 0x22) {
-        return jsonDecode(source.substring(start, index)) as String;
-      }
-      if (char == 0x5C) {
-        if (index >= source.length) break;
-        index++;
-      } else if (char < 0x20) {
-        throw const FormatException('Control character in JSON string.');
-      }
-    }
-    throw const FormatException('Unterminated JSON string.');
-  }
-
-  void space() {
-    while (index < source.length &&
-        const [0x20, 0x09, 0x0A, 0x0D].contains(source.codeUnitAt(index))) {
-      index++;
-    }
-  }
-
-  bool take(int char) {
-    if (index < source.length && source.codeUnitAt(index) == char) {
-      index++;
-      return true;
-    }
-    return false;
-  }
-}
-
-final class _TomlEditor {
-  _TomlEditor(this.text);
-  final String text;
-
-  String apply(List<ParentChange> changes, Map<String, Object?> proposed) {
-    _parseTomlDocument(text);
-    _rejectUnsupportedToml(text);
-    var result = text;
-    final newline = result.contains('\r\n') ? '\r\n' : '\n';
-    if (result.isEmpty) result = '';
-    for (final change in changes) {
-      final parts = change.unit.split('.');
-      if (parts.length == 2 &&
-          parts[0] == 'agents' &&
-          change.action == ParentAction.remove) {
-        result = _removeTomlSection(result, parts);
-        continue;
-      }
-      final value = proposed[change.unit];
-      final section = parts.length == 1
-          ? null
-          : parts.sublist(0, parts.length - 1);
-      final key = parts.last;
-      final range = _findKey(result, section, key);
-      if (range != null) {
-        if (change.action == ParentAction.remove) {
-          result = result.substring(0, range.$1) + result.substring(range.$2);
-        } else {
-          final encoded = _tomlEncode(value);
-          result =
-              '${result.substring(0, range.$3)}$encoded${result.substring(range.$4)}';
-        }
-      } else if (change.action != ParentAction.remove) {
-        final insertion = _sectionInsertion(result, section, newline);
-        final header = insertion.$2
-            ? (section == null ? '' : '[${section.join('.')}]$newline')
-            : '';
-        final line = '$header$key = ${_tomlEncode(value)}$newline';
-        result =
-            '${result.substring(0, insertion.$1)}$line${result.substring(insertion.$1)}';
-      }
-    }
-    if (result.isNotEmpty && !result.endsWith('\n') && text.endsWith('\n')) {
-      result += newline;
-    }
-    return result;
-  }
-
-  String _removeTomlSection(String source, List<String> parts) {
-    final marker = '[${parts.join('.')}]';
-    var offset = 0;
-    var start = -1;
-    for (final line in source.split('\n')) {
-      final trimmed = line.trim();
-      if (start < 0 && trimmed == marker) {
-        start = offset;
-      } else if (start >= 0 && trimmed.startsWith('[')) {
-        return '${source.substring(0, start)}${source.substring(offset)}';
-      }
-      offset += line.length + 1;
-    }
-    return start < 0 ? source : source.substring(0, start);
-  }
-
-  // (lineStart,lineEnd,valueStart,valueEnd) for an existing key assignment.
-  (int, int, int, int)? _findKey(
-    String source,
-    List<String>? section,
-    String key,
-  ) {
-    var currentSection = <String>[];
-    var offset = 0;
-    (int, int, int, int)? found;
-    for (final line in source.split('\n')) {
-      final raw = line.endsWith('\r')
-          ? line.substring(0, line.length - 1)
-          : line;
-      final trimmed = raw.trim();
-      if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
-        final inner = trimmed.substring(1, trimmed.length - 1).trim();
-        currentSection = inner.split('.').map((part) => part.trim()).toList();
-      } else if (_sameSection(currentSection, section)) {
-        final equals = raw.indexOf('=');
-        if (equals > 0) {
-          final rawKey = raw.substring(0, equals).trim();
-          if (rawKey == key || rawKey == '"$key"') {
-            final lineStart = offset;
-            final lineEnd = offset + line.length + 1;
-            final valueStart = () {
-              var cursor = offset + equals + 1;
-              while (cursor < offset + raw.length &&
-                  (raw[cursor - offset] == ' ' ||
-                      raw[cursor - offset] == '\t')) {
-                cursor++;
-              }
-              return cursor;
-            }();
-            var valueEnd = offset + raw.length;
-            final comment = _tomlCommentStart(raw, equals + 1);
-            if (comment >= 0) valueEnd = offset + comment;
-            while (valueEnd > valueStart && raw[valueEnd - offset - 1] == ' ') {
-              valueEnd--;
-            }
-            if (found != null) {
-              throw MambaException(
-                'The TOML unit ${section?.join('.') ?? ''}.$key is ambiguous.',
-                exitCode: 4,
-              );
-            }
-            found = (lineStart, lineEnd, valueStart, valueEnd);
-          }
-        }
-      }
-      offset += line.length + 1;
-    }
-    return found;
-  }
-
-  (int, bool) _sectionInsertion(
-    String source,
-    List<String>? section,
-    String newline,
-  ) {
-    if (section == null) {
-      final header = source.indexOf(RegExp(r'^\[', multiLine: true));
-      return (header < 0 ? source.length : header, false);
-    }
-    final marker = '[${section.join('.')}]';
-    final start = source.indexOf(marker);
-    if (start < 0) {
-      return (source.length, true);
-    }
-    final next = source.indexOf(
-      RegExp(r'^\[', multiLine: true),
-      start + marker.length,
-    );
-    final end = next < 0 ? source.length : next;
-    return (end, false);
-  }
-}
-
-void _rejectUnsupportedToml(String text) {
-  if (text.contains("'''") || text.contains(r'"""')) {
-    throw MambaException(
-      'Multiline TOML strings are not eligible for narrow editing.',
-      exitCode: 4,
-    );
-  }
-  for (final line in text.split('\n')) {
-    final raw = line.endsWith('\r') ? line.substring(0, line.length - 1) : line;
-    final trimmed = raw.trim();
-    if (trimmed.startsWith('[[')) {
-      throw MambaException(
-        'TOML arrays of tables are not eligible for narrow editing.',
-        exitCode: 4,
-      );
-    }
-    if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
-      final header = trimmed.substring(1, trimmed.length - 1);
-      if (header.contains('"') || header.contains("'")) {
-        throw MambaException(
-          'Quoted TOML section keys are not eligible for narrow editing.',
-          exitCode: 4,
-        );
-      }
+/// Applies parent changes to a TOML document through the shared narrow
+/// editor: `agents.<name>` removals retire the whole section, every other
+/// change patches or inserts one key in place.
+String _applyTomlChanges(
+  String text,
+  List<ParentChange> changes,
+  Map<String, Object?> proposed,
+) {
+  final newline = text.contains('\r\n') ? '\r\n' : '\n';
+  var editor = NarrowTomlEditor(text);
+  var result = text;
+  for (final change in changes) {
+    final parts = change.unit.split('.');
+    if (parts.length == 2 &&
+        parts[0] == 'agents' &&
+        change.action == ParentAction.remove) {
+      editor = editor.removeSection(parts);
+      result = editor.text;
       continue;
     }
-    if (trimmed.isEmpty || trimmed.startsWith('#')) continue;
-    final equals = raw.indexOf('=');
-    if (equals <= 0) continue;
-    final rawKey = raw.substring(0, equals).trim();
-    if (rawKey.contains('.') ||
-        rawKey.startsWith('"') ||
-        rawKey.startsWith("'")) {
-      throw MambaException(
-        'Quoted or dotted TOML keys are not eligible for narrow editing.',
-        exitCode: 4,
-      );
+    final value = proposed[change.unit];
+    final section = parts.length == 1
+        ? null
+        : parts.sublist(0, parts.length - 1);
+    final key = parts.last;
+    if (change.action == ParentAction.remove) {
+      editor = editor.removeKey(section, key);
+    } else {
+      editor = editor.setValue(section, key, value);
     }
-    final comment = _tomlCommentStart(raw, equals + 1);
-    final value = raw
-        .substring(equals + 1, comment < 0 ? raw.length : comment)
-        .trim();
-    if (value.startsWith('{')) {
-      throw MambaException(
-        'Inline TOML tables are not eligible for narrow editing.',
-        exitCode: 4,
-      );
-    }
-    if (value.startsWith('[') && !value.endsWith(']')) {
-      throw MambaException(
-        'Multiline TOML arrays are not eligible for narrow editing.',
-        exitCode: 4,
-      );
-    }
+    result = editor.text;
   }
-}
-
-bool _sameSection(List<String> left, List<String>? right) {
-  if (right == null) return left.isEmpty;
-  if (left.length != right.length) return false;
-  for (var i = 0; i < left.length; i++) {
-    if (left[i] != right[i]) return false;
+  if (result.isNotEmpty && !result.endsWith('\n') && text.endsWith('\n')) {
+    result += newline;
   }
-  return true;
-}
-
-int _tomlCommentStart(String line, int from) {
-  var quoted = false;
-  var escaped = false;
-  for (var i = from; i < line.length; i++) {
-    final char = line[i];
-    if (quoted) {
-      if (escaped) {
-        escaped = false;
-      } else if (char == r'\') {
-        escaped = true;
-      } else if (char == '"') {
-        quoted = false;
-      }
-    } else if (char == '"') {
-      quoted = true;
-    } else if (char == '#') {
-      return i;
-    }
-  }
-  return -1;
-}
-
-String _tomlEncode(Object? value) {
-  if (value is String) return jsonEncode(value);
-  if (value is num || value is bool) return '$value';
-  if (value is List) return '[${value.map(_tomlEncode).join(', ')}]';
-  if (value is Map) {
-    return '{ ${value.entries.map((entry) => '${jsonEncode(entry.key.toString())} = ${_tomlEncode(entry.value)}').join(', ')} }';
-  }
-  throw MambaException('Unsupported TOML value type.', exitCode: 2);
+  return result;
 }

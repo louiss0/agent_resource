@@ -6,9 +6,9 @@ import 'package:crypto/crypto.dart';
 import 'package:file/file.dart';
 import 'package:file/local.dart';
 
+import '../shared/bounded_json.dart';
+
 const _maximumLockBytes = 8 * 1024 * 1024;
-const _maximumJsonDepth = 32;
-const _maximumJsonNodes = 100000;
 
 /// The versioned, machine-local pack records stored beside installations.
 final class PackLockDocument {
@@ -622,8 +622,11 @@ final class PackState {
     }
     final Object? decoded;
     try {
-      decoded = _BoundedJsonParser(utf8.decode(bytes, allowMalformed: false))
-          .parse();
+      decoded = BoundedJsonParser(
+        utf8.decode(bytes, allowMalformed: false),
+        rejectDuplicateKeys: false,
+        rejectNonFinite: false,
+      ).parse();
     } on FormatException catch (error) {
       throw FormatException('Invalid installation ledger: ${error.message}');
     }
@@ -823,144 +826,4 @@ Map<String, Object?> _object(Object? value, String label) {
     throw FormatException('$label must be an object.');
   }
   return Map<String, Object?>.unmodifiable(value);
-}
-
-final class _BoundedJsonParser {
-  _BoundedJsonParser(this.input);
-
-  final String input;
-  var index = 0;
-  var nodes = 0;
-
-  Object? parse() {
-    final value = _value(0);
-    _space();
-    if (index != input.length) _fail();
-    return value;
-  }
-
-  Object? _value(int depth) {
-    if (++nodes > _maximumJsonNodes || depth > _maximumJsonDepth) _fail();
-    _space();
-    if (index >= input.length) _fail();
-    switch (input.codeUnitAt(index)) {
-      case 0x7b:
-        return _object(depth);
-      case 0x5b:
-        return _array(depth);
-      case 0x22:
-        return _string();
-      case 0x74:
-        _literal('true');
-        return true;
-      case 0x66:
-        _literal('false');
-        return false;
-      case 0x6e:
-        _literal('null');
-        return null;
-      default:
-        return _number();
-    }
-  }
-
-  Map<String, Object?> _object(int depth) {
-    final result = <String, Object?>{};
-    index++;
-    _space();
-    if (_take(0x7d)) return result;
-    while (true) {
-      _space();
-      if (index >= input.length || input.codeUnitAt(index) != 0x22) _fail();
-      final key = _string();
-      _space();
-      if (!_take(0x3a)) _fail();
-      result[key] = _value(depth + 1);
-      _space();
-      if (_take(0x7d)) return result;
-      if (!_take(0x2c)) _fail();
-    }
-  }
-
-  List<Object?> _array(int depth) {
-    final result = <Object?>[];
-    index++;
-    _space();
-    if (_take(0x5d)) return result;
-    while (true) {
-      result.add(_value(depth + 1));
-      _space();
-      if (_take(0x5d)) return result;
-      if (!_take(0x2c)) _fail();
-    }
-  }
-
-  String _string() {
-    index++;
-    final output = StringBuffer();
-    while (index < input.length) {
-      final code = input.codeUnitAt(index++);
-      if (code == 0x22) return output.toString();
-      if (code < 0x20) _fail();
-      if (code != 0x5c) {
-        output.writeCharCode(code);
-        continue;
-      }
-      if (index >= input.length) _fail();
-      final escaped = input.codeUnitAt(index++);
-      const escapes = <int, String>{
-        0x22: '"',
-        0x5c: r'\',
-        0x2f: '/',
-        0x62: '\b',
-        0x66: '\f',
-        0x6e: '\n',
-        0x72: '\r',
-        0x74: '\t',
-      };
-      if (escapes.containsKey(escaped)) {
-        output.write(escapes[escaped]);
-      } else if (escaped == 0x75) {
-        if (index + 4 > input.length) _fail();
-        final hex = input.substring(index, index + 4);
-        if (!RegExp(r'^[0-9a-fA-F]{4}$').hasMatch(hex)) _fail();
-        output.writeCharCode(int.parse(hex, radix: 16));
-        index += 4;
-      } else {
-        _fail();
-      }
-    }
-    _fail();
-  }
-
-  num _number() {
-    final match = RegExp(
-      r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?',
-    ).matchAsPrefix(input, index);
-    if (match == null) _fail();
-    index = match.end;
-    return num.parse(match.group(0)!);
-  }
-
-  void _literal(String value) {
-    if (!input.startsWith(value, index)) _fail();
-    index += value.length;
-  }
-
-  void _space() {
-    while (index < input.length &&
-        const <int>[0x20, 0x09, 0x0a, 0x0d].contains(input.codeUnitAt(index))) {
-      index++;
-    }
-  }
-
-  bool _take(int code) {
-    if (index < input.length && input.codeUnitAt(index) == code) {
-      index++;
-      return true;
-    }
-    return false;
-  }
-
-  Never _fail() => throw FormatException('Invalid JSON at offset $index.');
 }

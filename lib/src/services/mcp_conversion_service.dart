@@ -1,10 +1,7 @@
-import 'dart:io' show stdout;
-
 import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
-import '../../components/installation_approval.dart';
 import '../conversion/conversion_evidence.dart' show ConversionIdentity;
 import '../harness/harness_catalog.dart';
 import '../mcp/mcp_conversion_account.dart';
@@ -93,13 +90,6 @@ typedef McpConversionApproval = Future<bool> Function(
   String completePlanPreview,
 );
 
-Future<bool> defaultMcpConversionApproval(String completePlanPreview) async {
-  stdout.writeln(completePlanPreview);
-  return InstallationApprovalComponent(
-    label: 'Approve this reviewed MCP conversion plan? (Ctrl+C to cancel)',
-  ).render();
-}
-
 final class _Prepared {
   const _Prepared(
     this.request,
@@ -142,14 +132,13 @@ interface class McpConversionService {
   McpConversionService({
     fslib.FileSystem fileSystem = const local.LocalFileSystem(),
     McpValidationService? validation,
-    McpConversionApproval? approve,
+    this.approve,
   }) : fs = fileSystem,
-       validation = validation ?? McpValidationService(fileSystem: fileSystem),
-       approve = approve ?? defaultMcpConversionApproval;
+       validation = validation ?? McpValidationService(fileSystem: fileSystem);
 
   final fslib.FileSystem fs;
   final McpValidationService validation;
-  final McpConversionApproval approve;
+  final McpConversionApproval? approve;
 
   static const McpNativeResolver _resolver = McpNativeResolver();
 
@@ -175,7 +164,8 @@ interface class McpConversionService {
 
     final interactive = !request.yes || request.interactive;
     if (interactive) {
-      if (!await approve(first.planEnvelope.renderText())) {
+      final review = approve;
+      if (review == null || !await review(first.planEnvelope.renderText())) {
         throw MambaException(
           'Operation cancelled; everything is unchanged.',
           exitCode: 7,

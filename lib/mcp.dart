@@ -5,6 +5,8 @@ import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
+import 'interactive_prompts.dart';
+
 import 'src/resource_lifecycle_boundaries.dart';
 
 import 'mcp_convert.dart';
@@ -54,12 +56,24 @@ final class McpCommand extends GroupCommand {
     final validationService =
         validation ?? McpValidationService(fileSystem: fileSystem);
     final mutationService =
-        mutation ?? McpMutationService(fileSystem: fileSystem);
+        mutation ??
+        McpMutationService(
+          fileSystem: fileSystem,
+          approve: interactiveMcpPlanApproval,
+        );
     final recoveryService =
         recovery ??
-        McpRecoveryService(fileSystem: fileSystem, mutation: mutationService);
+        McpRecoveryService(
+          fileSystem: fileSystem,
+          mutation: mutationService,
+          approve: interactiveMcpPlanApproval,
+        );
     final conversionService =
-        conversion ?? McpConversionService(fileSystem: fileSystem);
+        conversion ??
+        McpConversionService(
+          fileSystem: fileSystem,
+          approve: interactiveMcpConversionApproval,
+        );
     return <Command>[
       McpListCommand(service),
       McpInspectCommand(service),

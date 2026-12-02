@@ -5,6 +5,8 @@ import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
+import 'interactive_prompts.dart';
+
 import 'lifecycle.dart' show LifecycleOutputFormat;
 import 'src/configuration/effective_configuration.dart';
 import 'src/pack/pack_configuration.dart' show PackConfigurationScope;
@@ -31,7 +33,11 @@ final class ConfigCommand extends GroupCommand {
     String? operatingSystem,
   ) {
     final validateService =
-        service ?? PackLifecycleService(fileSystem: fileSystem);
+        service ??
+        PackLifecycleService(
+          fileSystem: fileSystem,
+          prompts: interactivePackPrompts,
+        );
     final workflowService =
         workflow ??
         ConfigurationWorkflowService(

@@ -14,7 +14,7 @@ import 'agent_authoring_service.dart';
 import 'agent_graph_service.dart';
 import 'agent_lifecycle_service.dart';
 import 'lifecycle_state_service.dart';
-import 'parent_config_service.dart' show parseStrictJsonObject;
+import '../shared/bounded_json.dart' show parseStrictJsonObject;
 
 final class ConversionRequest {
   const ConversionRequest({

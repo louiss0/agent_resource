@@ -5,6 +5,8 @@ import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
+import 'interactive_prompts.dart';
+
 import 'src/resource_lifecycle_boundaries.dart';
 
 import 'src/skill_files.dart';
@@ -54,13 +56,31 @@ final class SkillCommand extends GroupCommand {
     final reader = read ?? PromptReadService(fileSystem: fileSystem);
     return [
       SkillCreateCommand(
-        guided: guided ?? GuidedAuthoringService(fileSystem: fileSystem),
+        guided:
+            guided ??
+            GuidedAuthoringService(
+              fileSystem: fileSystem,
+              ask: interactiveGuidedValue,
+              confirm: interactiveGuidedConfirmation,
+            ),
       ),
       SkillEditCommand(
-        guided: guided ?? GuidedAuthoringService(fileSystem: fileSystem),
+        guided:
+            guided ??
+            GuidedAuthoringService(
+              fileSystem: fileSystem,
+              ask: interactiveGuidedValue,
+              confirm: interactiveGuidedConfirmation,
+            ),
       ),
       SkillCloneCommand(
-        guided: guided ?? GuidedAuthoringService(fileSystem: fileSystem),
+        guided:
+            guided ??
+            GuidedAuthoringService(
+              fileSystem: fileSystem,
+              ask: interactiveGuidedValue,
+              confirm: interactiveGuidedConfirmation,
+            ),
       ),
       SkillListCommand(service, guided: guided),
       InspectCommand(
@@ -93,7 +113,12 @@ final class SkillListCommand(
 }) extends Command {
   this
     : _guided =
-          guided ?? GuidedAuthoringService(fileSystem: _lifecycle.state.io.fs),
+          guided ??
+          GuidedAuthoringService(
+            fileSystem: _lifecycle.state.io.fs,
+            ask: interactiveGuidedValue,
+            confirm: interactiveGuidedConfirmation,
+          ),
       super(
         options: [
           _scope,

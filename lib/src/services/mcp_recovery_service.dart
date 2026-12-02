@@ -142,13 +142,12 @@ interface class McpRecoveryService implements McpMutationService {
   McpRecoveryService({
     fslib.FileSystem fileSystem = const local.LocalFileSystem(),
     McpMutationService? mutation,
-    McpPlanApproval? approve,
+    this.approve,
     McpRecoveryIO? io,
   }) : fs = fileSystem,
        _delegate =
            mutation ??
            McpMutationService(fileSystem: fileSystem, approve: approve),
-       approve = approve ?? defaultMcpPlanApproval,
        io = io ?? McpRecoveryIO(fs: fileSystem),
        _state = LifecycleStateService(io: LifecycleIO(fs: fileSystem));
 
@@ -161,7 +160,7 @@ interface class McpRecoveryService implements McpMutationService {
   McpValidationService get validation => _delegate.validation;
 
   @override
-  final McpPlanApproval approve;
+  final McpPlanApproval? approve;
 
   final McpRecoveryIO io;
   final LifecycleStateService _state;
@@ -802,7 +801,8 @@ interface class McpRecoveryService implements McpMutationService {
       );
     }
     if (!request.yes || request.interactive) {
-      final approved = await approve(plan.renderText());
+      final review = approve;
+      final approved = review != null && await review(plan.renderText());
       if (!approved) {
         throw MambaException(
           'Operation cancelled; everything is unchanged.',

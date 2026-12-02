@@ -5,6 +5,8 @@ import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
+import 'interactive_prompts.dart';
+
 import 'src/resource_lifecycle_boundaries.dart';
 
 import 'conversion.dart';
@@ -29,7 +31,13 @@ final class PromptCommand extends GroupCommand {
     fslib.FileSystem fileSystem = const local.LocalFileSystem(),
   }) : super([
          PromptCreateCommand(
-           guided: guided ?? GuidedAuthoringService(fileSystem: fileSystem),
+           guided:
+               guided ??
+               GuidedAuthoringService(
+                 fileSystem: fileSystem,
+                 ask: interactiveGuidedValue,
+                 confirm: interactiveGuidedConfirmation,
+               ),
          ),
          ConversionCommand(coordinator, restore: restore),
          PromptInspectCommand(
@@ -193,7 +201,13 @@ final class PromptListCommand extends Command {
     this._read, {
     this._fileSystem = const local.LocalFileSystem(),
     GuidedAuthoringService? guided,
-  }) : _guided = guided ?? GuidedAuthoringService(fileSystem: _fileSystem),
+  }) : _guided =
+           guided ??
+           GuidedAuthoringService(
+             fileSystem: _fileSystem,
+             ask: interactiveGuidedValue,
+             confirm: interactiveGuidedConfirmation,
+           ),
        super(
          options: [
            _scope,

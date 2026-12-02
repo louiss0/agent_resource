@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:file/file.dart' as fslib;
 import 'package:mamba/mamba.dart';
 
+import '../../interactive_prompts.dart';
 import '../../lifecycle.dart' show LifecycleOutputFormat;
 import '../services/guided_authoring_service.dart';
 import '../services/lifecycle_state_service.dart';
@@ -122,7 +123,7 @@ abstract class GuidedCreateCommand extends Command with HookRunner {
   /// The guided flow and the bound-role route share one confirmation, so a
   /// caller never sees two different consent questions.
   GuidedConfirmationRequest get confirmation =>
-      guided.confirmation ?? defaultGuidedConfirmation;
+      guided.confirmation ?? interactiveGuidedConfirmation;
 
   @override
   Future<String> run(ValueOf valueOf, List<String> args) async {

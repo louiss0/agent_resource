@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:file/file.dart' as fslib;
 import 'package:mamba/mamba.dart';
 
-import '../services/parent_config_service.dart';
+import '../shared/bounded_json.dart' show parseStrictJsonObject;
 import 'mcp_native.dart' show readMcpNativeText;
 import 'mcp_types.dart';
 

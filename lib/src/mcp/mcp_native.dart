@@ -9,7 +9,7 @@ import 'package:toml/toml.dart';
 
 import '../harness/harness_catalog.dart';
 import '../services/lifecycle_state_service.dart';
-import '../services/parent_config_service.dart';
+import '../shared/bounded_json.dart' show parseStrictJsonObject;
 import 'mcp_native_location.dart';
 import 'mcp_types.dart';
 

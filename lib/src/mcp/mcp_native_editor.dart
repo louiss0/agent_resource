@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:mamba/mamba.dart';
 import 'package:toml/toml.dart';
 
+import '../shared/json_document.dart';
 import 'mcp_native.dart' show McpNativeFormat;
 
 /// An entry-level mutation applied to a shared native MCP configuration file.
@@ -80,327 +81,8 @@ Object? _canonical(Object? value) {
   return value;
 }
 
-// ---------------------------------------------------------------------------
-// Range-recording strict JSON parser and editor
-// ---------------------------------------------------------------------------
-
-final class _JsonNode {
-  _JsonNode(this.start, this.end, this.value, this.members, this.multiline);
-  final int start;
-  final int end;
-  final Object? value;
-  final Map<String, _JsonMember> members;
-  final bool multiline;
-}
-
-final class _JsonMember {
-  _JsonMember(this.keyStart, this.value, this.memberStart);
-  final int keyStart;
-  final _JsonNode value;
-  final int memberStart;
-}
-
-final class _JsonParser {
-  _JsonParser(this.source);
-  final String source;
-  var index = 0;
-  var nodes = 0;
-
-  _JsonNode node(int depth) {
-    if (depth > 64) {
-      throw const FormatException('JSON depth exceeds 64.');
-    }
-    if (++nodes > 100000) {
-      throw const FormatException('JSON node budget exhausted.');
-    }
-    space();
-    if (index >= source.length) {
-      throw const FormatException('Unexpected JSON end.');
-    }
-    final char = source.codeUnitAt(index);
-    if (char == 0x7B) {
-      return object(depth);
-    }
-    if (char == 0x5B) {
-      return array(depth);
-    }
-    final start = index;
-    final value = scalar();
-    return _JsonNode(start, index, value, const <String, _JsonMember>{}, false);
-  }
-
-  _JsonNode object(int depth) {
-    final start = index++;
-    final members = <String, _JsonMember>{};
-    space();
-    if (take(0x7D)) {
-      return _JsonNode(start, index, const <String, Object?>{}, members, false);
-    }
-    var memberStart = index;
-    while (true) {
-      space();
-      final keyStart = index;
-      final key = string();
-      if (members.containsKey(key)) {
-        throw FormatException('Duplicate JSON key: $key.');
-      }
-      space();
-      if (!take(0x3A)) {
-        throw const FormatException('Expected colon.');
-      }
-      final valueNode = node(depth + 1);
-      members[key] = _JsonMember(keyStart, valueNode, memberStart);
-      space();
-      if (take(0x7D)) {
-        return _JsonNode(
-          start,
-          index,
-          <String, Object?>{
-            for (final e in members.entries) e.key: e.value.value.value,
-          },
-          members,
-          source.substring(start, index).contains('\n'),
-        );
-      }
-      if (!take(0x2C)) {
-        throw const FormatException('Expected object comma.');
-      }
-      memberStart = index;
-    }
-  }
-
-  _JsonNode array(int depth) {
-    final start = index++;
-    final items = <Object?>[];
-    space();
-    if (take(0x5D)) {
-      return _JsonNode(
-        start,
-        index,
-        <Object?>[],
-        const <String, _JsonMember>{},
-        false,
-      );
-    }
-    while (true) {
-      items.add(node(depth + 1).value);
-      space();
-      if (take(0x5D)) {
-        return _JsonNode(
-          start,
-          index,
-          items,
-          const <String, _JsonMember>{},
-          false,
-        );
-      }
-      if (!take(0x2C)) {
-        throw const FormatException('Expected array comma.');
-      }
-    }
-  }
-
-  Object? scalar() {
-    if (index >= source.length) {
-      throw const FormatException('Unexpected JSON end.');
-    }
-    final char = source.codeUnitAt(index);
-    if (char == 0x22) {
-      return string();
-    }
-    if (source.startsWith('true', index)) {
-      index += 4;
-      return true;
-    }
-    if (source.startsWith('false', index)) {
-      index += 5;
-      return false;
-    }
-    if (source.startsWith('null', index)) {
-      index += 4;
-      return null;
-    }
-    final match = RegExp(
-      r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?',
-    ).matchAsPrefix(source, index);
-    if (match == null) {
-      throw const FormatException('Invalid JSON value.');
-    }
-    index = match.end;
-    return num.parse(match.group(0)!);
-  }
-
-  String string() {
-    final start = index++;
-    while (index < source.length) {
-      final char = source.codeUnitAt(index++);
-      if (char == 0x22) {
-        return jsonDecode(source.substring(start, index)) as String;
-      }
-      if (char == 0x5C) {
-        if (index >= source.length) {
-          break;
-        }
-        index++;
-      } else if (char < 0x20) {
-        throw const FormatException('Control character in JSON string.');
-      }
-    }
-    throw const FormatException('Unterminated JSON string.');
-  }
-
-  void space() {
-    while (index < source.length &&
-        const [0x20, 0x09, 0x0A, 0x0D].contains(source.codeUnitAt(index))) {
-      index++;
-    }
-  }
-
-  bool take(int char) {
-    if (index < source.length && source.codeUnitAt(index) == char) {
-      index++;
-      return true;
-    }
-    return false;
-  }
-}
-
-final class _JsonDoc {
-  _JsonDoc(this.text, this.root);
-  final String text;
-  final _JsonNode root;
-
-  factory _JsonDoc.parse(String text) {
-    final parser = _JsonParser(text);
-    final node = parser.node(0);
-    parser.space();
-    if (parser.index != text.length) {
-      throw const FormatException('Trailing JSON content.');
-    }
-    if (node.value is! Map) {
-      throw const FormatException('Expected a JSON object.');
-    }
-    return _JsonDoc(text, node);
-  }
-
-  Object? valueAt(List<String> path) {
-    Object? current = root.value;
-    for (final part in path) {
-      if (current is! Map || !current.containsKey(part)) {
-        return null;
-      }
-      current = current[part];
-    }
-    return current;
-  }
-
-  _JsonNode? objectAt(List<String> path) {
-    var node = root;
-    for (final part in path) {
-      if (node.value is! Map) {
-        return null;
-      }
-      final member = node.members[part];
-      if (member == null) {
-        return null;
-      }
-      node = member.value;
-    }
-    return node.value is Map ? node : null;
-  }
-
-  _JsonDoc setField(List<String> path, Object? value, {required bool remove}) {
-    if (remove && valueAt(path) == null) {
-      return this;
-    }
-    final parent = objectAt(path.sublist(0, path.length - 1));
-    if (parent == null) {
-      if (remove) {
-        return this;
-      }
-      final insertion = path.first;
-      final existing = valueAt([insertion]);
-      final subtree = existing is Map
-          ? Map<String, Object?>.from(existing)
-          : <String, Object?>{};
-      var cursor = subtree;
-      for (final part in path.skip(1).take(path.length - 2)) {
-        final next = <String, Object?>{};
-        cursor[part] = next;
-        cursor = next;
-      }
-      cursor[path.last] = value;
-      return setField([insertion], subtree, remove: false);
-    }
-    final member = parent.members[path.last];
-    if (member == null) {
-      if (remove) {
-        return this;
-      }
-      return _insert(path, parent, value);
-    }
-    if (remove) {
-      return _remove(parent, member);
-    }
-    final target = member.value;
-    final updated =
-        '${text.substring(0, target.start)}'
-        '${jsonEncode(value)}${text.substring(target.end)}';
-    return _reparse(updated);
-  }
-
-  _JsonDoc _insert(List<String> path, _JsonNode parent, Object? value) {
-    final member = '${jsonEncode(path.last)}: ${jsonEncode(value)}';
-    final newline = text.contains('\r\n') ? '\r\n' : '\n';
-    final close = parent.end - 1;
-    final String insertion;
-    if (parent.members.isEmpty) {
-      insertion = parent.multiline ? '$newline  $member$newline' : member;
-    } else {
-      final first = parent.members.values.first;
-      final prefix = text.substring(parent.start + 1, first.keyStart);
-      final newlineIndex = prefix.lastIndexOf('\n');
-      if (newlineIndex >= 0) {
-        final indent = prefix.substring(newlineIndex + 1);
-        insertion = ',$newline$indent$member';
-      } else {
-        insertion = ', $member';
-      }
-    }
-    return _reparse(
-      '${text.substring(0, close)}$insertion${text.substring(close)}',
-    );
-  }
-
-  _JsonDoc _remove(_JsonNode parent, _JsonMember member) {
-    final members = parent.members.values.toList();
-    final index = members.indexOf(member);
-    final int start;
-    final int end;
-    if (index < members.length - 1) {
-      start = member.memberStart;
-      end = members[index + 1].memberStart;
-    } else if (index > 0) {
-      start = members[index - 1].value.end;
-      end = member.value.end;
-    } else {
-      start = member.memberStart;
-      end = member.value.end;
-    }
-    return _reparse('${text.substring(0, start)}${text.substring(end)}');
-  }
-
-  _JsonDoc _reparse(String updated) {
-    try {
-      return _JsonDoc.parse(updated);
-    } on FormatException catch (error) {
-      throw _invalid(error.message);
-    }
-  }
-}
-
 final class _JsonEntryEditor {
-  _JsonEntryEditor(String text) : _text = text.trim().isEmpty ? '{}\n' : text;
+  _JsonEntryEditor(this._text);
 
   final String _text;
   static const String _section = 'mcpServers';
@@ -417,17 +99,17 @@ final class _JsonEntryEditor {
     switch (mutation) {
       case McpInsertEntry():
         return _doc()
-            .setField([_section, name], mutation.fields, remove: false)
+            .setValue([_section, name], mutation.fields, remove: false)
             .text;
       case McpRemoveEntry():
-        return _doc().setField([_section, name], null, remove: true).text;
+        return _doc().setValue([_section, name], null, remove: true).text;
       case McpPatchEntry():
         var doc = _doc();
         final current = mutation.current;
         final proposed = mutation.proposed;
         for (final key in current.keys.toList()) {
           if (!proposed.containsKey(key)) {
-            doc = doc.setField([_section, name, key], null, remove: true);
+            doc = doc.setValue([_section, name, key], null, remove: true);
           }
         }
         for (final entry in proposed.entries) {
@@ -435,7 +117,7 @@ final class _JsonEntryEditor {
               _same(current[entry.key], entry.value)) {
             continue;
           }
-          doc = doc.setField(
+          doc = doc.setValue(
             [_section, name, entry.key],
             entry.value,
             remove: false,
@@ -445,9 +127,9 @@ final class _JsonEntryEditor {
     }
   }
 
-  _JsonDoc _doc() {
+  JsonDocument _doc() {
     try {
-      return _JsonDoc.parse(_text);
+      return JsonDocument.parse(_text);
     } on FormatException catch (error) {
       throw _invalid(error.message);
     }

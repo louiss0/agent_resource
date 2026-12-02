@@ -6,6 +6,8 @@ import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
+import 'interactive_prompts.dart';
+
 import 'src/resource_lifecycle_boundaries.dart';
 
 import 'src/agent_inspection.dart';
@@ -101,7 +103,12 @@ final class AgentCommand extends GroupCommand {
       ),
       AgentCreateCommand(
         guided:
-            guided ?? GuidedAuthoringService(fileSystem: service.fileSystem),
+            guided ??
+            GuidedAuthoringService(
+              fileSystem: service.fileSystem,
+              ask: interactiveGuidedValue,
+              confirm: interactiveGuidedConfirmation,
+            ),
       ),
       AgentComposeCommand(service: authoringService),
       AgentCloneCommand(service: authoringService),
@@ -387,7 +394,12 @@ final class AgentListCommand(
 }) extends Command {
   this
     : _guided =
-          guided ?? GuidedAuthoringService(fileSystem: _lifecycle.fileSystem),
+          guided ??
+          GuidedAuthoringService(
+            fileSystem: _lifecycle.fileSystem,
+            ask: interactiveGuidedValue,
+            confirm: interactiveGuidedConfirmation,
+          ),
       super(
         options: [
           _scope,

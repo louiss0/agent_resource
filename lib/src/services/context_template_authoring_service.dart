@@ -6,9 +6,6 @@ import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
-import '../../components/context_template_selector.dart';
-import '../../components/guided_value.dart';
-import '../../components/installation_approval.dart';
 import '../authoring/authoring_inputs.dart';
 import '../authoring/authoring_receipt.dart';
 import '../context/context_authoring_plan.dart';
@@ -87,13 +84,9 @@ interface class ContextTemplateAuthoringService {
             drafts: draftService,
             fileSystem: fileSystem,
           ),
-      ask ?? ((label) async => GuidedValueComponent(label: label).render()),
-      select ??
-          ((options) async =>
-              ContextTemplateSelectorComponent(options: options).render()),
-      confirm ??
-          ((summary) async =>
-              InstallationApprovalComponent(label: summary).render()),
+      ask,
+      select,
+      confirm,
       terminal ?? _processHasTerminal,
     );
   }
@@ -117,9 +110,9 @@ interface class ContextTemplateAuthoringService {
   final ContextTemplateService _templates;
   final InstructionDraftService _drafts;
   final EditorInteractionService _editor;
-  final ContextTemplateAsk _ask;
-  final ContextTemplateSelect _select;
-  final ContextTemplateConfirm _confirm;
+  final ContextTemplateAsk? _ask;
+  final ContextTemplateSelect? _select;
+  final ContextTemplateConfirm? _confirm;
   final bool Function() _terminal;
 
   /// The file system shared with the composition root.
@@ -303,7 +296,7 @@ interface class ContextTemplateAuthoringService {
       );
     }
     if (request.create) {
-      final answer = await _ask('Context template name');
+      final answer = await _ask?.call('Context template name');
       if (answer == null || answer.trim().isEmpty) {
         throw _cancel(
           'NAME_PROMPT_CANCELLED',
@@ -323,7 +316,7 @@ interface class ContextTemplateAuthoringService {
         request,
       );
     }
-    final selected = await _select(names);
+    final selected = await _select?.call(names);
     if (selected == null || selected.trim().isEmpty) {
       throw _cancel(
         'TEMPLATE_SELECTION_CANCELLED',
@@ -556,7 +549,8 @@ interface class ContextTemplateAuthoringService {
   ) async {
     final summary = 'Apply context plan ${plan.planId} for "${plan.name}"?';
     if (request.interactive && !request.unattended && hasTerminal) {
-      final approved = await _confirm(summary);
+      final approved =
+          await (_confirm?.call(summary) ?? Future<bool>.value(false));
       if (!approved) {
         throw _cancel(
           'PUBLICATION_CANCELLED',

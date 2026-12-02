@@ -37,6 +37,7 @@ import 'src/services/context_injection_service.dart';
 import 'src/services/context_template_service.dart';
 import 'src/services/context_template_authoring_service.dart';
 import 'components/installation_approval.dart';
+import 'interactive_prompts.dart';
 
 const applicationVersion = String.fromEnvironment(
   'AGENT_RESOURCE_VERSION',
@@ -79,7 +80,12 @@ Executor createExecutor({
   String? configurationOperatingSystem,
 }) {
   final guidedService =
-      guided ?? GuidedAuthoringService(fileSystem: fileSystem);
+      guided ??
+      GuidedAuthoringService(
+        fileSystem: fileSystem,
+        ask: interactiveGuidedValue,
+        confirm: interactiveGuidedConfirmation,
+      );
   return Executor(
     'agent_resource',
     'Manage resources consumed by AI coding harnesses.',

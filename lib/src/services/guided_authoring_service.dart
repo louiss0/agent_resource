@@ -5,22 +5,12 @@ import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
-import '../../components/guided_value.dart';
-import '../../components/installation_approval.dart';
 import '../authoring/authoring_inputs.dart';
 import 'authoring_plan_service.dart';
 import 'authoring_publication_service.dart';
 import 'editor_interaction_service.dart';
 import 'instruction_draft_service.dart';
 import 'lifecycle_state_service.dart';
-
-/// The default question that collects one native field value.
-Future<String?> defaultGuidedValue(String label) =>
-    GuidedValueComponent(label: label).render();
-
-/// The default question that confirms the publication.
-Future<bool> defaultGuidedConfirmation(String summary) =>
-    InstallationApprovalComponent(label: summary).render();
 
 /// The number of correction rounds one guided run attempts.
 ///
@@ -147,8 +137,8 @@ interface class GuidedAuthoringService {
       publication ?? AuthoringPublicationService(fileSystem: fileSystem),
       draftService,
       editorService,
-      ask ?? defaultGuidedValue,
-      confirm ?? defaultGuidedConfirmation,
+      ask,
+      confirm,
       fileSystem,
       terminal,
     );

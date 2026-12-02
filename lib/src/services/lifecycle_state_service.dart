@@ -10,6 +10,7 @@ import 'package:mamba/mamba.dart';
 import 'package:path/path.dart' as p;
 
 import '../conversion/conversion_evidence.dart';
+import '../shared/bounded_json.dart';
 import '../conversion/derived_prompt.dart';
 import '../conversion/route_journal_evidence.dart';
 import '../conversion/conversion_restore_evidence.dart';
@@ -6768,7 +6769,7 @@ interface class LifecycleStateService {
       );
     }
     try {
-      return _BoundedJsonParser(utf8.decode(bytes, allowMalformed: false))
+      return BoundedJsonParser(utf8.decode(bytes, allowMalformed: false))
           .parse();
     } on FormatException catch (error) {
       throw MambaException(
@@ -7256,135 +7257,3 @@ Object? _terminalSafe(Object? value) {
 }
 
 /// Duplicate-key, depth and node enforcing JSON parser for management data.
-final class _BoundedJsonParser {
-  _BoundedJsonParser(this.source);
-  final String source;
-  var index = 0;
-  var nodes = 0;
-
-  Object? parse([int depth = 0]) {
-    if (depth > maxManagementDepth) {
-      throw const FormatException('JSON depth exceeds 32.');
-    }
-    if (++nodes > maxManagementNodes) {
-      throw const FormatException('JSON node count exceeds 100000.');
-    }
-    _space();
-    if (index >= source.length) {
-      throw const FormatException('Unexpected end of JSON.');
-    }
-    final char = source.codeUnitAt(index);
-    final Object? value;
-    if (char == 0x7B) {
-      value = _map(depth);
-    } else if (char == 0x5B) {
-      value = _array(depth);
-    } else if (char == 0x22) {
-      value = _stringValue();
-    } else if (source.startsWith('true', index)) {
-      index += 4;
-      value = true;
-    } else if (source.startsWith('false', index)) {
-      index += 5;
-      value = false;
-    } else if (source.startsWith('null', index)) {
-      index += 4;
-      value = null;
-    } else {
-      value = _number();
-    }
-    if (depth == 0) {
-      _space();
-      if (index != source.length) {
-        throw const FormatException('Trailing JSON content.');
-      }
-    }
-    return value;
-  }
-
-  Map<String, Object?> _map(int depth) {
-    index++;
-    final result = <String, Object?>{};
-    _space();
-    if (_take(0x7D)) return result;
-    while (true) {
-      _space();
-      if (index >= source.length || source.codeUnitAt(index) != 0x22) {
-        throw const FormatException('Expected an object key.');
-      }
-      final key = _stringValue();
-      if (result.containsKey(key)) {
-        throw FormatException('Duplicate JSON key: $key.');
-      }
-      _space();
-      if (!_take(0x3A)) throw const FormatException('Expected a colon.');
-      result[key] = parse(depth + 1);
-      _space();
-      if (_take(0x7D)) return result;
-      if (!_take(0x2C)) {
-        throw const FormatException('Expected an object comma.');
-      }
-    }
-  }
-
-  List<Object?> _array(int depth) {
-    index++;
-    final result = <Object?>[];
-    _space();
-    if (_take(0x5D)) return result;
-    while (true) {
-      result.add(parse(depth + 1));
-      _space();
-      if (_take(0x5D)) return result;
-      if (!_take(0x2C)) throw const FormatException('Expected an array comma.');
-    }
-  }
-
-  String _stringValue() {
-    final start = index;
-    index++;
-    while (index < source.length) {
-      final char = source.codeUnitAt(index++);
-      if (char == 0x22) {
-        final raw = source.substring(start, index);
-        return jsonDecode(raw) as String;
-      }
-      if (char == 0x5C) {
-        if (index >= source.length) break;
-        index++;
-      } else if (char < 0x20) {
-        throw const FormatException('Control character in JSON string.');
-      }
-    }
-    throw const FormatException('Unterminated JSON string.');
-  }
-
-  num _number() {
-    final match = RegExp(
-      r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?',
-    ).matchAsPrefix(source, index);
-    if (match == null) throw const FormatException('Invalid JSON value.');
-    index = match.end;
-    final raw = match.group(0)!;
-    final value = num.parse(raw);
-    if (value is double && !value.isFinite) {
-      throw const FormatException('Non-finite JSON number.');
-    }
-    return value;
-  }
-
-  void _space() {
-    while (index < source.length &&
-        const [0x20, 0x09, 0x0A, 0x0D].contains(source.codeUnitAt(index))) {
-      index++;
-    }
-  }
-
-  bool _take(int char) {
-    if (index < source.length && source.codeUnitAt(index) == char) {
-      index++;
-      return true;
-    }
-    return false;
-  }
-}

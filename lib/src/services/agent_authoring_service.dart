@@ -15,7 +15,7 @@ import '../skill_files.dart';
 import 'agent_graph_service.dart';
 import 'agent_lifecycle_service.dart';
 import 'lifecycle_state_service.dart';
-import 'parent_config_service.dart' show parseStrictJsonObject;
+import '../shared/bounded_json.dart' show parseStrictJsonObject;
 
 final Set<String> _authoringHarnessNames = HarnessCatalog.instance.descriptors
     .map((descriptor) => descriptor.wireName)

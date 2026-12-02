@@ -5,7 +5,7 @@ import 'package:mamba/mamba.dart';
 
 import '../conversion/conversion_evidence.dart'
     show ConversionIdentity, conversionEvidenceSchemaVersion;
-import '../services/parent_config_service.dart' show parseStrictJsonObject;
+import '../shared/bounded_json.dart' show parseStrictJsonObject;
 import 'mcp_native.dart' show mcpCanonicalDigest, readMcpNativeText;
 import 'mcp_types.dart' show McpRegistrationIdentity;
 

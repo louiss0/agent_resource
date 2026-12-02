@@ -1,12 +1,10 @@
 import 'dart:convert';
-import 'dart:io' show stdout;
 
 import 'package:crypto/crypto.dart';
 import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
-import '../../components/installation_approval.dart';
 import '../harness/harness_catalog.dart';
 import '../mcp/mcp_envelope.dart';
 import '../mcp/mcp_native.dart';
@@ -110,15 +108,6 @@ final class McpMutationRequest {
 /// tests inject a scripted function. A decline (false) cancels with no writes.
 typedef McpPlanApproval = Future<bool> Function(String completePlanPreview);
 
-/// Production review: disclose the complete redacted plan, then require a
-/// confirmation. When no terminal is attached approval is false (cancelled).
-Future<bool> defaultMcpPlanApproval(String completePlanPreview) async {
-  stdout.writeln(completePlanPreview);
-  return InstallationApprovalComponent(
-    label: 'Approve this reviewed MCP mutation plan? (Ctrl+C to cancel)',
-  ).render();
-}
-
 /// Read-only snapshot of the current shared-file state, used for both planning
 /// and the post-review re-verification.
 final class _Snapshot {
@@ -181,14 +170,13 @@ interface class McpMutationService {
   McpMutationService({
     fslib.FileSystem fileSystem = const local.LocalFileSystem(),
     McpValidationService? validation,
-    McpPlanApproval? approve,
+    this.approve,
   }) : fs = fileSystem,
-       validation = validation ?? McpValidationService(fileSystem: fileSystem),
-       approve = approve ?? defaultMcpPlanApproval;
+       validation = validation ?? McpValidationService(fileSystem: fileSystem);
 
   final fslib.FileSystem fs;
   final McpValidationService validation;
-  final McpPlanApproval approve;
+  final McpPlanApproval? approve;
 
   static const McpNativeResolver _resolver = McpNativeResolver();
 
@@ -232,7 +220,9 @@ interface class McpMutationService {
 
     final interactive = !request.yes || request.interactive;
     if (interactive) {
-      final approved = await approve(first.planEnvelope.renderText());
+      final review = approve;
+      final approved =
+          review != null && await review(first.planEnvelope.renderText());
       if (!approved) {
         throw MambaException(
           'Operation cancelled; everything is unchanged.',
