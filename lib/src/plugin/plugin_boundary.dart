@@ -93,12 +93,24 @@ String? containedPluginRoot({
   required String relativePath,
   required fslib.FileSystem fileSystem,
 }) {
-  final start = relativePath == '.'
-      ? sourceRoot
-      : fileSystem.path.joinAll([sourceRoot, ...p.posix.split(relativePath)]);
+  // Each component from the source root down to the starting directory must
+  // be a real directory: followLinks: false on the full path only guards the
+  // final component, while the filesystem still resolves a linked intermediate
+  // component. A marker found through such a link belongs to the link target's
+  // tree, not to this Pack-relative path.
+  var start = sourceRoot;
   if (fileSystem.typeSync(start, followLinks: false) !=
       FileSystemEntityType.directory) {
     return null;
+  }
+  if (relativePath != '.') {
+    for (final segment in p.posix.split(relativePath)) {
+      start = fileSystem.path.join(start, segment);
+      if (fileSystem.typeSync(start, followLinks: false) !=
+          FileSystemEntityType.directory) {
+        return null;
+      }
+    }
   }
   final pending = [(start, relativePath)];
   while (pending.isNotEmpty) {

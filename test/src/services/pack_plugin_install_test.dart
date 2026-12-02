@@ -418,19 +418,59 @@ track = { kind = "local" }
             );
         final command =
             (result.report! as PluginInstallReport).activationCommand!;
-        // The locator is redacted like the recorded source provenance.
+        // The locator is redacted like the recorded source provenance,
+        // without leaving empty query or fragment delimiters behind.
+        final redacted = sanitizeLocator(
+          'https://operator:s3cret@example.com/kit.tar.gz?token=t0ken#part',
+        );
+        expect(redacted, 'https://example.com/kit.tar.gz');
         expect(
           command,
-          startsWith(
-            'agent-resource pack install '
-            "'${sanitizeLocator('https://operator:s3cret@example.com/'
-            'kit.tar.gz?token=t0ken#part')}' --type plugin",
-          ),
+          startsWith('agent-resource pack install $redacted --type plugin'),
         );
-        expect(command, contains('https://example.com/kit.tar.gz'));
+        expect(command, isNot(contains('?#')));
         expect(command, isNot(contains('s3cret')));
         expect(command, isNot(contains('operator')));
         expect(command, isNot(contains('t0ken')));
+      });
+
+      test('the rerun command of a clean HTTPS archive prints the verbatim '
+          'locator and applies the reviewed plan', () async {
+        const archive = 'https://example.com/kit.tar.gz';
+        PackLifecycleService archiving(PluginLaneDriverRegistry drivers) =>
+            PackLifecycleService.withDependencies(
+              fileSystem: fs,
+              pluginDrivers: drivers,
+              acquisition: _LocalAcquisition(source.path, fileSystem: fs),
+            );
+        final drivers = registry();
+        final result = await archiving(drivers)
+            .execute(request(pack: archive, dryRun: true));
+        final command =
+            (result.report! as PluginInstallReport).activationCommand!;
+        // A locator without credentials, query or fragment round-trips
+        // verbatim: no empty delimiters change the Pack key the rerun
+        // resolves.
+        expect(
+          command,
+          startsWith('agent-resource pack install $archive --type plugin'),
+        );
+        expect(command, isNot(contains('?#')));
+
+        // Feeding the printed archive URL and reviewed plan ID back into
+        // the install service applies the original reviewed plan.
+        final planId = RegExp(r'plan_v1_[0-9a-f]+').firstMatch(command)![0]!;
+        journal.clear();
+        final activated = await archiving(drivers).execute(
+          request(
+            pack: archive,
+            clientInstall: true,
+            ackClientsStopped: true,
+            reviewedPlan: planId,
+          ),
+        );
+        expect(activated.outcome, 'activated');
+        expect(writes(), contains('activate codex review-kit'));
       });
 
       test('a lane left available during activation gets the rerun '
@@ -1038,6 +1078,30 @@ track = { kind = "release", artifact = "archive" }
         );
         expect(writes(), isEmpty);
       });
+
+      test('an omitted link matches the Plugin root without regard to '
+          'case', () async {
+        final before = snapshot();
+        await expectLater(
+          omitting(const ['Review-Kit/skills/shared']).execute(request()),
+          refusal('review-kit'),
+        );
+        expect(snapshot(), before);
+        expect(writes(), isEmpty);
+      });
+
+      test(
+        'maps omitted links below a subpath without regard to case',
+        () async {
+          await expectLater(
+            omitting(const [
+              'Packs/Demo/review-kit/skills/shared',
+            ], subpath: 'packs/demo').execute(request()),
+            refusal('review-kit'),
+          );
+          expect(writes(), isEmpty);
+        },
+      );
 
       test('a link omitted outside the selected Plugin does not affect '
           'it', () async {

@@ -1228,5 +1228,18 @@ void _validateSubpath(String subpath) {
 String sanitizeLocator(String locator) {
   final uri = Uri.tryParse(locator);
   if (uri == null || !uri.hasScheme || _isLocal(locator)) return locator;
-  return uri.replace(userInfo: '', query: '', fragment: '').toString();
+  // A locator without credentials, query or fragment carries nothing
+  // sensitive: return it verbatim so the text still resolves to the same
+  // source. Uri.replace cannot clear a query or fragment — an empty value
+  // serializes as a literal trailing delimiter — so a redacted locator is
+  // rebuilt without them.
+  if (uri.userInfo.isEmpty && !uri.hasQuery && !uri.hasFragment) {
+    return locator;
+  }
+  return Uri(
+    scheme: uri.scheme,
+    host: uri.host.isEmpty ? null : uri.host,
+    port: uri.hasPort ? uri.port : null,
+    path: uri.path,
+  ).toString();
 }

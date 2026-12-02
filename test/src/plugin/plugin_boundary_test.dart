@@ -132,6 +132,15 @@ void main() {
       expect(contained('skills/review'), isNull);
     });
 
+    test('the contained walk never starts through a linked ancestor', () {
+      marker('elsewhere/review/assets/kit');
+      directory('skills');
+      fs.link(at('skills/shared')).createSync(at('elsewhere'));
+
+      expect(contained('skills/shared/review'), isNull);
+      expect(contained('skills/shared'), isNull);
+    });
+
     test('a file or missing path contains no Plugin root', () {
       fs.file(at('prompts/assistant.md')).createSync(recursive: true);
 

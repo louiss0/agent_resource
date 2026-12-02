@@ -202,9 +202,13 @@ final class const PluginCandidateDiscovery({
     String root,
     Iterable<String> omittedLinkPaths,
   ) {
+    // The containment comparison folds case like the catalog parser: on a
+    // case-insensitive filesystem an omitted link whose casing differs from
+    // the declared root still names a member of the same Plugin.
+    final foldedRoot = root.toLowerCase();
     final omitted = [
       for (final path in omittedLinkPaths)
-        if (pluginBoundaryContains(root, path)) path,
+        if (pluginBoundaryContains(foldedRoot, path.toLowerCase())) path,
     ]..sort();
     if (omitted.isEmpty) return report;
     return PortablePluginPackageReport(

@@ -1849,13 +1849,17 @@ interface class PackLifecycleService {
   /// the selected root unless a subpath selects a directory inside it.
   List<String> _packRelativeOmittedLinks(AcquisitionWorkspace workspace) {
     final subpath = workspace.provenance.subpath;
+    // The comparisons fold case like the catalog parser: on a
+    // case-insensitive filesystem a materialized path whose casing differs
+    // from the configured subpath still names the same directory.
+    final foldedSubpath = subpath?.toLowerCase();
     return [
       for (final omitted in workspace.omittedLinkPaths)
         if (subpath == null)
           omitted
-        else if (omitted == subpath)
+        else if (omitted.toLowerCase() == foldedSubpath)
           '.'
-        else if (omitted.startsWith('$subpath/'))
+        else if (omitted.toLowerCase().startsWith('$foldedSubpath/'))
           omitted.substring(subpath.length + 1),
     ];
   }
