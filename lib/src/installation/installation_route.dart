@@ -1,7 +1,7 @@
 import 'package:path/path.dart' as p;
 
+import '../lifecycle/lifecycle_models.dart';
 import '../services/acquisition_service.dart';
-import '../services/lifecycle_state_service.dart';
 import 'installation_plan.dart';
 
 /// A consuming harness or the legacy shared storage destination.

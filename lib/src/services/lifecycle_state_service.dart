@@ -10,6 +10,8 @@ import 'package:path/path.dart' as p;
 
 import '../conversion/conversion_evidence.dart';
 import '../lifecycle/management_documents.dart';
+import '../lifecycle/lifecycle_models.dart';
+import '../lifecycle/lifecycle_validation.dart';
 import '../conversion/derived_prompt.dart';
 import '../conversion/route_journal_evidence.dart';
 import '../conversion/conversion_restore_evidence.dart';
@@ -34,6 +36,23 @@ export '../lifecycle/management_documents.dart'
         maxManagementDepth,
         maxManagementNodes,
         maxManagementAggregateBytes;
+
+// The shared lifecycle record model lives in lib/src/lifecycle/; the facade
+// re-exports every record type it previously defined so consumers compile
+// unchanged.
+export '../lifecycle/lifecycle_models.dart'
+    show
+        LifecycleScope,
+        ArtifactKind,
+        ModificationStatus,
+        LifecycleResult,
+        LifecycleCandidate,
+        BaselineEntry,
+        ArtifactBaseline,
+        ExposureRecord,
+        DerivedPromptWrite,
+        DerivedPromptRecord,
+        InstallationRecord;
 
 part 'lifecycle_canonical.dart';
 part 'route_migration_service.dart';
@@ -64,30 +83,6 @@ const maxSkillDepth = 32;
 const maxSkillFileBytes = 64 * 1024 * 1024;
 const maxSkillAggregateBytes = 256 * 1024 * 1024;
 final _coordinationZone = Object();
-
-enum LifecycleScope { project, user, all }
-
-enum ArtifactKind {
-  skillCopy('skill-copy'),
-  skillLink('skill-link'),
-  skillCanonical('skill-canonical'),
-  agentFile('agent-file'),
-
-  /// A tracked Pi prompt template. It exists only for an approved tracked
-  /// conversion; there is no generic Pi prompt installation.
-  promptTemplate('prompt-template');
-
-  const ArtifactKind(this.wireName);
-  final String wireName;
-}
-
-enum ModificationStatus {
-  unchanged,
-  changed,
-  missing,
-  unableToVerify,
-  notVerified,
-}
 
 /// The bundled native-root overrides threaded through bounded requests.
 ///
@@ -547,78 +542,6 @@ final class LifecycleIdInput {
   final String id;
 }
 
-final class LifecycleResult {
-  const new({
-    required this.command,
-    required this.outcome,
-    required this.data,
-    this.diagnostics = const <Map<String, Object?>>[],
-  });
-
-  final String command;
-  final String outcome;
-  final Map<String, Object?> data;
-  final List<Map<String, Object?>> diagnostics;
-
-  Map<String, Object?> envelope() => <String, Object?>{
-    'schemaVersion': 1,
-    'command': command,
-    'outcome': outcome,
-    'data': data,
-    'diagnostics': diagnostics,
-  };
-
-  String renderText() {
-    final buffer = StringBuffer()..writeln('$command: $outcome');
-    void render(Object? value, String indent) {
-      if (value is Map) {
-        for (final entry in value.entries) {
-          if (entry.value is Map || entry.value is List) {
-            buffer.writeln('$indent${entry.key}:');
-            render(entry.value, '$indent  ');
-          } else {
-            buffer.writeln(
-              '$indent${entry.key}: ${_terminalSafe(entry.value)}',
-            );
-          }
-        }
-      } else if (value is List) {
-        if (value.isEmpty) buffer.writeln('$indent[]');
-        for (final item in value) {
-          buffer.writeln('$indent-');
-          render(item, '$indent  ');
-        }
-      } else {
-        buffer.writeln('$indent${_terminalSafe(value)}');
-      }
-    }
-
-    render(data, '');
-    render(<String, Object?>{'diagnostics': diagnostics}, '');
-    return buffer.toString();
-  }
-}
-
-final class LifecycleCandidate {
-  const new({
-    required this.name,
-    required this.nativeForm,
-    this.validatedProfiles = const <String>[],
-    this.knownConsumers = const <String>[],
-    this.nativeLinkKind,
-    this.linkTarget,
-    this.targetResolved,
-  });
-
-  final String name;
-  final String nativeForm;
-  final List<String> validatedProfiles;
-  final List<String> knownConsumers;
-  final String? nativeLinkKind;
-  final String? linkTarget;
-  final String? targetResolved;
-}
-
 /// Native validation and uniqueness supplied by the Skill and Agent slices.
 abstract interface class LifecycleResource {
   ArtifactKind get kind;
@@ -640,99 +563,6 @@ abstract interface class LifecycleResource {
     String? excludePath,
     Set<String> allowedPaths = const <String>{},
   });
-}
-
-final class BaselineEntry {
-  const new({
-    required this.path,
-    required this.type,
-    required this.length,
-    required this.sha256,
-    required this.executable,
-    required this.readOnly,
-    this.target,
-    this.nativeKind,
-    this.originalParent,
-  });
-
-  factory BaselineEntry.fromJson(Object? value) {
-    final map = _object(value, 'baseline entry');
-    final entry = BaselineEntry(
-      path: _relativePath(_string(map, 'path')),
-      type: _enumValue(_string(map, 'type'), const [
-        'file',
-        'directory',
-        'link',
-      ]),
-      length: _nonNegativeInteger(map, 'length'),
-      sha256: _digest(map['sha256']),
-      executable: _bool(map, 'executable'),
-      readOnly: _bool(map, 'readOnly'),
-      target: _nullableString(map, 'target'),
-      nativeKind: _nullableString(map, 'nativeKind'),
-      originalParent: map['originalParent'] == null
-          ? null
-          : _absolutePath(_string(map, 'originalParent')),
-    );
-    if (entry.type == 'link') {
-      if (entry.path != '.' ||
-          entry.length != 0 ||
-          entry.sha256 != null ||
-          entry.target == null ||
-          entry.nativeKind == null ||
-          entry.originalParent == null) {
-        throw const FormatException('Invalid linked-entry baseline.');
-      }
-    } else if (entry.target != null ||
-        entry.nativeKind != null ||
-        entry.originalParent != null) {
-      throw const FormatException('Unexpected link evidence in file baseline.');
-    }
-    return entry;
-  }
-
-  final String path;
-  final String type;
-  final int length;
-  final String? sha256;
-  final bool executable;
-  final bool readOnly;
-  final String? target;
-  final String? nativeKind;
-  final String? originalParent;
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'path': path,
-    'type': type,
-    'length': length,
-    'sha256': sha256,
-    'executable': executable,
-    'readOnly': readOnly,
-    if (target != null) 'target': target,
-    if (nativeKind != null) 'nativeKind': nativeKind,
-    if (originalParent != null) 'originalParent': originalParent,
-  };
-}
-
-final class ArtifactBaseline {
-  const new(this.entries);
-
-  factory ArtifactBaseline.fromJson(Object? value) {
-    final list = _list(value, 'baseline');
-    return ArtifactBaseline([
-      for (final entry in list) BaselineEntry.fromJson(entry),
-    ]);
-  }
-
-  final List<BaselineEntry> entries;
-
-  String get digest => sha256
-      .convert(utf8.encode(jsonEncode([for (final e in entries) e.toJson()])))
-      .toString();
-
-  List<Map<String, Object?>> toJson() => [
-    for (final entry in entries) entry.toJson(),
-  ];
 }
 
 /// One derived Prompt template preserved alongside a managed backup. The
@@ -909,259 +739,6 @@ final class BackupRecord {
     canonicalRecord: canonicalRecord,
     derivedPrompts: derivedPrompts,
   );
-}
-
-final class ExposureRecord {
-  const ExposureRecord({
-    required this.path,
-    required this.target,
-    required this.nativeKind,
-    required this.baseline,
-  });
-
-  factory ExposureRecord.fromJson(Object? value) {
-    final map = _object(value, 'canonical exposure');
-    return ExposureRecord(
-      path: _absolutePath(_string(map, 'path')),
-      target: _enumValue(_string(map, 'target'), const [
-        'claude',
-        'codex',
-        'antigravity',
-      ]),
-      nativeKind: _string(map, 'nativeKind'),
-      baseline: ArtifactBaseline.fromJson(map['baseline']),
-    );
-  }
-
-  final String path;
-  final String target;
-  final String nativeKind;
-  final ArtifactBaseline baseline;
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'path': path,
-    'target': target,
-    'nativeKind': nativeKind,
-    'baseline': baseline.toJson(),
-  };
-}
-
-/// One derived Prompt file rewritten inside a parent replacement.
-typedef DerivedPromptWrite = ({String path, String content, String nativeRoot});
-
-/// A derived native Prompt template published alongside a managed Skill.
-final class DerivedPromptRecord {
-  const DerivedPromptRecord({required this.path, required this.baseline});
-
-  factory DerivedPromptRecord.fromJson(Object? value) {
-    final map = _object(value, 'derived prompt');
-    return DerivedPromptRecord(
-      path: _absolutePath(_string(map, 'path')),
-      baseline: ArtifactBaseline.fromJson(map['baseline']),
-    );
-  }
-
-  final String path;
-  final ArtifactBaseline baseline;
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'path': path,
-    'baseline': baseline.toJson(),
-  };
-}
-
-final class InstallationRecord {
-  const new({
-    required this.installationId,
-    required this.kind,
-    required this.scope,
-    required this.nativeDestination,
-    required this.nativeForm,
-    required this.location,
-    required this.nativeRoot,
-    required this.name,
-    required this.nativeProfile,
-    required this.validatedProfiles,
-    required this.knownConsumers,
-    required this.baseline,
-    required this.lifecycle,
-    required this.origin,
-    required this.backupIds,
-    required this.transactionId,
-    this.exposures = const <ExposureRecord>[],
-    this.derivedPrompts = const <DerivedPromptRecord>[],
-    this.installationRoute,
-  });
-
-  factory InstallationRecord.fromJson(Object? value) {
-    final map = _object(value, 'installation');
-    final scope = _enumValue(_string(map, 'scope'), const ['project', 'user']);
-    final kind = _enumValue(
-      _string(map, 'artifactKind'),
-      ArtifactKind.values.map((value) => value.wireName).toList(),
-    );
-    final canonical = kind == 'skill-canonical';
-    if (canonical) {
-      if (_integer(map, 'recordSchemaVersion') != 2 ||
-          !map.containsKey('exposures')) {
-        throw const FormatException(
-          'Unsupported canonical installation schema.',
-        );
-      }
-    } else if (map.containsKey('recordSchemaVersion') ||
-        map.containsKey('exposures')) {
-      throw const FormatException(
-        'Unexpected canonical installation evidence.',
-      );
-    }
-    final location = _absolutePath(_string(map, 'location'));
-    final nativeRoot = _absolutePath(_string(map, 'nativeRoot'));
-    final path = p.posix.isAbsolute(nativeRoot) ? p.posix : p.context;
-    if (!path.isWithin(nativeRoot, location)) {
-      throw const FormatException('Installation location escapes native root.');
-    }
-    final route = map.containsKey('installationRoute')
-        ? InstallationRoute.fromJson(map['installationRoute'])
-        : null;
-    if (route != null &&
-        (route.scope.name != scope ||
-            switch (route.method) {
-              InstallationMethod.canonical => kind != 'skill-canonical',
-              InstallationMethod.copy => kind != 'skill-copy',
-              InstallationMethod.sourceLink => kind != 'skill-link',
-            })) {
-      throw const FormatException(
-        'Installation route does not match its record.',
-      );
-    }
-    return InstallationRecord(
-      installationId: _id(_string(map, 'installationId'), 'ins'),
-      kind: ArtifactKind.values.firstWhere((value) => value.wireName == kind),
-      scope: LifecycleScope.values.firstWhere((value) => value.name == scope),
-      nativeDestination: _string(map, 'nativeDestination'),
-      nativeForm: _string(map, 'nativeForm'),
-      location: location,
-      nativeRoot: nativeRoot,
-      name: _string(map, 'name'),
-      nativeProfile: _nullableString(map, 'nativeProfile'),
-      validatedProfiles: _stringList(map['validatedProfiles']),
-      knownConsumers: _stringList(map['knownConsumers']),
-      baseline: ArtifactBaseline.fromJson(map['baseline']),
-      lifecycle: _enumValue(_string(map, 'lifecycle'), const [
-        'live',
-        'removed',
-      ]),
-      origin: _object(map['origin'], 'origin'),
-      backupIds: [
-        for (final id in _stringList(map['backupIds'])) _id(id, 'bak'),
-      ],
-      transactionId: _nullableId(map['transactionId'], 'trx'),
-      installationRoute: route,
-      exposures: map['exposures'] == null
-          ? const <ExposureRecord>[]
-          : [
-              for (final exposure in _list(map['exposures'], 'exposures'))
-                ExposureRecord.fromJson(exposure),
-            ],
-      derivedPrompts: map['derivedPrompts'] == null
-          ? const <DerivedPromptRecord>[]
-          : [
-              for (final prompt in _list(
-                map['derivedPrompts'],
-                'derivedPrompts',
-              ))
-                DerivedPromptRecord.fromJson(prompt),
-            ],
-    );
-  }
-
-  final String installationId;
-  final ArtifactKind kind;
-  final LifecycleScope scope;
-  final String nativeDestination;
-  final String nativeForm;
-  final String location;
-  final String nativeRoot;
-  final String name;
-  final String? nativeProfile;
-  final List<String> validatedProfiles;
-  final List<String> knownConsumers;
-  final ArtifactBaseline baseline;
-  final String lifecycle;
-  final Map<String, Object?> origin;
-  final List<String> backupIds;
-  final String? transactionId;
-  final List<ExposureRecord> exposures;
-  final List<DerivedPromptRecord> derivedPrompts;
-  final InstallationRoute? installationRoute;
-
-  InstallationRecord copyWith({
-    ArtifactKind? kind,
-    String? nativeForm,
-    ArtifactBaseline? baseline,
-    String? lifecycle,
-    List<String>? backupIds,
-    String? transactionId,
-    List<ExposureRecord>? exposures,
-    List<DerivedPromptRecord>? derivedPrompts,
-    List<String>? knownConsumers,
-    List<String>? validatedProfiles,
-    Map<String, Object?>? origin,
-    InstallationRoute? installationRoute,
-    bool clearTransaction = false,
-    bool clearInstallationRoute = false,
-  }) => InstallationRecord(
-    installationId: installationId,
-    kind: kind ?? this.kind,
-    scope: scope,
-    nativeDestination: nativeDestination,
-    nativeForm: nativeForm ?? this.nativeForm,
-    location: location,
-    nativeRoot: nativeRoot,
-    name: name,
-    nativeProfile: nativeProfile,
-    validatedProfiles: validatedProfiles ?? this.validatedProfiles,
-    knownConsumers: knownConsumers ?? this.knownConsumers,
-    baseline: baseline ?? this.baseline,
-    lifecycle: lifecycle ?? this.lifecycle,
-    origin: origin ?? this.origin,
-    backupIds: backupIds ?? this.backupIds,
-    transactionId: clearTransaction
-        ? null
-        : transactionId ?? this.transactionId,
-    exposures: exposures ?? this.exposures,
-    derivedPrompts: derivedPrompts ?? this.derivedPrompts,
-    installationRoute: clearInstallationRoute
-        ? null
-        : installationRoute ?? this.installationRoute,
-  );
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'installationId': installationId,
-    'artifactKind': kind.wireName,
-    'scope': scope.name,
-    'nativeDestination': nativeDestination,
-    'nativeForm': nativeForm,
-    'location': location,
-    'nativeRoot': nativeRoot,
-    'name': name,
-    'nativeProfile': nativeProfile,
-    'validatedProfiles': validatedProfiles,
-    'knownConsumers': knownConsumers,
-    'baseline': baseline.toJson(),
-    'origin': origin,
-    'lifecycle': lifecycle,
-    'backupIds': backupIds,
-    'transactionId': transactionId,
-    if (installationRoute != null)
-      'installationRoute': installationRoute!.toJson(),
-    if (kind == ArtifactKind.skillCanonical) ...<String, Object?>{
-      'recordSchemaVersion': 2,
-      'exposures': [for (final exposure in exposures) exposure.toJson()],
-    },
-    if (derivedPrompts.isNotEmpty)
-      'derivedPrompts': [for (final prompt in derivedPrompts) prompt.toJson()],
-  };
 }
 
 interface class LifecycleStateService {
@@ -6906,14 +6483,8 @@ ArtifactKind _contentKind(ArtifactKind kind) => switch (kind) {
   _ => kind,
 };
 
-ArtifactKind _artifactKindFromWire(String value) => switch (value) {
-  'skill-copy' => ArtifactKind.skillCopy,
-  'skill-link' => ArtifactKind.skillLink,
-  'skill-canonical' => ArtifactKind.skillCanonical,
-  'agent-file' => ArtifactKind.agentFile,
-  'prompt-template' => ArtifactKind.promptTemplate,
-  _ => throw FormatException('Unsupported artifact kind: $value'),
-};
+ArtifactKind _artifactKindFromWire(String value) =>
+    artifactKindFromWire(value);
 
 String _resourceLabel(ArtifactKind kind) =>
     kind == ArtifactKind.agentFile ? 'agent' : 'skill';
@@ -6930,130 +6501,31 @@ void _sameCandidate(LifecycleCandidate left, LifecycleCandidate right) {
   }
 }
 
-Map<String, Object?> _object(Object? value, String label) {
-  if (value is! Map<String, Object?>) {
-    throw FormatException('$label must be an object.');
-  }
-  return value;
-}
+Map<String, Object?> _object(Object? value, String label) =>
+    requireObject(value, label);
 
-List<Object?> _list(Object? value, String label) {
-  if (value is! List<Object?>) {
-    throw FormatException('$label must be an array.');
-  }
-  return value;
-}
+List<Object?> _list(Object? value, String label) =>
+    requireList(value, label);
 
-String _string(Map<String, Object?> map, String key) {
-  final value = map[key];
-  if (value is! String || value.isEmpty) {
-    throw FormatException('$key must be a nonempty string.');
-  }
-  return value;
-}
+String _string(Map<String, Object?> map, String key) =>
+    requireString(map, key);
 
-String? _nullableString(Map<String, Object?> map, String key) {
-  final value = map[key];
-  if (value != null && value is! String) {
-    throw FormatException('$key must be a string or null.');
-  }
-  return value as String?;
-}
+int _integer(Map<String, Object?> map, String key) => requireInteger(map, key);
 
-int _integer(Map<String, Object?> map, String key) {
-  final value = map[key];
-  if (value is! int) throw FormatException('$key must be an integer.');
-  return value;
-}
+int _nonNegativeValue(Object? value) => requireNonNegativeValue(value);
 
-int _nonNegativeValue(Object? value) {
-  if (value is! int || value < 0) {
-    throw const FormatException('Expected a non-negative integer.');
-  }
-  return value;
-}
+bool _bool(Map<String, Object?> map, String key) => requireBool(map, key);
 
-int _nonNegativeInteger(Map<String, Object?> map, String key) {
-  final value = _integer(map, key);
-  if (value < 0) throw FormatException('$key must not be negative.');
-  return value;
-}
+String _enumValue(String value, List<String> choices) =>
+    requireEnumValue(value, choices);
 
-bool _bool(Map<String, Object?> map, String key) {
-  final value = map[key];
-  if (value is! bool) throw FormatException('$key must be a boolean.');
-  return value;
-}
+String _id(String value, String prefix) => requireId(value, prefix);
 
-String _enumValue(String value, List<String> choices) {
-  if (!choices.contains(value)) {
-    throw FormatException('Unsupported value: $value.');
-  }
-  return value;
-}
 
-String? _digest(Object? value) {
-  if (value == null) return null;
-  if (value is! String || !RegExp(r'^[a-f0-9]{64}$').hasMatch(value)) {
-    throw const FormatException('Invalid SHA-256 digest.');
-  }
-  return value;
-}
+List<String> _stringList(Object? value) => requireStringList(value);
 
-String _id(String value, String prefix) {
-  if (!RegExp('^${prefix}_[a-f0-9]{32}\$').hasMatch(value)) {
-    throw FormatException('Invalid $prefix identifier.');
-  }
-  return value;
-}
+String _absolutePath(String value) => requireAbsolutePath(value);
 
-String? _nullableId(Object? value, String prefix) =>
-    value == null ? null : _id(value is String ? value : '', prefix);
-
-List<String> _stringList(Object? value) {
-  final list = _list(value, 'string list');
-  if (list.any((item) => item is! String)) {
-    throw const FormatException('Expected a string array.');
-  }
-  return List<String>.unmodifiable(list.cast<String>());
-}
-
-String _absolutePath(String value) {
-  _rejectTerminalControls(value);
-  final path = p.posix.isAbsolute(value) ? p.posix : p.context;
-  if (!path.isAbsolute(value) || path.normalize(value) != value) {
-    throw const FormatException('Expected a normalized absolute path.');
-  }
-  return value;
-}
-
-String _relativePath(String value) {
-  _rejectTerminalControls(value);
-  final path = value.contains('\\') ? p.context : p.posix;
-  if (value.isEmpty ||
-      path.isAbsolute(value) ||
-      path.normalize(value) != value ||
-      path.split(value).any((part) => part == '..')) {
-    throw FormatException('Invalid baseline relative path: $value');
-  }
-  return value;
-}
-
-void _rejectTerminalControls(String value) {
-  if (value.codeUnits.any((unit) => unit < 0x20 || unit == 0x7F)) {
-    throw const FormatException(
-      'Filesystem paths must not contain control characters.',
-    );
-  }
-}
-
-Object? _terminalSafe(Object? value) {
-  if (value is! String) return value;
-  final buffer = StringBuffer();
-  for (final unit in value.codeUnits) {
-    buffer.writeCharCode(unit < 0x20 || unit == 0x7F ? 0x3F : unit);
-  }
-  return buffer.toString();
-}
+void _rejectTerminalControls(String value) => rejectTerminalControls(value);
 
 /// Duplicate-key, depth and node enforcing JSON parser for management data.
