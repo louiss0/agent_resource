@@ -36,6 +36,7 @@ import '../pack/pack_mcp_admission.dart';
 import '../pack/pack_models.dart';
 import '../pack/pack_skill_migration_review.dart';
 import '../pack/pack_state.dart';
+import '../pack/pack_selection.dart';
 import '../pack/pack_validation.dart';
 import '../pack/release_policy.dart' as release_policy;
 import '../pack/skill_admission.dart';
@@ -52,22 +53,9 @@ import 'pack_prompt_service.dart';
 import 'skill_lifecycle_service.dart';
 
 export '../pack/pack_models.dart'
-    show PackResourceType, packDefaultResourceTypes;
+    show PackOperation, PackResourceType, packDefaultResourceTypes;
 
 const _legacyRecoveryExitCode = 6;
-
-enum PackOperation {
-  install,
-  update,
-  migrate,
-  sourceAssociate,
-  sourceChange,
-  remove,
-  rollback,
-  cleanup,
-  validate,
-  configValidate,
-}
 
 final class const PackPrompts({
   final Future<bool> Function(String label)? confirmation,
@@ -2202,15 +2190,18 @@ interface class PackLifecycleService {
           ? detectSkillInstallationTargets(context, _fileSystem)
           : <InstallationTarget>{};
       var selected =
-          _selectCandidates(
-                request,
-                pack,
-                candidates,
-                existing,
-                selectionDecisions,
+          selectPackCandidates(
+                only: request.only,
+                operation: request.operation,
+                resourceType: request.resourceType,
+                pack: pack,
+                candidates: candidates,
+                existing: existing,
+                selectionDecisions: selectionDecisions,
               )
               .where(
-                (candidate) => !declinedGroups.contains(_groupKey(candidate)),
+                (candidate) =>
+                    !declinedGroups.contains(packCandidateGroupKey(candidate)),
               )
               .toList();
       if (request.operation == PackOperation.install &&
@@ -2248,7 +2239,7 @@ interface class PackLifecycleService {
           }
         }
       }
-      final declinedGroupCandidates = <_PackCandidate>[];
+      final declinedGroupCandidates = <PackCandidate>[];
       if (request.interactive && !request.yes && request.only.isEmpty) {
         final review = await _reviewCandidateGroups(selected);
         selected = review.selected;
@@ -2320,7 +2311,7 @@ interface class PackLifecycleService {
       final actions = <String, String>{};
       final installMethods = <String, SkillInstallMethod?>{};
       final installTargets = <String, List<String>>{};
-      final declinedCandidates = <_PackCandidate>[];
+      final declinedCandidates = <PackCandidate>[];
       final planResources = <PackResourcePlan>[];
       for (final candidate in selected) {
         final records = existing
@@ -2561,7 +2552,7 @@ interface class PackLifecycleService {
                   context.scope == LifecycleScope.project));
       if (offersDerived) {
         final perCandidate =
-            <_PackCandidate, Map<String, DerivedPromptAssessment>>{};
+            <PackCandidate, Map<String, DerivedPromptAssessment>>{};
         final eligible = <String>[];
         final ineligible = <String>[];
         for (final candidate in selected) {
@@ -2846,7 +2837,7 @@ interface class PackLifecycleService {
 
   void _preflightRecords(
     PackLifecycleRequest request,
-    List<_PackCandidate> selected,
+    List<PackCandidate> selected,
     List<InstallationRecord> existing,
   ) {
     final selectedNames = selected.map((candidate) => candidate.name).toSet();
@@ -3015,7 +3006,7 @@ interface class PackLifecycleService {
     PackLifecycleRequest request,
     LifecycleContext context,
     PackDefinition pack,
-    _PackCandidate candidate,
+    PackCandidate candidate,
     PackConfiguration configuration, {
     required List<String> targets,
     required SkillInstallMethod? method,
@@ -3057,7 +3048,7 @@ interface class PackLifecycleService {
     PackLifecycleRequest request,
     LifecycleContext context,
     PackDefinition pack,
-    _PackCandidate candidate,
+    PackCandidate candidate,
     InstallationRecord record,
   ) async {
     final sameBytes = record.kind == ArtifactKind.skillLink
@@ -3481,7 +3472,7 @@ interface class PackLifecycleService {
       }
       sourcePath = target;
     }
-    final candidate = _PackCandidate(
+    final candidate = PackCandidate(
       type: request.resourceType,
       name: record.name,
       path: sourcePath,
@@ -3950,7 +3941,7 @@ interface class PackLifecycleService {
 
   InstallationRoute? _routeForRecord(
     LifecycleContext context,
-    _PackCandidate candidate,
+    PackCandidate candidate,
     InstallationRecord record,
   ) {
     if (candidate.type != PackResourceType.skill &&
@@ -3989,7 +3980,7 @@ interface class PackLifecycleService {
     LifecycleContext context,
     LifecycleResource resource,
     InstallationRecord record,
-    _PackCandidate candidate,
+    PackCandidate candidate,
   ) async {
     final derivedWrites = <DerivedPromptWrite>[];
     final oldRoute = record.installationRoute;
@@ -4071,7 +4062,7 @@ interface class PackLifecycleService {
 
   InstallationUnitPlan _installationUnit(
     LifecycleContext context,
-    _PackCandidate candidate,
+    PackCandidate candidate,
     SkillInstallMethod? method,
     List<String> targets,
     PackResourceType type, {
@@ -4257,7 +4248,7 @@ interface class PackLifecycleService {
   }
 
   LifecycleResource _resourceFor(
-    _PackCandidate candidate,
+    PackCandidate candidate,
     SkillInstallMethod? method,
     InstallationUnitPlan unit,
   ) {
@@ -4281,7 +4272,7 @@ interface class PackLifecycleService {
   }
 
   LifecycleResource _resourceForRecord(
-    _PackCandidate candidate,
+    PackCandidate candidate,
     InstallationRecord record,
   ) {
     if (record.kind == ArtifactKind.agentFile) {
@@ -4314,7 +4305,7 @@ interface class PackLifecycleService {
     );
   }
 
-  Future<List<_PackCandidate>> _candidates(
+  Future<List<PackCandidate>> _candidates(
     PackLifecycleRequest request,
     LifecycleContext context,
     AcquisitionWorkspace workspace,
@@ -4378,7 +4369,10 @@ interface class PackLifecycleService {
                 candidate.discoveryGroup,
               ),
           ];
-    final folderApprovals = _folderApprovals(request.allowFolder);
+    final folderApprovals = parseFolderApprovals(
+      request.allowFolder,
+      basename: _fileSystem.path.basename,
+    );
     final rules = request.resourceType == PackResourceType.skill
         ? pack.resources.skills
         : pack.resources.agents;
@@ -4386,7 +4380,7 @@ interface class PackLifecycleService {
       for (final override in rules.overrides)
         override.name: override.extraFolders.toSet(),
     };
-    final result = <_PackCandidate>[];
+    final result = <PackCandidate>[];
     final names = <String, String>{};
     for (final (relative, profile, discoveryRoot, discoveryGroup) in paths) {
       final path = _catalogReader.path(workspace, relative);
@@ -4496,7 +4490,7 @@ interface class PackLifecycleService {
         if (profile != null) 'profile': profile.wireName,
       };
       result.add(
-        _PackCandidate(
+        PackCandidate(
           type: request.resourceType,
           name: name,
           path: candidatePath,
@@ -4531,118 +4525,31 @@ interface class PackLifecycleService {
         ),
       );
     }
-    result.sort(_compareCandidates);
+    result.sort(comparePackCandidates);
     return result;
   }
 
-  List<_PackCandidate> _selectCandidates(
-    PackLifecycleRequest request,
-    PackDefinition pack,
-    List<_PackCandidate> candidates,
-    List<InstallationRecord> existing,
-    Map<String, bool> selectionDecisions,
-  ) {
-    final rules = request.resourceType == PackResourceType.skill
-        ? pack.resources.skills
-        : pack.resources.agents;
-    if (request.only.isNotEmpty) {
-      final known = <String>{
-        ...candidates.map((candidate) => candidate.name),
-        ...existing.map((record) => record.name),
-      };
-      final unknown = request.only
-          .where((name) => !known.contains(name))
-          .toList();
-      if (unknown.isNotEmpty) {
-        throw MambaException(
-          'Unknown native name(s) in pack ${pack.key}: ${unknown.join(', ')}.',
-          exitCode: PackProcessStatus.invalidInput.code,
-        );
-      }
-      return candidates
-          .where((candidate) => request.only.contains(candidate.name))
-          .toList();
-    }
-    return candidates.where((candidate) {
-      if (rules.exclusions.contains(candidate.name) ||
-          selectionDecisions[candidate.name] == false) {
-        return false;
-      }
-      if (selectionDecisions[candidate.name] == true) return true;
-      if (request.operation == PackOperation.update &&
-          existing.every((record) => record.name != candidate.name)) {
-        return true;
-      }
-      return true;
-    }).toList();
-  }
-
-  Map<String, Set<String>> _reusableFolderApprovals(
-    PackLifecycleRequest request,
-    LifecycleContext context,
-    PackConfiguration configuration,
-    List<InstallationRecord> records,
-    PackDefinition pack,
-    AcquisitionProvenance provenance,
-  ) {
-    final approvals =
-        PackState(
-          fileSystem: _fileSystem,
-          stateDirectory: context.stateRoot(),
-        ).read().approvals.where((approval) {
-          return approval['packKey'] == pack.key &&
-              approval['resourceType'] == request.resourceType.name &&
-              approval['scope'] == context.scope.name &&
-              approval['sourceRequested'] == provenance.requestedLocator &&
-              approval['sourceResolved'] == provenance.resolvedLocator;
-        }).toList();
-    final result = <String, Set<String>>{};
-    for (final approval in approvals) {
-      final name = approval['resourceName'];
-      final folder = approval['folder'];
-      if (name is! String || folder is! String) continue;
-      final matchingRecords = records
-          .where((record) => record.name == name)
-          .toList();
-      final requestedTargets = request.target != null
-          ? <String>{request.target!}
-          : pack.install.targets.isNotEmpty
-          ? pack.install.targets.toSet()
-          : configuration.cli.install.targets.toSet();
-      final destinationMatches = matchingRecords.isEmpty
-          ? requestedTargets.contains(approval['destination']) ||
-                (requestedTargets.contains('codex') &&
-                    const {
-                      'shared',
-                      'canonical',
-                    }.contains(approval['destination']))
-          : matchingRecords.any(
-              (record) => record.nativeDestination == approval['destination'],
-            );
-      if (!destinationMatches) continue;
-      result.putIfAbsent(name, () => <String>{}).add(folder);
-    }
-    return result;
-  }
-
-  Future<({List<_PackCandidate> selected, List<_PackCandidate> declined})>
-  _reviewCandidateGroups(List<_PackCandidate> candidates) async {
+  Future<({List<PackCandidate> selected, List<PackCandidate> declined})>
+  _reviewCandidateGroups(List<PackCandidate> candidates) async {
     final grouped = candidates.any(
       (candidate) => candidate.discoveryGroup != null,
     );
-    if (!grouped) return (selected: candidates, declined: <_PackCandidate>[]);
-    final groups = <String, List<_PackCandidate>>{};
+    if (!grouped) return (selected: candidates, declined: <PackCandidate>[]);
+    final groups = <String, List<PackCandidate>>{};
     for (final candidate in candidates) {
       if (candidate.discoveryGroup == null) continue;
       groups
-          .putIfAbsent(_groupKey(candidate), () => <_PackCandidate>[])
+          .putIfAbsent(
+            packCandidateGroupKey(candidate),
+            () => <PackCandidate>[],
+          )
           .add(candidate);
     }
-    final selected = <_PackCandidate>[
+    final selected = <PackCandidate>[
       for (final candidate in candidates)
         if (candidate.discoveryGroup == null) candidate,
     ];
-    final declined = <_PackCandidate>[];
+    final declined = <PackCandidate>[];
     for (final entry in groups.entries) {
       final offerings = entry.value;
       final group = offerings.first.discoveryGroup!;
@@ -4661,82 +4568,66 @@ interface class PackLifecycleService {
         selected.addAll([for (final index in indices) offerings[index]]);
       }
     }
-    selected.sort(_compareCandidates);
+    selected.sort(comparePackCandidates);
     return (selected: selected, declined: declined);
+  }
+
+  Map<String, Set<String>> _reusableFolderApprovals(
+    PackLifecycleRequest request,
+    LifecycleContext context,
+    PackConfiguration configuration,
+    List<InstallationRecord> records,
+    PackDefinition pack,
+    AcquisitionProvenance provenance,
+  ) {
+    final requestedTargets = request.target != null
+        ? <String>{request.target!}
+        : pack.install.targets.isNotEmpty
+        ? pack.install.targets.toSet()
+        : configuration.cli.install.targets.toSet();
+    return const PackSelectionStore().reusableFolderApprovals(
+      state: _packState(context),
+      packKey: pack.key,
+      resourceType: request.resourceType,
+      scope: context.scope,
+      provenance: provenance,
+      records: records,
+      requestedTargets: requestedTargets,
+    );
   }
 
   Set<String> _declinedGroups(
     LifecycleContext context,
     String packKey,
     PackResourceType type,
-  ) {
-    return {
-      for (final selection in PackState(
-        fileSystem: _fileSystem,
-        stateDirectory: context.stateRoot(),
-      ).read().selections)
-        if (selection['packKey'] == packKey &&
-            selection['resourceType'] == type.name &&
-            selection['scope'] == context.scope.name &&
-            selection['membership'] == 'group' &&
-            selection['selected'] == false &&
-            selection['resourceName'] is String)
-          selection['resourceName']! as String,
-    };
-  }
+  ) => const PackSelectionStore().declinedGroups(
+    state: _packState(context),
+    packKey: packKey,
+    type: type,
+    scope: context.scope,
+  );
 
   void _recordGroupDecline(
     LifecycleContext context,
     String packKey,
-    _PackCandidate candidate,
-  ) {
-    PackState(
-      fileSystem: _fileSystem,
-      stateDirectory: context.stateRoot(),
-    ).recordSelections([
-      {
-        'packKey': packKey,
-        'resourceType': candidate.type.name,
-        'resourceName': _groupKey(candidate),
-        'scope': context.scope.name,
-        'selected': false,
-        'reason': 'declined',
-        'excluded': true,
-        'membership': 'group',
-        'discoveryRoot': candidate.discoveryRoot,
-        'group': candidate.discoveryGroup,
-        'updatedAt': DateTime.now().toUtc().toIso8601String(),
-      },
-    ]);
-  }
+    PackCandidate candidate,
+  ) => const PackSelectionStore().recordGroupDecline(
+    state: _packState(context),
+    packKey: packKey,
+    candidate: candidate,
+    scope: context.scope,
+  );
 
   Map<String, bool> _selectionDecisions(
     LifecycleContext context,
     String packKey,
     PackResourceType type,
-  ) {
-    final result = <String, bool>{};
-    for (final selection in PackState(
-      fileSystem: _fileSystem,
-      stateDirectory: context.stateRoot(),
-    ).read().selections) {
-      if (selection['packKey'] != packKey ||
-          selection['resourceType'] != type.name ||
-          selection['scope'] != context.scope.name ||
-          selection['resourceName'] is! String) {
-        continue;
-      }
-      final name = selection['resourceName']! as String;
-      if (selection['excluded'] == true ||
-          (selection['reason'] == 'declined' &&
-              selection['selected'] == false)) {
-        result[name] = false;
-      } else if (selection['selected'] == true) {
-        result[name] = true;
-      }
-    }
-    return result;
-  }
+  ) => const PackSelectionStore().selectionDecisions(
+    state: _packState(context),
+    packKey: packKey,
+    type: type,
+    scope: context.scope,
+  );
 
   void _recordSelectionChoice(
     LifecycleContext context,
@@ -4745,23 +4636,15 @@ interface class PackLifecycleService {
     String name, {
     required bool selected,
     required String reason,
-  }) {
-    PackState(
-      fileSystem: _fileSystem,
-      stateDirectory: context.stateRoot(),
-    ).recordSelections([
-      {
-        'packKey': packKey,
-        'resourceType': type.name,
-        'resourceName': name,
-        'scope': context.scope.name,
-        'selected': selected,
-        'reason': reason,
-        'excluded': !selected,
-        'updatedAt': DateTime.now().toUtc().toIso8601String(),
-      },
-    ]);
-  }
+  }) => const PackSelectionStore().recordSelectionChoice(
+    state: _packState(context),
+    packKey: packKey,
+    type: type,
+    scope: context.scope,
+    name: name,
+    selected: selected,
+    reason: reason,
+  );
 
   List<InstallationRecord> _targetedRecords(
     PackLifecycleRequest request,
@@ -4798,7 +4681,7 @@ interface class PackLifecycleService {
   /// invalid Prompt.
   Future<void> _requirePromptViews(
     PackLifecycleRequest request,
-    List<_PackCandidate> selected,
+    List<PackCandidate> selected,
     PackDefinition pack,
     PackConfiguration configuration,
     List<InstallationRecord> existing,
@@ -5638,7 +5521,7 @@ interface class PackLifecycleService {
     PackLifecycleRequest request,
     PackDefinition pack,
     PackConfiguration configuration,
-    _PackCandidate candidate,
+    PackCandidate candidate,
     InstallationRecord? record,
     List<String> targets,
     Set<InstallationTarget> detectedTargets,
@@ -5721,7 +5604,7 @@ interface class PackLifecycleService {
     PackLifecycleRequest request,
     PackDefinition pack,
     PackConfiguration configuration,
-    _PackCandidate candidate,
+    PackCandidate candidate,
     InstallationRecord? record,
     ConfigurationWorkflowResult effective,
   ) async {
@@ -5772,31 +5655,6 @@ interface class PackLifecycleService {
       );
     }
     return method;
-  }
-
-  Map<String, Set<String>> _folderApprovals(List<String> values) {
-    final result = <String, Set<String>>{};
-    for (final value in values) {
-      final separator = value.indexOf(':');
-      if (separator <= 0 || separator == value.length - 1) {
-        throw MambaException(
-          '--allow-folder requires <skill-name>:<root-folder>: $value',
-          exitCode: PackProcessStatus.invalidInput.code,
-        );
-      }
-      final name = value.substring(0, separator);
-      final folder = value.substring(separator + 1);
-      if (_fileSystem.path.basename(folder) != folder ||
-          folder == '.' ||
-          folder == '..') {
-        throw MambaException(
-          '--allow-folder must name one root folder: $value',
-          exitCode: PackProcessStatus.invalidInput.code,
-        );
-      }
-      result.putIfAbsent(name, () => <String>{}).add(folder);
-    }
-    return result;
   }
 
   List<PackWarning> _modeWarnings(
@@ -5972,7 +5830,7 @@ interface class PackLifecycleService {
   String? _recordSnapshots(
     LifecycleContext context,
     String packKey,
-    _PackCandidate candidate,
+    PackCandidate candidate,
   ) {
     final records = _packRecords(context, packKey, candidate.type)
         .where(
@@ -6013,7 +5871,7 @@ interface class PackLifecycleService {
   bool _isSourceLink(
     LifecycleContext context,
     String packKey,
-    _PackCandidate candidate,
+    PackCandidate candidate,
   ) => packCandidateIsSourceLink(
     _packRecords(context, packKey, candidate.type),
     candidate.name,
@@ -6027,7 +5885,7 @@ interface class PackLifecycleService {
     required String packKey,
     required PackResourceType type,
     AcquisitionProvenance? provenance,
-    List<_PackCandidate> candidates = const <_PackCandidate>[],
+    List<PackCandidate> candidates = const <PackCandidate>[],
     bool noSave = false,
   }) {
     final live = _packRecords(
@@ -6056,7 +5914,7 @@ interface class PackLifecycleService {
     );
   }
 
-  ArtifactBaseline _candidateBaseline(_PackCandidate candidate) =>
+  ArtifactBaseline _candidateBaseline(PackCandidate candidate) =>
       _lifecycleState.baselineFor(
         candidate.path,
         candidate.type == PackResourceType.agent
@@ -6196,21 +6054,6 @@ interface class PackLifecycleService {
       : request.resourceTypes;
 }
 
-String _groupKey(_PackCandidate candidate) =>
-    '${candidate.discoveryRoot}\u0000${candidate.discoveryGroup}';
-
-int _compareCandidates(_PackCandidate left, _PackCandidate right) =>
-    compareCandidateIdentity(
-      left.name,
-      left.originalPath ?? left.path,
-      left.discoveryRoot,
-      left.discoveryGroup,
-      right.name,
-      right.originalPath ?? right.path,
-      right.discoveryRoot,
-      right.discoveryGroup,
-    );
-
 final class _AcquiredSource {
   const _AcquiredSource(this.workspace, this.release);
 
@@ -6289,42 +6132,4 @@ final class _ReleaseEvidence {
         'digest': attachmentDigest,
       },
   };
-}
-
-final class _PackCandidate {
-  const _PackCandidate({
-    required this.type,
-    required this.name,
-    required this.path,
-    this.originalPath,
-    this.migrated = false,
-    this.provenance,
-    this.relativePath,
-    this.derivedArtifacts = const [],
-    required this.profile,
-    required this.digest,
-    required this.extraFolders,
-    required this.origin,
-    this.admissionError,
-    this.discoveryRoot,
-    this.discoveryGroup,
-    this.historicalInstallation,
-  });
-
-  final PackResourceType type;
-  final String name;
-  final String path;
-  final String? originalPath;
-  final bool migrated;
-  final AcquisitionProvenance? provenance;
-  final String? relativePath;
-  final List<ManagedDerivedArtifact> derivedArtifacts;
-  final NativeAgentProfile? profile;
-  final String digest;
-  final Set<String> extraFolders;
-  final Map<String, Object?> origin;
-  final String? admissionError;
-  final String? discoveryRoot;
-  final String? discoveryGroup;
-  final InstallationRecord? historicalInstallation;
 }

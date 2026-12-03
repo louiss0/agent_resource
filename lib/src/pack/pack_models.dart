@@ -67,6 +67,19 @@ final class const PackDisposition(final String wireName) {
   String toString() => wireName;
 }
 
+enum PackOperation {
+  install,
+  update,
+  migrate,
+  sourceAssociate,
+  sourceChange,
+  remove,
+  rollback,
+  cleanup,
+  validate,
+  configValidate,
+}
+
 /// The resource kinds of a Pack.
 ///
 /// MCP and Plugin are opt-in kinds: neither is ever part of
