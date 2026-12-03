@@ -248,6 +248,10 @@ interface class PackLifecycleService {
     state: _lifecycleState,
     fileSystem: _fileSystem,
   );
+  late final PackStateSerializer _packStateSerializer = PackStateSerializer(
+    fileSystem: _fileSystem,
+    observeBaseline: _lifecycleState.observeBaseline,
+  );
   late final AgentLifecycleService _agents = AgentLifecycleService(
     state: _lifecycleState,
     fileSystem: _fileSystem,
@@ -6486,36 +6490,22 @@ interface class PackLifecycleService {
     PackLifecycleRequest request,
     LifecycleContext context,
     PackConfiguration configuration,
-  ) => {
-    'scope': context.scope.name,
-    'projectRoot': context.scope == LifecycleScope.project
-        ? context.projectRoot
-        : null,
-    'target': request.target,
-    'configPath': configuration.configPath,
-  };
+  ) => packContextJson(
+    scope: context.scope,
+    projectRoot: context.projectRoot,
+    target: request.target,
+    configPath: configuration.configPath,
+  );
 
   Map<String, Object?> _sourceJson(
     PackDefinition pack,
     AcquisitionProvenance provenance,
-  ) => {
-    'pack': pack.key,
-    ...provenance.toJson(),
-    'track': _trackJson(pack.update.track),
-  };
+  ) => packSourceJson(pack, provenance);
 
-  Map<String, Object?> _trackJson(PackTrack track) => switch (track) {
-    BranchTrack branch => {'kind': 'branch', 'name': branch.name},
-    TagTrack tag => {'kind': 'tag', 'name': tag.name},
-    CommitTrack commit => {'kind': 'commit', 'commit': commit.commit},
-    ReleaseTrack release => {
-      'kind': 'release',
-      'artifact': release.artifact.name,
-      if (release.attachment != null) 'attachment': release.attachment,
-    },
-    LocalTrack() => {'kind': 'local'},
-    DownloadTrack() => {'kind': 'download'},
-  };
+  Map<String, Object?> _trackJson(PackTrack track) => packTrackJson(track);
+
+  PackState _packState(LifecycleContext context) =>
+      PackState(fileSystem: _fileSystem, stateDirectory: context.stateRoot());
 
   String? _recordSnapshots(
     LifecycleContext context,
@@ -6528,112 +6518,43 @@ interface class PackLifecycleService {
               record.name == candidate.name && record.lifecycle == 'live',
         )
         .toList();
-    String? firstRef;
-    for (final record in records) {
-      final ref = _recordSnapshot(context, record).ref;
-      firstRef ??= ref;
-    }
-    return firstRef;
+    return _packStateSerializer.recordSnapshots(
+      state: _packState(context),
+      records: records,
+    );
   }
 
   String? _currentSnapshotRef(
     LifecycleContext context,
     InstallationRecord record,
-  ) {
-    final current =
-        PackState(fileSystem: _fileSystem, stateDirectory: context.stateRoot())
-            .snapshots(installationId: record.installationId)
-            .where((snapshot) => snapshot.noncurrentAt == null)
-            .toList();
-    return current.isEmpty ? null : current.single.ref;
-  }
+  ) => _packStateSerializer.currentSnapshotRef(
+    state: _packState(context),
+    record: record,
+  );
 
   RecordedSnapshot _recordEditedSnapshot(
     LifecycleContext context,
     InstallationRecord record,
-  ) {
-    return _withSnapshotArtifact(record, (artifactPath) {
-      return PackState(
-        fileSystem: _fileSystem,
-        stateDirectory: context.stateRoot(),
-      ).recordLocalEdit(
-        installationId: record.installationId,
-        artifactPath: artifactPath,
-        baseline: _lifecycleState.observeBaseline(record).toJson(),
-        editedEvidence: {
-          'status': 'localEdit',
-          'previousOrigin': record.origin,
-        },
-      );
-    });
-  }
+  ) => _packStateSerializer.recordEditedSnapshot(
+    state: _packState(context),
+    record: record,
+  );
 
   RecordedSnapshot _recordSnapshot(
     LifecycleContext context,
     InstallationRecord record,
-  ) {
-    return _withSnapshotArtifact(record, (artifactPath) {
-      return PackState(
-        fileSystem: _fileSystem,
-        stateDirectory: context.stateRoot(),
-      ).recordSnapshot(
-        installationId: record.installationId,
-        artifactPath: artifactPath,
-        baseline: record.baseline.toJson(),
-        sourceEvidence: {
-          'source': record.origin,
-          'installation': record.toJson(),
-        },
-      );
-    });
-  }
-
-  T _withSnapshotArtifact<T>(
-    InstallationRecord record,
-    T Function(String path) body,
-  ) {
-    if (record.kind == ArtifactKind.skillCopy ||
-        record.kind == ArtifactKind.skillCanonical) {
-      return body(record.location);
-    }
-    final temporary = createStagingDirectorySync(
-      'agent-resource-snapshot-',
-      fs: _fileSystem,
-    );
-    try {
-      if (record.kind == ArtifactKind.agentFile) {
-        _fileSystem
-            .file(
-              _fileSystem.path.join(
-                temporary.path,
-                _fileSystem.path.basename(record.location),
-              ),
-            )
-            .writeAsBytesSync(
-              _fileSystem.file(record.location).readAsBytesSync(),
-              flush: true,
-            );
-      } else {
-        _fileSystem
-            .file(_fileSystem.path.join(temporary.path, 'link.json'))
-            .writeAsStringSync(
-              jsonEncode(record.baseline.toJson()),
-              flush: true,
-            );
-      }
-      return body(temporary.path);
-    } finally {
-      if (temporary.existsSync()) temporary.deleteSync(recursive: true);
-    }
-  }
+  ) => _packStateSerializer.recordSnapshot(
+    state: _packState(context),
+    record: record,
+  );
 
   bool _isSourceLink(
     LifecycleContext context,
     String packKey,
     _PackCandidate candidate,
-  ) => _packRecords(context, packKey, candidate.type).any(
-    (record) =>
-        record.name == candidate.name && record.kind == ArtifactKind.skillLink,
+  ) => packCandidateIsSourceLink(
+    _packRecords(context, packKey, candidate.type),
+    candidate.name,
   );
 
   void _persistPackOperation({
@@ -6647,82 +6568,30 @@ interface class PackLifecycleService {
     List<_PackCandidate> candidates = const <_PackCandidate>[],
     bool noSave = false,
   }) {
-    final state = PackState(
-      fileSystem: _fileSystem,
-      stateDirectory: context.stateRoot(),
-    );
-    final recorded = DateTime.now().toUtc().toIso8601String();
-    state.recordOperation({
-      'operationId': plan.planId,
-      'operation': plan.operation,
-      'outcome': outcome,
-      'scope': context.scope.name,
-      'packKey': packKey,
-      'context': plan.context,
-      'source': plan.source,
-      'resources': [for (final result in results) result.toJson()],
-      'warnings': [for (final warning in plan.warnings) warning.toJson()],
-      'recordedAt': recorded,
-    });
-    if (!noSave && outcome == 'completed') {
-      for (final result in results) {
-        state.recordSelections([
-          {
-            'packKey': packKey,
-            'resourceType': type.name,
-            'resourceName': result.name,
-            'scope': context.scope.name,
-            'selected': !const {
-              'removed',
-              'observed',
-              'notAttempted',
-              'failed',
-            }.contains(result.disposition.wireName),
-            'excluded': false,
-            'membership': switch (result.disposition.wireName) {
-              'removed' => 'removed',
-              'observed' => 'known',
-              _ => 'selected',
-            },
-            'reason': result.disposition.wireName,
-            'updatedAt': recorded,
-          },
-        ]);
-      }
-    }
     final live = _packRecords(
       context,
       packKey,
       type,
     ).where((record) => record.lifecycle == 'live');
-    for (final candidate in candidates) {
-      if (candidate.extraFolders.isEmpty) continue;
-      for (final record in live.where(
-        (record) => record.name == candidate.name,
-      )) {
-        for (final folder in candidate.extraFolders) {
-          state.recordApprovals([
-            {
-              'packKey': packKey,
-              'resourceType': type.name,
-              'resourceName': candidate.name,
-              'scope': context.scope.name,
-              'destination': record.nativeDestination,
-              'folder': folder,
-              'sourceRequested':
-                  provenance?.requestedLocator ??
-                  plan.source['requestedLocator'] ??
-                  packKey,
-              'sourceResolved':
-                  provenance?.resolvedLocator ??
-                  plan.source['resolvedLocator'] ??
-                  packKey,
-              'approvedAt': recorded,
-            },
-          ]);
-        }
-      }
-    }
+    _packStateSerializer.persistPackOperation(
+      state: _packState(context),
+      scope: context.scope,
+      plan: plan,
+      results: results,
+      outcome: outcome,
+      packKey: packKey,
+      resourceType: type.name,
+      provenance: provenance,
+      liveRecords: live,
+      candidates: [
+        for (final candidate in candidates)
+          PackOperationApprovalCandidate(
+            name: candidate.name,
+            extraFolders: candidate.extraFolders,
+          ),
+      ],
+      noSave: noSave,
+    );
   }
 
   ArtifactBaseline _candidateBaseline(_PackCandidate candidate) =>
