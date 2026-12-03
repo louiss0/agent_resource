@@ -7,7 +7,6 @@ import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
-import '../agent_inspection.dart';
 import '../configuration/effective_configuration.dart';
 import 'prompt_inspection_service.dart';
 import 'configuration_workflow_service.dart';
@@ -48,6 +47,7 @@ import 'agent_lifecycle_service.dart';
 import 'lifecycle_state_service.dart';
 import 'mcp_validation_service.dart';
 import 'pack_discovery_service.dart';
+import 'pack_installation_unit_factory.dart';
 import '../pack/pack_mcp_installer.dart';
 import 'pack_prompt_service.dart';
 import 'skill_lifecycle_service.dart';
@@ -231,6 +231,13 @@ interface class PackLifecycleService {
   );
   late final PackValidationInspector _validationInspector =
       PackValidationInspector(fileSystem: _fileSystem, admission: _admission);
+  late final PackInstallationUnitFactory _unitFactory =
+      PackInstallationUnitFactory(
+        fileSystem: _fileSystem,
+        skills: _skills,
+        agents: _agents,
+        operatingSystem: operatingSystem,
+      );
   late final AgentLifecycleService _agents = AgentLifecycleService(
     state: _lifecycleState,
     fileSystem: _fileSystem,
@@ -3013,7 +3020,7 @@ interface class PackLifecycleService {
     Map<String, DerivedPromptAssessment>? derived,
   }) async {
     if (request.dryRun) return 'installed';
-    final unit = _installationUnit(
+    final unit = _unitFactory.installationUnit(
       context,
       candidate,
       method,
@@ -3026,7 +3033,7 @@ interface class PackLifecycleService {
           if (entry.value.content != null) entry.key: entry.value.content!,
       },
     );
-    final resource = _resourceFor(candidate, method, unit);
+    final resource = _unitFactory.resourceFor(candidate, method, unit);
     final outcome = await _lifecycleState.installResourceUnit(
       resource: resource,
       context: context,
@@ -3079,7 +3086,11 @@ interface class PackLifecycleService {
           context: context,
           installationId: record.installationId,
           expectedOrigin: record.origin,
-          installationRoute: _routeForRecord(context, candidate, record),
+          installationRoute: _unitFactory.routeForRecord(
+            context,
+            candidate,
+            record,
+          ),
           origin: {
             ...candidate.origin,
             'targetObservation': {
@@ -3097,7 +3108,11 @@ interface class PackLifecycleService {
           context: context,
           installationId: record.installationId,
           expectedOrigin: record.origin,
-          installationRoute: _routeForRecord(context, candidate, record),
+          installationRoute: _unitFactory.routeForRecord(
+            context,
+            candidate,
+            record,
+          ),
           origin: candidate.origin,
         );
       }
@@ -3116,7 +3131,7 @@ interface class PackLifecycleService {
     if (modification != ModificationStatus.unchanged) {
       _recordEditedSnapshot(context, record);
     }
-    final resource = _resourceForRecord(candidate, record);
+    final resource = _unitFactory.resourceForRecord(candidate, record);
     await _replaceRecord(request, context, resource, record, candidate);
     return 'updated';
   }
@@ -3231,7 +3246,11 @@ interface class PackLifecycleService {
             context: context,
             installationId: record.installationId,
             expectedOrigin: record.origin,
-            installationRoute: _routeForRecord(context, candidate, record),
+            installationRoute: _unitFactory.routeForRecord(
+              context,
+              candidate,
+              record,
+            ),
             origin: candidate.origin,
           );
           results.add(_result(request, record.name, 'updated'));
@@ -3491,7 +3510,7 @@ interface class PackLifecycleService {
         await _replaceRecord(
           request,
           context,
-          _resourceForRecord(candidate, record),
+          _unitFactory.resourceForRecord(candidate, record),
           record,
           candidate,
         );
@@ -3761,7 +3780,7 @@ interface class PackLifecycleService {
           }
         }
       }
-      final desired = _installationUnit(
+      final desired = _unitFactory.installationUnit(
         context,
         candidate,
         method,
@@ -3919,7 +3938,7 @@ interface class PackLifecycleService {
     LifecycleContext context,
     InstallationRecord record,
   ) async {
-    final resource = _resourceForExisting(record);
+    final resource = _unitFactory.resourceForExisting(record);
     if (record.kind == ArtifactKind.skillCanonical) {
       await _lifecycleState.removeCanonical(
         resource: resource,
@@ -3937,42 +3956,6 @@ interface class PackLifecycleService {
         allowModified: modified,
       );
     }
-  }
-
-  InstallationRoute? _routeForRecord(
-    LifecycleContext context,
-    PackCandidate candidate,
-    InstallationRecord record,
-  ) {
-    if (candidate.type != PackResourceType.skill &&
-        candidate.type != PackResourceType.prompt) {
-      return null;
-    }
-    if (candidate.provenance == null) {
-      return candidate.historicalInstallation?.installationRoute;
-    }
-    final method = switch (record.kind) {
-      ArtifactKind.skillCanonical => SkillInstallMethod.canonical,
-      ArtifactKind.skillLink => SkillInstallMethod.sourceLink,
-      ArtifactKind.skillCopy => SkillInstallMethod.copy,
-      _ => throw StateError('Not a Skill record.'),
-    };
-    final targets =
-        record.installationRoute?.targets
-            .map((target) => target.name)
-            .toList() ??
-        (record.validatedProfiles.isNotEmpty
-            ? record.validatedProfiles
-            : [record.nativeDestination]);
-    return _installationUnit(
-      context,
-      candidate,
-      method,
-      targets,
-      PackResourceType.skill,
-      promptTargets:
-          record.installationRoute?.promptTargets ?? const <String>[],
-    ).installationRoute;
   }
 
   Future<void> _replaceRecord(
@@ -4026,7 +4009,11 @@ interface class PackLifecycleService {
         installationId: record.installationId,
         source: candidate.path,
         origin: candidate.origin,
-        installationRoute: _routeForRecord(context, candidate, record),
+        installationRoute: _unitFactory.routeForRecord(
+          context,
+          candidate,
+          record,
+        ),
         exposures: candidate.historicalInstallation?.exposures,
         knownConsumers: candidate.historicalInstallation?.knownConsumers,
         validatedProfiles: candidate.historicalInstallation?.validatedProfiles,
@@ -4041,7 +4028,11 @@ interface class PackLifecycleService {
         installationId: record.installationId,
         source: candidate.path,
         origin: candidate.origin,
-        installationRoute: _routeForRecord(context, candidate, record),
+        installationRoute: _unitFactory.routeForRecord(
+          context,
+          candidate,
+          record,
+        ),
         allowModified:
             _lifecycleState.verify(record) != ModificationStatus.unchanged,
         derivedWrites: derivedWrites,
@@ -4058,251 +4049,6 @@ interface class PackLifecycleService {
         },
       );
     }
-  }
-
-  InstallationUnitPlan _installationUnit(
-    LifecycleContext context,
-    PackCandidate candidate,
-    SkillInstallMethod? method,
-    List<String> targets,
-    PackResourceType type, {
-    Map<String, String> derivedContents = const <String, String>{},
-    List<String> promptTargets = const <String>[],
-  }) {
-    if (type == PackResourceType.agent) {
-      final harness = agentHarnessForProfile(candidate.profile!);
-      final root = _agents.installRoot(context, harness);
-      final location = _fileSystem.path.join(
-        root,
-        _agentSpec(harness).installationFileName(
-          candidate.path,
-          candidate.name,
-          _fileSystem.path,
-        ),
-      );
-      return InstallationUnitPlan(
-        resourceType: InstallationResourceType.agent,
-        resourceId: candidate.name,
-        nativeName: candidate.name,
-        profile: candidate.profile!.wireName,
-        method: InstallationMethod.copy,
-        status: InstallationUnitStatus.planned,
-        installationIds: const [],
-        entries: [
-          InstallationEntryPlan(
-            path: location,
-            kind: InstallationEntryKind.copy,
-            action: InstallationEntryAction.createCopy,
-            target: harness.name,
-            nativeRoot: root,
-            nativeDestination: 'native',
-            artifactKind: OwnedArtifactKind.agentFile,
-          ),
-        ],
-        sourcePath: candidate.path,
-        sourceDigest: candidate.digest,
-        origin: candidate.origin,
-      );
-    }
-
-    final selectedMethod = method!;
-    final entries = <InstallationEntryPlan>[];
-    if (selectedMethod == SkillInstallMethod.canonical) {
-      final root = _fileSystem.path.normalize(context.sharedSkillsRoot());
-      final canonical = _fileSystem.path.join(root, candidate.name);
-      entries.add(
-        InstallationEntryPlan(
-          path: canonical,
-          kind: InstallationEntryKind.content,
-          action: InstallationEntryAction.createContent,
-          target: targets
-              .where(
-                (target) =>
-                    target != 'shared' &&
-                    _fileSystem.path.equals(_skillRoot(context, target), root),
-              )
-              .firstOrNull,
-          nativeRoot: root,
-          nativeDestination: 'canonical',
-          artifactKind: OwnedArtifactKind.skillCanonical,
-        ),
-      );
-      for (final target in HarnessCatalog.instance.skillInstallationTargets.map(
-        (id) => id.wireName,
-      )) {
-        if (!targets.contains(target)) continue;
-        final exposureRoot = _skills.canonicalExposureRoot(context, target);
-        entries.add(
-          exposureRoot == null
-              ? InstallationEntryPlan(
-                  path: canonical,
-                  kind: InstallationEntryKind.consumer,
-                  action: InstallationEntryAction.recordConsumer,
-                  target: target,
-                )
-              : InstallationEntryPlan(
-                  path: _fileSystem.path.join(exposureRoot, candidate.name),
-                  kind: InstallationEntryKind.link,
-                  action: InstallationEntryAction.createLink,
-                  target: target,
-                  linkTarget: canonical,
-                  nativeLinkKind: _nativeDirectoryLinkKind,
-                  nativeRoot: exposureRoot,
-                  nativeDestination: target,
-                  artifactKind: OwnedArtifactKind.skillLink,
-                ),
-        );
-      }
-    } else {
-      for (final target in targets) {
-        final root = _fileSystem.path.normalize(_skillRoot(context, target));
-        entries.add(
-          InstallationEntryPlan(
-            path: _fileSystem.path.join(root, candidate.name),
-            kind: selectedMethod == SkillInstallMethod.copy
-                ? InstallationEntryKind.copy
-                : InstallationEntryKind.link,
-            action: selectedMethod == SkillInstallMethod.copy
-                ? InstallationEntryAction.createCopy
-                : InstallationEntryAction.createLink,
-            // Shared is a storage destination, not a compatibility profile.
-            target: target == 'shared' ? null : target,
-            linkTarget: selectedMethod == SkillInstallMethod.sourceLink
-                ? candidate.originalPath ?? candidate.path
-                : null,
-            nativeLinkKind: selectedMethod == SkillInstallMethod.sourceLink
-                ? _nativeDirectoryLinkKind
-                : null,
-            nativeRoot: root,
-            nativeDestination: target == 'shared'
-                ? 'shared'
-                : context.scope == LifecycleScope.user
-                ? HarnessCatalog.instance
-                      .requireSkillInstallation(HarnessId.fromWire(target))
-                      .userInstallationDestination!
-                : HarnessCatalog.instance
-                      .requireSkillInstallation(HarnessId.fromWire(target))
-                      .projectInstallationDestination!,
-            artifactKind: selectedMethod == SkillInstallMethod.copy
-                ? OwnedArtifactKind.skillCopy
-                : OwnedArtifactKind.skillLink,
-          ),
-        );
-      }
-    }
-    for (final derived in derivedContents.entries) {
-      final promptRoot = derivedPromptRoot(context, derived.key);
-      entries.add(
-        InstallationEntryPlan(
-          path: _fileSystem.path.join(promptRoot, '${candidate.name}.md'),
-          kind: InstallationEntryKind.template,
-          action: InstallationEntryAction.createContent,
-          nativeRoot: promptRoot,
-          nativeDestination: derived.key,
-          artifactKind: OwnedArtifactKind.promptTemplate,
-          content: derived.value,
-        ),
-      );
-    }
-    return InstallationUnitPlan(
-      resourceType: InstallationResourceType.skill,
-      resourceId: candidate.name,
-      nativeName: candidate.name,
-      profile: null,
-      method: switch (selectedMethod) {
-        SkillInstallMethod.canonical => InstallationMethod.canonical,
-        SkillInstallMethod.copy => InstallationMethod.copy,
-        SkillInstallMethod.sourceLink => InstallationMethod.sourceLink,
-      },
-      status: InstallationUnitStatus.planned,
-      installationIds: const [],
-      entries: entries,
-      sourcePath: selectedMethod == SkillInstallMethod.sourceLink
-          ? candidate.originalPath ?? candidate.path
-          : candidate.path,
-      sourceDigest: candidate.digest,
-      origin: candidate.origin,
-      installationRoute: candidate.provenance == null
-          ? null
-          : InstallationRoute(
-              source: candidate.provenance!,
-              sourceKind: AcquisitionSourceKind.collection,
-              sourceRelativePath: candidate.relativePath!,
-              packKey: candidate.origin['packKey'] as String,
-              scope: context.scope,
-              targets: [
-                for (final target in targets)
-                  InstallationRouteTarget.values.byName(target),
-              ],
-              method: switch (selectedMethod) {
-                SkillInstallMethod.canonical => InstallationMethod.canonical,
-                SkillInstallMethod.copy => InstallationMethod.copy,
-                SkillInstallMethod.sourceLink => InstallationMethod.sourceLink,
-              },
-              derivedArtifacts: candidate.derivedArtifacts,
-              promptTargets: derivedContents.isNotEmpty
-                  ? derivedContents.keys.toList()
-                  : promptTargets,
-            ),
-    );
-  }
-
-  LifecycleResource _resourceFor(
-    PackCandidate candidate,
-    SkillInstallMethod? method,
-    InstallationUnitPlan unit,
-  ) {
-    if (candidate.type == PackResourceType.agent) {
-      return _agents.installationResource(
-        agentHarnessForProfile(candidate.profile!),
-      );
-    }
-    return _skills.installationResource(
-      targets: [
-        for (final entry in unit.entries)
-          if (entry.kind != InstallationEntryKind.template) ?entry.target,
-      ],
-      kind: switch (method!) {
-        SkillInstallMethod.canonical => ArtifactKind.skillCanonical,
-        SkillInstallMethod.copy => ArtifactKind.skillCopy,
-        SkillInstallMethod.sourceLink => ArtifactKind.skillLink,
-      },
-      allowedExtraFolders: candidate.extraFolders,
-    );
-  }
-
-  LifecycleResource _resourceForRecord(
-    PackCandidate candidate,
-    InstallationRecord record,
-  ) {
-    if (record.kind == ArtifactKind.agentFile) {
-      return _agents.installationResource(
-        AgentHarness.values.firstWhere(
-          (value) => value.name == record.nativeProfile,
-        ),
-      );
-    }
-    return _skills.installationResource(
-      targets:
-          candidate.historicalInstallation?.validatedProfiles ??
-          record.validatedProfiles,
-      kind: record.kind,
-      allowedExtraFolders: candidate.extraFolders,
-    );
-  }
-
-  LifecycleResource _resourceForExisting(InstallationRecord record) {
-    if (record.kind == ArtifactKind.agentFile) {
-      return _agents.installationResource(
-        AgentHarness.values.firstWhere(
-          (value) => value.name == record.nativeProfile,
-        ),
-      );
-    }
-    return _skills.installationResource(
-      targets: record.validatedProfiles,
-      kind: record.kind,
-    );
   }
 
   Future<List<PackCandidate>> _candidates(
@@ -5473,20 +5219,6 @@ interface class PackLifecycleService {
     );
   }
 
-  String _skillRoot(LifecycleContext context, String target) {
-    if (target == 'shared') return context.sharedSkillsRoot();
-    final spec = HarnessCatalog.instance.requireSkillInstallation(
-      HarnessId.fromWire(target),
-    );
-    return switch (spec.installationRoot!) {
-      SkillInstallationRoot.shared => context.sharedSkillsRoot(),
-      SkillInstallationRoot.harness => spec.root(
-        context,
-        userScope: context.scope == LifecycleScope.user,
-      ),
-    };
-  }
-
   Future<ConfigurationWorkflowResult> _effectiveInstall(
     PackLifecycleRequest request,
     LifecycleContext context,
@@ -5576,7 +5308,9 @@ interface class PackLifecycleService {
           (target) =>
               target != 'shared' &&
               _fileSystem.path.equals(
-                _fileSystem.path.normalize(_skillRoot(context, target)),
+                _fileSystem.path.normalize(
+                  _unitFactory.skillRoot(context, target),
+                ),
                 sharedRoot,
               ),
         );
@@ -5951,19 +5685,8 @@ interface class PackLifecycleService {
         _ => null,
       };
 
-  AgentHarnessSpec _agentSpec(AgentHarness harness) =>
-      HarnessCatalog.instance.requireFacet(
-        HarnessId.of(harness),
-        HarnessFacet.agent,
-      ) as AgentHarnessSpec;
-
   String _methodName(String value) =>
       value == 'source-link' ? 'sourceLink' : value;
-
-  String get _nativeDirectoryLinkKind =>
-      (operatingSystem ?? Platform.operatingSystem) == 'windows'
-      ? 'windows-directory-symlink'
-      : 'posix-directory-symlink';
 
   void _validateModeConflicts(
     PackLifecycleRequest request,
