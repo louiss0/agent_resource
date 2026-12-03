@@ -33,6 +33,8 @@ import '../plugin/plugin_candidate_discovery.dart';
 import '../plugin/plugin_catalog_source.dart';
 import '../pack/pack_mcp_admission.dart';
 import '../pack/pack_models.dart';
+import '../pack/pack_policy.dart';
+import '../pack/pack_requests.dart';
 import '../pack/pack_skill_migration_review.dart';
 import '../pack/pack_state.dart';
 import '../pack/pack_selection.dart';
@@ -55,127 +57,10 @@ import 'skill_lifecycle_service.dart';
 export '../pack/pack_models.dart'
     show PackOperation, PackResourceType, packDefaultResourceTypes;
 
+export '../pack/pack_requests.dart'
+    show PackPrompts, PackLifecycleRequest, PackDiscoveryRequest;
+
 const _legacyRecoveryExitCode = 6;
-
-final class const PackPrompts({
-  final Future<bool> Function(String label)? confirmation,
-  final Future<String?> Function(String label, List<String> choices)? choice,
-  final Future<List<int>?> Function(
-    String label,
-    List<String> choices, [
-    List<int>? defaults,
-  ])?
-  multiChoice,
-});
-
-final class const PackLifecycleRequest({
-  required final PackOperation operation,
-  required final PackResourceType resourceType,
-  final List<PackResourceType> resourceTypes = const <PackResourceType>[],
-  final bool promptSelection = false,
-  final bool includeNew = false,
-  required final String processWorkingDirectory,
-  final Map<String, String> environment = const <String, String>{},
-  final String? pack,
-  final LifecycleScope? scope,
-  final bool? scopeExplicit,
-  final String? cwd,
-  final String? projectRoot,
-  final String? home,
-  final String? geminiDir,
-  final String? stateDir,
-  final String? configPath,
-  final String? target,
-  final List<String> targets = const <String>[],
-  final List<String> only = const <String>[],
-  final String? method,
-  final String? reviewedPlan,
-  final bool clientInstall = false,
-  final bool ackClientsStopped = false,
-  final bool ackSharedActivation = false,
-  final bool allowIncompatibleTargets = false,
-  final String? release,
-  final String? bump,
-  final bool includePrerelease = false,
-  final bool savePolicy = false,
-  final bool persistPolicy = true,
-  final bool noSave = false,
-  final bool skipNew = false,
-  final List<String> keepLocal = const <String>[],
-  final List<String> replaceLocal = const <String>[],
-  final List<String> approveRemoval = const <String>[],
-  final List<String> allowFolder = const <String>[],
-  final List<String> approveMcpCollision = const <String>[],
-  final String? to,
-  final String? snapshot,
-  final bool localEdits = false,
-  final bool resolve = false,
-  final bool dryRun = false,
-  final bool yes = false,
-  final bool interactive = false,
-  final List<String> promptTargets = const <String>[],
-  final bool dropPromptTargets = false,
-  final Future<bool> Function(PackPlan plan)? planReview,
-  final Future<bool> Function(PluginInstallPlan plan)? pluginReview,
-});
-
-/// The read-only discovery request of one configured pack.
-///
-/// The discovery reports the candidates of a pack source and their
-/// per-consumer Prompt views. It never writes management state, never
-/// enrolls a membership and never advances an inventory.
-final class PackDiscoveryRequest {
-  const PackDiscoveryRequest({
-    required this.pack,
-    this.types = const <PackResourceType>[],
-    this.target,
-    this.processWorkingDirectory = '.',
-    this.environment = const <String, String>{},
-    this.scope,
-    this.cwd,
-    this.projectRoot,
-    this.home,
-    this.geminiDir,
-    this.stateDir,
-    this.configPath,
-  });
-
-  /// The configured pack key.
-  final String pack;
-
-  /// The selected resource kinds. An empty selection reports every kind.
-  final List<PackResourceType> types;
-
-  /// The optional consuming harness of the discovery.
-  final String? target;
-
-  /// The working directory of the process.
-  final String processWorkingDirectory;
-
-  /// The environment of the process.
-  final Map<String, String> environment;
-
-  /// The configuration scope of the discovery.
-  final LifecycleScope? scope;
-
-  /// The explicit working directory.
-  final String? cwd;
-
-  /// The explicit project root.
-  final String? projectRoot;
-
-  /// The explicit home directory.
-  final String? home;
-
-  /// The explicit Antigravity user root.
-  final String? geminiDir;
-
-  /// The explicit state directory.
-  final String? stateDir;
-
-  /// The explicit configuration path.
-  final String? configPath;
-}
 
 interface class PackLifecycleService {
   PackLifecycleService({
@@ -813,7 +698,15 @@ interface class PackLifecycleService {
         request.savePolicy &&
         !request.noSave) {
       await _publishPackMutation(request, context, pack, () async {
-        _savePolicy(configuration, pack, request);
+        if (pack.update.track is ReleaseTrack) {
+          savePackPolicy(
+            fileSystem: _fileSystem,
+            configPath: configuration.configPath,
+            packKey: pack.key,
+            bump: request.bump,
+            includePrerelease: request.includePrerelease,
+          );
+        }
       });
     }
 
@@ -865,7 +758,7 @@ interface class PackLifecycleService {
         for (final entry in completed) ...?entry.result.plan?.resources,
       ],
       warnings: warnings,
-      policy: _policyChange(request, pack),
+      policy: packPolicyChange(request, pack),
       cleanupRefs: [
         for (final entry in completed) ...?entry.result.plan?.cleanupRefs,
       ],
@@ -995,7 +888,7 @@ interface class PackLifecycleService {
           source: plans.first.source,
           resources: [for (final plan in plans) ...plan.resources],
           warnings: [for (final plan in plans) ...plan.warnings],
-          policy: _policyChange(request, pack),
+          policy: packPolicyChange(request, pack),
           cleanupRefs: [for (final plan in plans) ...plan.cleanupRefs],
         );
         stdout.writeln(reviewPlan.renderText());
@@ -2142,7 +2035,7 @@ interface class PackLifecycleService {
         pack,
         workspace.provenance,
       );
-      final warnings = _modeWarnings(request, pack);
+      final warnings = packModeWarnings(request, pack);
       final candidates = await _candidates(
         request,
         context,
@@ -2658,7 +2551,7 @@ interface class PackLifecycleService {
         source: _sourceJson(pack, workspace.provenance),
         resources: planResources,
         warnings: warnings,
-        policy: _policyChange(request, pack),
+        policy: packPolicyChange(request, pack),
       );
       await _confirmPlan(request, plan);
       return await _publishPackMutation(request, context, pack, () async {
@@ -2815,7 +2708,15 @@ interface class PackLifecycleService {
             request.savePolicy &&
             request.persistPolicy &&
             !request.noSave) {
-          _savePolicy(configuration, pack, request);
+          if (pack.update.track is ReleaseTrack) {
+            savePackPolicy(
+              fileSystem: _fileSystem,
+              configPath: configuration.configPath,
+              packKey: pack.key,
+              bump: request.bump,
+              includePrerelease: request.includePrerelease,
+            );
+          }
         }
         return PackOperationResult(
           operation: '${request.resourceType.name}s.${request.operation.name}',
@@ -5038,24 +4939,6 @@ interface class PackLifecycleService {
     _ => 'copy',
   };
 
-  PackPolicyChange? _policyChange(
-    PackLifecycleRequest request,
-    PackDefinition pack,
-  ) {
-    if (request.operation != PackOperation.update ||
-        !request.savePolicy ||
-        request.noSave ||
-        pack.update.track is! ReleaseTrack) {
-      return null;
-    }
-    if (request.bump == null && !request.includePrerelease) return null;
-    return PackPolicyChange(
-      bump: request.bump,
-      includePrerelease: request.includePrerelease,
-      save: true,
-    );
-  }
-
   Future<ConfigurationWorkflowResult> _effectiveInstall(
     PackLifecycleRequest request,
     LifecycleContext context,
@@ -5226,155 +5109,6 @@ interface class PackLifecycleService {
       );
     }
     return method;
-  }
-
-  List<PackWarning> _modeWarnings(
-    PackLifecycleRequest request,
-    PackDefinition pack,
-  ) {
-    final warnings = <PackWarning>[
-      if (request.operation == PackOperation.install && request.savePolicy)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message: '--save-policy applies to updates and was ignored.',
-        ),
-      if (request.operation == PackOperation.update &&
-          pack.update.track is! ReleaseTrack &&
-          request.savePolicy)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message:
-              '--save-policy applies only to release tracks and was ignored.',
-        ),
-      if (request.operation != PackOperation.install && request.method != null)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message: '--method applies to install and was ignored.',
-        ),
-      if (request.operation != PackOperation.update && request.skipNew)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message: '--skip-new applies to update and was ignored.',
-        ),
-      if (request.operation != PackOperation.update &&
-          request.approveRemoval.isNotEmpty)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message: '--approve-removal applies to update and was ignored.',
-        ),
-      if (request.operation != PackOperation.sourceChange && request.to != null)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message: '--to applies to source change and was ignored.',
-        ),
-      if (request.operation != PackOperation.rollback &&
-          request.snapshot != null)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message: '--snapshot applies to rollback and was ignored.',
-        ),
-      if (request.operation != PackOperation.cleanup && request.localEdits)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message: '--local-edits applies to cleanup and was ignored.',
-        ),
-      if (request.operation != PackOperation.update &&
-          request.keepLocal.isNotEmpty)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message: '--keep-local applies to update and was ignored.',
-        ),
-      if (request.operation != PackOperation.update &&
-          request.replaceLocal.isNotEmpty)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message: '--replace-local applies to update and was ignored.',
-        ),
-      if (request.operation != PackOperation.install &&
-          request.operation != PackOperation.update &&
-          request.allowFolder.isNotEmpty)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message:
-              '--allow-folder applies to install and update and was ignored.',
-        ),
-    ];
-    if (pack.update.track is ReleaseTrack) return warnings;
-    return [
-      ...warnings,
-      if (request.bump != null)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message:
-              '--bump is inapplicable to this source track and was ignored.',
-        ),
-      if (request.release != null)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message:
-              '--release is inapplicable to this source track and was ignored.',
-        ),
-      if (request.includePrerelease)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message: '--include-prerelease is inapplicable and was ignored.',
-        ),
-    ];
-  }
-
-  void _savePolicy(
-    PackConfiguration configuration,
-    PackDefinition pack,
-    PackLifecycleRequest request,
-  ) {
-    if (pack.update.track is! ReleaseTrack) return;
-    if (request.bump == null && !request.includePrerelease) return;
-    final file = _fileSystem.file(configuration.configPath);
-    final source = file.readAsStringSync();
-    final lines = source.split('\n');
-    final escaped = pack.key.replaceAll(r'\', r'\\').replaceAll('"', r'\"');
-    final headers = {'[packs."$escaped".update]', "[packs.'$escaped'.update]"};
-    final start = lines.indexWhere((line) => headers.contains(line.trim()));
-    if (start < 0) {
-      throw MambaException(
-        'Cannot safely save policy without a table-form update section for '
-        '${pack.key}; edit ${configuration.configPath} manually.',
-        exitCode: PackProcessStatus.failure.code,
-      );
-    }
-    var end = lines.length;
-    for (var index = start + 1; index < lines.length; index++) {
-      if (lines[index].trim().startsWith('[')) {
-        end = index;
-        break;
-      }
-    }
-    final section = lines.sublist(start + 1, end);
-    void setValue(String key, String value) {
-      final pattern = RegExp('^(\\s*)${RegExp.escape(key)}\\s*=');
-      final index = section.indexWhere((line) => pattern.hasMatch(line));
-      if (index >= 0) {
-        final indentation = pattern.firstMatch(section[index])!.group(1)!;
-        section[index] = '$indentation$key = $value';
-      } else {
-        section.add('$key = $value');
-      }
-    }
-
-    if (request.bump != null) setValue('bump', '"${request.bump}"');
-    if (request.includePrerelease) setValue('include_prerelease', 'true');
-    final updated = [
-      ...lines.sublist(0, start + 1),
-      ...section,
-      ...lines.sublist(end),
-    ];
-    final temporary = _fileSystem.file('${file.path}.policy.tmp');
-    try {
-      temporary.writeAsStringSync(updated.join('\n'), flush: true);
-      temporary.renameSync(file.path);
-    } finally {
-      if (temporary.existsSync()) temporary.deleteSync();
-    }
   }
 
   Map<String, Object?> _contextJson(
