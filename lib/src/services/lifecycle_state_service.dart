@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:file/file.dart' as fslib;
@@ -10,628 +9,87 @@ import 'package:mamba/mamba.dart';
 import 'package:path/path.dart' as p;
 
 import '../conversion/conversion_evidence.dart';
-import '../shared/bounded_json.dart';
+import '../lifecycle/backup_store.dart';
+import '../lifecycle/ledger_store.dart';
+import '../lifecycle/lifecycle_context.dart';
+import '../lifecycle/management_documents.dart';
+import '../lifecycle/transaction_completion.dart';
+import '../lifecycle/transaction_journal.dart';
+import '../lifecycle/lifecycle_models.dart';
+import '../lifecycle/lifecycle_validation.dart';
 import '../conversion/derived_prompt.dart';
 import '../conversion/route_journal_evidence.dart';
 import '../conversion/conversion_restore_evidence.dart';
 import '../conversion/installation_path_diff.dart';
 import '../conversion/route_recovery_paths.dart';
-import '../harness/harness_user_roots.dart';
 import '../authoring/authoring_transaction.dart';
 import '../installation/installation_plan.dart';
 import '../installation/installation_route.dart';
 import '../skill_files.dart';
-import 'native_link_service.dart';
 import 'configuration_publication_service.dart';
 import 'route_recovery_service.dart';
 import 'skill_lifecycle_service.dart';
 
+// The management-document primitives live in lib/src/lifecycle/; the
+// facade re-exports the seam type and the caps consumers already import.
+export '../lifecycle/management_documents.dart'
+    show
+        LifecycleIO,
+        managementSchemaVersion,
+        maxManagementDocumentBytes,
+        maxManagementDepth,
+        maxManagementNodes,
+        maxManagementAggregateBytes;
+
+// The shared lifecycle record model lives in lib/src/lifecycle/; the facade
+// re-exports every record type it previously defined so consumers compile
+// unchanged.
+export '../lifecycle/lifecycle_models.dart'
+    show
+        LifecycleScope,
+        ArtifactKind,
+        BaselineEntryType,
+        InstallationLifecycle,
+        ModificationStatus,
+        LifecycleResult,
+        LifecycleCandidate,
+        BaselineEntry,
+        ArtifactBaseline,
+        ExposureRecord,
+        DerivedPromptWrite,
+        DerivedPromptRecord,
+        InstallationRecord;
+
+// The backup persistence store lives in lib/src/lifecycle/; the facade
+// re-exports the backup record types it previously defined so consumers
+// compile unchanged, plus the additive typed backup enums.
+export '../lifecycle/backup_store.dart'
+    show BackupRecord, BackupDerivedPrompt, BackupIntegrity, BackupRetention;
+
+// The lifecycle context and input compatibility types live in
+// lib/src/lifecycle/; the facade re-exports every type it previously defined
+// so consumers compile unchanged.
+export '../lifecycle/lifecycle_context.dart'
+    show
+        LifecycleRootOverrides,
+        LifecycleOptions,
+        LifecycleContext,
+        LifecycleReplaceInput,
+        LifecycleIdInput,
+        resolveInteractiveUserScope;
+
 part 'lifecycle_canonical.dart';
 part 'route_migration_service.dart';
 
-const managementSchemaVersion = 1;
+// The canonical journal change type is journal-owned; the private alias keeps
+// the part files and engine bodies compiling unchanged.
+typedef _CanonicalChange = CanonicalJournalChange;
 
-/// The private directories a state root may hold beside its ledger.
-const Set<String> _privateStateDirectories = <String>{
-  'coordination',
-  'conversions',
-  'conversion-participants',
-  // The private storage of the completed conversion inverse restore. It is
-  // evidence of an inverse restore, not an installation ledger.
-  conversionRestoreDirectoryName,
-  // The private storage of the ordinary authoring authority. It is evidence
-  // of an authoring act, not an installation ledger.
-  authoringTransactionDirectoryName,
-  authoringRecoveryDirectoryName,
-  authoringStagingDirectoryName,
-  // The protected storage of the retained instruction drafts. It holds
-  // private instruction text, not an installation ledger.
-  'instruction-drafts',
-  'authoring-receipts',
-  // The harness-neutral, user-scope storage of named context templates. It
-  // holds instruction text, not an installation ledger.
-  'context-templates',
-};
-const maxManagementDocumentBytes = 8 * 1024 * 1024;
-const maxManagementDepth = 32;
-const maxManagementNodes = 100000;
 const maxSkillEntries = 10000;
 const maxSkillDepth = 32;
 const maxSkillFileBytes = 64 * 1024 * 1024;
 const maxSkillAggregateBytes = 256 * 1024 * 1024;
-const maxManagementAggregateBytes = 64 * 1024 * 1024;
-final _metadataBudgetZone = Object();
 final _coordinationZone = Object();
-
-final class _MetadataBudget {
-  var bytes = 0;
-}
-
-void _chargeManagementBytes(int count, Zone? zone) {
-  final budget = zone?[_metadataBudgetZone];
-  if (budget is! _MetadataBudget) return;
-  budget.bytes += count;
-  if (budget.bytes > maxManagementAggregateBytes) {
-    throw MambaException(
-      'Management metadata exceeds the 64 MiB per-transaction budget.',
-      exitCode: 3,
-    );
-  }
-}
-
-enum LifecycleScope { project, user, all }
-
-enum ArtifactKind {
-  skillCopy('skill-copy'),
-  skillLink('skill-link'),
-  skillCanonical('skill-canonical'),
-  agentFile('agent-file'),
-
-  /// A tracked Pi prompt template. It exists only for an approved tracked
-  /// conversion; there is no generic Pi prompt installation.
-  promptTemplate('prompt-template');
-
-  const ArtifactKind(this.wireName);
-  final String wireName;
-}
-
-enum ModificationStatus {
-  unchanged,
-  changed,
-  missing,
-  unableToVerify,
-  notVerified,
-}
-
-/// The bundled native-root overrides threaded through bounded requests.
-///
-/// The CLI still exposes one flag per root; requests carry them as one value
-/// so adding a root is one declaration instead of a shotgunned constructor
-/// change across commands and services.
-final class LifecycleRootOverrides {
-  const LifecycleRootOverrides({
-    this.cwd,
-    this.projectRoot,
-    this.home,
-    this.claudeConfigDir,
-    this.codexHome,
-    this.piAgentDir,
-    this.geminiDir,
-    this.stateDir,
-  });
-
-  static const empty = LifecycleRootOverrides();
-
-  final String? cwd;
-  final String? projectRoot;
-  final String? home;
-  final String? claudeConfigDir;
-  final String? codexHome;
-  final String? piAgentDir;
-  final String? geminiDir;
-  final String? stateDir;
-
-  LifecycleRootOverrides copyWith({
-    String? cwd,
-    String? projectRoot,
-    String? home,
-    String? claudeConfigDir,
-    String? codexHome,
-    String? piAgentDir,
-    String? geminiDir,
-    String? stateDir,
-  }) => LifecycleRootOverrides(
-    cwd: cwd ?? this.cwd,
-    projectRoot: projectRoot ?? this.projectRoot,
-    home: home ?? this.home,
-    claudeConfigDir: claudeConfigDir ?? this.claudeConfigDir,
-    codexHome: codexHome ?? this.codexHome,
-    piAgentDir: piAgentDir ?? this.piAgentDir,
-    geminiDir: geminiDir ?? this.geminiDir,
-    stateDir: stateDir ?? this.stateDir,
-  );
-}
-
-/// Captured process and request context. No environment lookup is deferred
-/// until after a command has begun an operation.
-final class LifecycleOptions {
-  const new({
-    required this.processWorkingDirectory,
-    this.environment = const <String, String>{},
-    this.scope = LifecycleScope.project,
-    this.cwd,
-    this.projectRoot,
-    this.home,
-    this.claudeConfigDir,
-    this.codexHome,
-    this.piAgentDir,
-    this.geminiDir,
-    this.stateDir,
-    this.readRoots = const <String>[],
-    this.dryRun = false,
-    this.approved = false,
-  });
-
-  final String processWorkingDirectory;
-  final Map<String, String> environment;
-  final LifecycleScope scope;
-  final String? cwd;
-  final String? projectRoot;
-  final String? home;
-  final String? claudeConfigDir;
-  final String? codexHome;
-  final String? piAgentDir;
-  final String? geminiDir;
-  final String? stateDir;
-  final List<String> readRoots;
-  final bool dryRun;
-  final bool approved;
-
-  LifecycleOptions copyWith({
-    LifecycleScope? scope,
-    String? processWorkingDirectory,
-    String? cwd,
-    bool clearProjectRoot = false,
-    String? geminiDir,
-    bool? dryRun,
-    bool? approved,
-  }) => LifecycleOptions(
-    processWorkingDirectory:
-        processWorkingDirectory ?? this.processWorkingDirectory,
-    environment: environment,
-    scope: scope ?? this.scope,
-    cwd: cwd ?? this.cwd,
-    projectRoot: clearProjectRoot ? null : projectRoot,
-    home: home,
-    claudeConfigDir: claudeConfigDir,
-    codexHome: codexHome,
-    piAgentDir: piAgentDir,
-    geminiDir: geminiDir ?? this.geminiDir,
-    stateDir: stateDir,
-    readRoots: readRoots,
-    dryRun: dryRun ?? this.dryRun,
-    approved: approved ?? this.approved,
-  );
-}
-
-/// Offers a user-scope context when an implicit project context is invalid.
-Future<LifecycleOptions> resolveInteractiveUserScope({
-  required LifecycleOptions options,
-  required fslib.FileSystem fileSystem,
-  required bool interactive,
-  required bool scopeExplicit,
-  required Future<bool> Function() offerUserScope,
-}) async {
-  if (!interactive || scopeExplicit) {
-    return options;
-  }
-  try {
-    LifecycleContext.resolve(options, fileSystem: fileSystem);
-    return options;
-  } on MambaException catch (error) {
-    var fallback = options.copyWith(
-      scope: LifecycleScope.user,
-      clearProjectRoot: true,
-    );
-    try {
-      LifecycleContext.resolve(fallback, fileSystem: fileSystem).requireHome();
-    } on MambaException {
-      final home =
-          options.home ??
-          options.environment['HOME'] ??
-          options.environment['USERPROFILE'];
-      final otherPaths = [
-        options.claudeConfigDir,
-        options.codexHome,
-        options.piAgentDir,
-        options.geminiDir,
-        options.stateDir,
-        ...options.readRoots,
-      ].whereType<String>();
-      if (home == null ||
-          !fileSystem.path.isAbsolute(home) ||
-          fileSystem.typeSync(home) != FileSystemEntityType.directory ||
-          otherPaths.any((path) => !fileSystem.path.isAbsolute(path))) {
-        throw MambaException(
-          'Cannot resolve project or user context. Supply an existing absolute --home '
-          'and absolute user paths, or a valid --cwd and --project-root. ${error.message}',
-          exitCode: 4,
-        );
-      }
-      fallback = options.copyWith(
-        scope: LifecycleScope.user,
-        clearProjectRoot: true,
-        processWorkingDirectory: home,
-        cwd: home,
-      );
-      try {
-        LifecycleContext.resolve(
-          fallback,
-          fileSystem: fileSystem,
-        ).requireHome();
-      } on MambaException {
-        throw MambaException(
-          'Cannot resolve project or user context. Supply an existing absolute --home '
-          'and valid absolute user paths. ${error.message}',
-          exitCode: 4,
-        );
-      }
-    }
-    if (!await offerUserScope()) {
-      throw MambaException('Scope selection cancelled.', exitCode: 7);
-    }
-    return fallback;
-  }
-}
-
-final class LifecycleContext implements HarnessUserRoots {
-  LifecycleContext._({
-    required this.options,
-    required this.cwd,
-    required this.projectRoot,
-    required this.home,
-    required this.fs,
-  });
-
-  factory LifecycleContext.resolve(
-    LifecycleOptions options, {
-    fslib.FileSystem fileSystem = const local.LocalFileSystem(),
-  }) {
-    String existingDirectory(String raw, String base, String label) {
-      _rejectTerminalControls(raw);
-      if (raw.trim().isEmpty) {
-        throw MambaException('The $label path must not be blank.');
-      }
-      final path = fileSystem.path.normalize(
-        fileSystem.path.isAbsolute(raw) ? raw : fileSystem.path.join(base, raw),
-      );
-      final type = fileSystem.typeSync(path);
-      if (type == FileSystemEntityType.notFound) {
-        throw MambaException('The $label does not exist: $path');
-      }
-      if (type != FileSystemEntityType.directory) {
-        throw MambaException('The $label is not a directory: $path');
-      }
-      return path;
-    }
-
-    final processCwd = existingDirectory(
-      options.processWorkingDirectory,
-      options.processWorkingDirectory,
-      'process working directory',
-    );
-    final cwd = existingDirectory(
-      options.cwd ?? processCwd,
-      processCwd,
-      'working directory',
-    );
-    final projectRoot = _projectRoot(options, cwd, fileSystem);
-    final home = options.home == null
-        ? null
-        : existingDirectory(options.home!, cwd, 'home directory');
-    return LifecycleContext._(
-      options: options,
-      cwd: cwd,
-      projectRoot: projectRoot,
-      home: home,
-      fs: fileSystem,
-    );
-  }
-
-  final LifecycleOptions options;
-  final fslib.FileSystem fs;
-  final String cwd;
-  final String projectRoot;
-  final String? home;
-
-  LifecycleScope get scope => options.scope;
-  bool get dryRun => options.dryRun;
-  bool get approved => options.approved;
-
-  String resolvePath(String raw) {
-    _rejectTerminalControls(raw);
-    if (raw.trim().isEmpty) {
-      throw MambaException('A filesystem path must not be blank.');
-    }
-    return fs.path.normalize(
-      fs.path.isAbsolute(raw) ? raw : fs.path.join(cwd, raw),
-    );
-  }
-
-  String requireHome() {
-    final explicit = home;
-    if (explicit != null) return explicit;
-    final value = _environment('HOME') ?? _environment('USERPROFILE');
-    if (value == null) {
-      throw MambaException(
-        'A home directory is required for user scope; supply --home.',
-      );
-    }
-    return _existingDirectory(value, cwd, 'home directory', fs);
-  }
-
-  String? _environment(String name) {
-    final value = options.environment[name];
-    return value == null || value.trim().isEmpty ? null : value;
-  }
-
-  @override
-  String claudeConfigRoot() => resolvePath(
-    options.claudeConfigDir ??
-        _environment('CLAUDE_CONFIG_DIR') ??
-        fs.path.join(requireHome(), '.claude'),
-  );
-
-  @override
-  String codexRoot() => resolvePath(
-    options.codexHome ??
-        _environment('CODEX_HOME') ??
-        fs.path.join(requireHome(), '.codex'),
-  );
-
-  @override
-  String piAgentRoot() => resolvePath(
-    options.piAgentDir ??
-        _environment('PI_CODING_AGENT_DIR') ??
-        fs.path.join(requireHome(), '.pi', 'agent'),
-  );
-
-  /// Antigravity's user root, honoring an explicit option, either supported
-  /// environment override, or `<home>/.gemini` in that order.
-  @override
-  String geminiRoot() => resolvePath(
-    options.geminiDir ??
-        _environment('GEMINI_CONFIG_DIR') ??
-        _environment('GEMINI_HOME') ??
-        fs.path.join(requireHome(), '.gemini'),
-  );
-
-  /// Antigravity's user customization config root below [geminiRoot].
-  @override
-  String geminiConfigRoot() =>
-      fs.path.normalize(fs.path.join(geminiRoot(), 'config'));
-
-  String stateRoot([LifecycleScope? selectedScope]) {
-    final selected = selectedScope ?? scope;
-    if (selected == LifecycleScope.all) {
-      throw MambaException('A mutation must select exactly one scope.');
-    }
-    if (selected == LifecycleScope.project) {
-      return fs.path.normalize(fs.path.join(projectRoot, '.agent-resource'));
-    }
-    final explicit = options.stateDir;
-    if (explicit != null) return resolvePath(explicit);
-    if (Platform.isWindows) {
-      final local = _environment('LOCALAPPDATA');
-      if (local == null) {
-        throw MambaException(
-          'LOCALAPPDATA is required for user state; supply --state-dir.',
-        );
-      }
-      return fs.path.normalize(fs.path.join(local, 'AgentResource'));
-    }
-    if (Platform.isMacOS) {
-      return fs.path.normalize(
-        fs.path.join(
-          requireHome(),
-          'Library',
-          'Application Support',
-          'AgentResource',
-        ),
-      );
-    }
-    final xdg = _environment('XDG_STATE_HOME');
-    if (xdg != null && fs.path.isAbsolute(xdg)) {
-      return fs.path.normalize(fs.path.join(xdg, 'agent-resource'));
-    }
-    return fs.path.normalize(
-      fs.path.join(requireHome(), '.local', 'state', 'agent-resource'),
-    );
-  }
-
-  String claudeSkillsRoot() => scope == LifecycleScope.project
-      ? fs.path.join(projectRoot, '.claude', 'skills')
-      : fs.path.join(claudeConfigRoot(), 'skills');
-
-  String codexSkillsRoot() => scope == LifecycleScope.project
-      ? fs.path.join(projectRoot, '.codex', 'skills')
-      : fs.path.join(codexRoot(), 'skills');
-
-  String sharedSkillsRoot() => scope == LifecycleScope.project
-      ? fs.path.join(projectRoot, '.agents', 'skills')
-      : fs.path.join(requireHome(), '.agents', 'skills');
-
-  String claudeAgentsRoot([String? boundary]) =>
-      fs.path.join(boundary ?? projectRoot, '.claude', 'agents');
-
-  String codexAgentsRoot([String? boundary]) =>
-      fs.path.join(boundary ?? projectRoot, '.codex', 'agents');
-
-  String piAgentsRoot() => scope == LifecycleScope.project
-      ? fs.path.join(projectRoot, '.pi', 'agents')
-      : fs.path.join(piAgentRoot(), 'agents');
-
-  String piSkillsRoot() => scope == LifecycleScope.project
-      ? fs.path.join(projectRoot, '.pi', 'skills')
-      : fs.path.join(piAgentRoot(), 'skills');
-
-  String piSharedAgentsRoot() {
-    if (scope != LifecycleScope.project) {
-      throw MambaException(
-        'Pi shared Agent installation is unsupported at user scope.',
-        exitCode: 4,
-      );
-    }
-    return fs.path.join(projectRoot, '.agents', 'agents');
-  }
-
-  static String _projectRoot(
-    LifecycleOptions options,
-    String cwd,
-    fslib.FileSystem fs,
-  ) {
-    final explicit = options.projectRoot;
-    if (explicit != null) {
-      final root = _existingDirectory(explicit, cwd, 'project root', fs);
-      if (!fs.path.equals(root, cwd) && !fs.path.isWithin(root, cwd)) {
-        throw MambaException(
-          'The project root must contain the working directory.',
-        );
-      }
-      return root;
-    }
-    var current = cwd;
-    for (var step = 0; step < 64; step++) {
-      final marker = fs.path.join(current, '.git');
-      final type = fs.typeSync(marker, followLinks: false);
-      if (type == FileSystemEntityType.file ||
-          type == FileSystemEntityType.directory) {
-        return current;
-      }
-      final parent = fs.path.dirname(current);
-      if (fs.path.equals(parent, current)) return cwd;
-      current = parent;
-    }
-    throw MambaException(
-      'The project boundary search exceeds the 64-step budget.',
-      exitCode: 3,
-    );
-  }
-
-  static String _existingDirectory(
-    String raw,
-    String base,
-    String label,
-    fslib.FileSystem fs,
-  ) {
-    _rejectTerminalControls(raw);
-    if (raw.trim().isEmpty) {
-      throw MambaException('The $label path must not be blank.');
-    }
-    final path = fs.path.normalize(
-      fs.path.isAbsolute(raw) ? raw : fs.path.join(base, raw),
-    );
-    final type = fs.typeSync(path);
-    if (type == FileSystemEntityType.notFound) {
-      throw MambaException('The $label does not exist: $path');
-    }
-    if (type != FileSystemEntityType.directory) {
-      throw MambaException('The $label is not a directory: $path');
-    }
-    return path;
-  }
-}
-
-final class LifecycleReplaceInput {
-  const new({
-    required this.options,
-    required this.installationId,
-    required this.source,
-  });
-
-  final LifecycleOptions options;
-  final String installationId;
-  final String source;
-}
-
-final class LifecycleIdInput {
-  const new({required this.options, required this.id});
-
-  final LifecycleOptions options;
-  final String id;
-}
-
-final class LifecycleResult {
-  const new({
-    required this.command,
-    required this.outcome,
-    required this.data,
-    this.diagnostics = const <Map<String, Object?>>[],
-  });
-
-  final String command;
-  final String outcome;
-  final Map<String, Object?> data;
-  final List<Map<String, Object?>> diagnostics;
-
-  Map<String, Object?> envelope() => <String, Object?>{
-    'schemaVersion': 1,
-    'command': command,
-    'outcome': outcome,
-    'data': data,
-    'diagnostics': diagnostics,
-  };
-
-  String renderText() {
-    final buffer = StringBuffer()..writeln('$command: $outcome');
-    void render(Object? value, String indent) {
-      if (value is Map) {
-        for (final entry in value.entries) {
-          if (entry.value is Map || entry.value is List) {
-            buffer.writeln('$indent${entry.key}:');
-            render(entry.value, '$indent  ');
-          } else {
-            buffer.writeln(
-              '$indent${entry.key}: ${_terminalSafe(entry.value)}',
-            );
-          }
-        }
-      } else if (value is List) {
-        if (value.isEmpty) buffer.writeln('$indent[]');
-        for (final item in value) {
-          buffer.writeln('$indent-');
-          render(item, '$indent  ');
-        }
-      } else {
-        buffer.writeln('$indent${_terminalSafe(value)}');
-      }
-    }
-
-    render(data, '');
-    render(<String, Object?>{'diagnostics': diagnostics}, '');
-    return buffer.toString();
-  }
-}
-
-final class LifecycleCandidate {
-  const new({
-    required this.name,
-    required this.nativeForm,
-    this.validatedProfiles = const <String>[],
-    this.knownConsumers = const <String>[],
-    this.nativeLinkKind,
-    this.linkTarget,
-    this.targetResolved,
-  });
-
-  final String name;
-  final String nativeForm;
-  final List<String> validatedProfiles;
-  final List<String> knownConsumers;
-  final String? nativeLinkKind;
-  final String? linkTarget;
-  final String? targetResolved;
-}
 
 /// Native validation and uniqueness supplied by the Skill and Agent slices.
 abstract interface class LifecycleResource {
@@ -656,623 +114,55 @@ abstract interface class LifecycleResource {
   });
 }
 
-final class BaselineEntry {
-  const new({
-    required this.path,
-    required this.type,
-    required this.length,
-    required this.sha256,
-    required this.executable,
-    required this.readOnly,
-    this.target,
-    this.nativeKind,
-    this.originalParent,
-  });
-
-  factory BaselineEntry.fromJson(Object? value) {
-    final map = _object(value, 'baseline entry');
-    final entry = BaselineEntry(
-      path: _relativePath(_string(map, 'path')),
-      type: _enumValue(_string(map, 'type'), const [
-        'file',
-        'directory',
-        'link',
-      ]),
-      length: _nonNegativeInteger(map, 'length'),
-      sha256: _digest(map['sha256']),
-      executable: _bool(map, 'executable'),
-      readOnly: _bool(map, 'readOnly'),
-      target: _nullableString(map, 'target'),
-      nativeKind: _nullableString(map, 'nativeKind'),
-      originalParent: map['originalParent'] == null
-          ? null
-          : _absolutePath(_string(map, 'originalParent')),
-    );
-    if (entry.type == 'link') {
-      if (entry.path != '.' ||
-          entry.length != 0 ||
-          entry.sha256 != null ||
-          entry.target == null ||
-          entry.nativeKind == null ||
-          entry.originalParent == null) {
-        throw const FormatException('Invalid linked-entry baseline.');
-      }
-    } else if (entry.target != null ||
-        entry.nativeKind != null ||
-        entry.originalParent != null) {
-      throw const FormatException('Unexpected link evidence in file baseline.');
-    }
-    return entry;
-  }
-
-  final String path;
-  final String type;
-  final int length;
-  final String? sha256;
-  final bool executable;
-  final bool readOnly;
-  final String? target;
-  final String? nativeKind;
-  final String? originalParent;
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'path': path,
-    'type': type,
-    'length': length,
-    'sha256': sha256,
-    'executable': executable,
-    'readOnly': readOnly,
-    if (target != null) 'target': target,
-    if (nativeKind != null) 'nativeKind': nativeKind,
-    if (originalParent != null) 'originalParent': originalParent,
-  };
-}
-
-final class ArtifactBaseline {
-  const new(this.entries);
-
-  factory ArtifactBaseline.fromJson(Object? value) {
-    final list = _list(value, 'baseline');
-    return ArtifactBaseline([
-      for (final entry in list) BaselineEntry.fromJson(entry),
-    ]);
-  }
-
-  final List<BaselineEntry> entries;
-
-  String get digest => sha256
-      .convert(utf8.encode(jsonEncode([for (final e in entries) e.toJson()])))
-      .toString();
-
-  List<Map<String, Object?>> toJson() => [
-    for (final entry in entries) entry.toJson(),
-  ];
-}
-
-/// One derived Prompt template preserved alongside a managed backup. The
-/// artifact bytes live inside the backup directory so a later restore can
-/// republish the template at its recorded native path.
-final class BackupDerivedPrompt {
-  const BackupDerivedPrompt({
-    required this.path,
-    required this.baseline,
-    required this.artifactPath,
-  });
-
-  factory BackupDerivedPrompt.fromJson(
-    Object? value,
-    String backupDirectory,
-    p.Context path,
-  ) {
-    final map = _object(value, 'backup derived prompt');
-    final artifact = _absolutePath(_string(map, 'artifactPath'));
-    final basename = path.basename(artifact);
-    if (!path.equals(path.dirname(artifact), backupDirectory) ||
-        !RegExp(r'^prompt-\d+\.md$').hasMatch(basename)) {
-      throw const FormatException(
-        'Backup derived prompt artifact is not manager-owned.',
-      );
-    }
-    return BackupDerivedPrompt(
-      path: _absolutePath(_string(map, 'path')),
-      baseline: ArtifactBaseline.fromJson(map['baseline']),
-      artifactPath: artifact,
-    );
-  }
-
-  final String path;
-  final ArtifactBaseline baseline;
-  final String artifactPath;
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'path': path,
-    'baseline': baseline.toJson(),
-    'artifactPath': artifactPath,
-  };
-}
-
-final class BackupRecord {
-  const new({
-    required this.backupId,
-    required this.installationId,
-    required this.transactionId,
-    required this.kind,
-    required this.scope,
-    required this.location,
-    required this.nativeRoot,
-    required this.baseline,
-    required this.artifactPath,
-    required this.retention,
-    this.canonicalRecord,
-    this.derivedPrompts = const <BackupDerivedPrompt>[],
-  });
-
-  factory BackupRecord.fromJson(Object? value, String state) {
-    final map = _object(value, 'backup');
-    final backupId = _id(_string(map, 'backupId'), 'bak');
-    final kindName = _enumValue(
-      _string(map, 'artifactKind'),
-      ArtifactKind.values.map((value) => value.wireName).toList(),
-    );
-    final kind = ArtifactKind.values.firstWhere(
-      (value) => value.wireName == kindName,
-    );
-    final schemaVersion = _integer(map, 'schemaVersion');
-    if ((kind == ArtifactKind.skillCanonical && schemaVersion != 2) ||
-        (kind != ArtifactKind.skillCanonical && schemaVersion != 1)) {
-      throw const FormatException(
-        'Unsupported backup schema for artifact kind.',
-      );
-    }
-    if (kind != ArtifactKind.skillCanonical &&
-        map.containsKey('canonicalRecord')) {
-      throw const FormatException('Unexpected canonical backup evidence.');
-    }
-    final artifactPath = _absolutePath(_string(map, 'artifactPath'));
-    final path = p.posix.isAbsolute(state) ? p.posix : p.context;
-    final expectedDirectory = path.join(state, 'backups', backupId);
-    if (!path.equals(path.dirname(artifactPath), expectedDirectory) ||
-        path.basename(artifactPath) !=
-            switch (kind) {
-              ArtifactKind.skillCopy ||
-              ArtifactKind.skillCanonical => 'artifact',
-              ArtifactKind.skillLink => 'artifact-link.json',
-              ArtifactKind.agentFile =>
-                'artifact${path.extension(_string(map, 'location'))}',
-              ArtifactKind.promptTemplate => 'artifact.md',
-            }) {
-      throw const FormatException('Backup artifact path is not manager-owned.');
-    }
-    final scopeName = _enumValue(_string(map, 'scope'), const [
-      'project',
-      'user',
-    ]);
-    return BackupRecord(
-      backupId: backupId,
-      installationId: _id(_string(map, 'installationId'), 'ins'),
-      transactionId: _id(_string(map, 'transactionId'), 'trx'),
-      kind: kind,
-      scope: LifecycleScope.values.firstWhere(
-        (value) => value.name == scopeName,
-      ),
-      location: _absolutePath(_string(map, 'location')),
-      nativeRoot: _absolutePath(_string(map, 'nativeRoot')),
-      baseline: ArtifactBaseline.fromJson(map['baseline']),
-      artifactPath: artifactPath,
-      retention: _enumValue(_string(map, 'retention'), const [
-        'retained',
-        'cleaned',
-      ]),
-      canonicalRecord: kind == ArtifactKind.skillCanonical
-          ? InstallationRecord.fromJson(map['canonicalRecord'])
-          : null,
-      derivedPrompts: map['derivedPrompts'] == null
-          ? const <BackupDerivedPrompt>[]
-          : [
-              for (final value in _list(
-                map['derivedPrompts'],
-                'backup derived prompts',
-              ))
-                BackupDerivedPrompt.fromJson(value, expectedDirectory, path),
-            ],
-    );
-  }
-
-  final String backupId;
-  final String installationId;
-  final String transactionId;
-  final ArtifactKind kind;
-  final LifecycleScope scope;
-  final String location;
-  final String nativeRoot;
-  final ArtifactBaseline baseline;
-  final String artifactPath;
-  final String retention;
-  final InstallationRecord? canonicalRecord;
-  final List<BackupDerivedPrompt> derivedPrompts;
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'schemaVersion': kind == ArtifactKind.skillCanonical ? 2 : 1,
-    'backupId': backupId,
-    'installationId': installationId,
-    'transactionId': transactionId,
-    'artifactKind': kind.wireName,
-    'scope': scope.name,
-    'location': location,
-    'nativeRoot': nativeRoot,
-    'baseline': baseline.toJson(),
-    'artifactDigest': baseline.digest,
-    'artifactPath': artifactPath,
-    'retention': retention,
-    if (canonicalRecord != null) 'canonicalRecord': canonicalRecord!.toJson(),
-    if (derivedPrompts.isNotEmpty)
-      'derivedPrompts': [for (final prompt in derivedPrompts) prompt.toJson()],
-  };
-
-  BackupRecord copyWith({String? retention}) => BackupRecord(
-    backupId: backupId,
-    installationId: installationId,
-    transactionId: transactionId,
-    kind: kind,
-    scope: scope,
-    location: location,
-    nativeRoot: nativeRoot,
-    baseline: baseline,
-    artifactPath: artifactPath,
-    retention: retention ?? this.retention,
-    canonicalRecord: canonicalRecord,
-    derivedPrompts: derivedPrompts,
-  );
-}
-
-final class ExposureRecord {
-  const ExposureRecord({
-    required this.path,
-    required this.target,
-    required this.nativeKind,
-    required this.baseline,
-  });
-
-  factory ExposureRecord.fromJson(Object? value) {
-    final map = _object(value, 'canonical exposure');
-    return ExposureRecord(
-      path: _absolutePath(_string(map, 'path')),
-      target: _enumValue(_string(map, 'target'), const [
-        'claude',
-        'codex',
-        'antigravity',
-      ]),
-      nativeKind: _string(map, 'nativeKind'),
-      baseline: ArtifactBaseline.fromJson(map['baseline']),
-    );
-  }
-
-  final String path;
-  final String target;
-  final String nativeKind;
-  final ArtifactBaseline baseline;
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'path': path,
-    'target': target,
-    'nativeKind': nativeKind,
-    'baseline': baseline.toJson(),
-  };
-}
-
-/// One derived Prompt file rewritten inside a parent replacement.
-typedef DerivedPromptWrite = ({String path, String content, String nativeRoot});
-
-/// A derived native Prompt template published alongside a managed Skill.
-final class DerivedPromptRecord {
-  const DerivedPromptRecord({required this.path, required this.baseline});
-
-  factory DerivedPromptRecord.fromJson(Object? value) {
-    final map = _object(value, 'derived prompt');
-    return DerivedPromptRecord(
-      path: _absolutePath(_string(map, 'path')),
-      baseline: ArtifactBaseline.fromJson(map['baseline']),
-    );
-  }
-
-  final String path;
-  final ArtifactBaseline baseline;
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'path': path,
-    'baseline': baseline.toJson(),
-  };
-}
-
-final class InstallationRecord {
-  const new({
-    required this.installationId,
-    required this.kind,
-    required this.scope,
-    required this.nativeDestination,
-    required this.nativeForm,
-    required this.location,
-    required this.nativeRoot,
-    required this.name,
-    required this.nativeProfile,
-    required this.validatedProfiles,
-    required this.knownConsumers,
-    required this.baseline,
-    required this.lifecycle,
-    required this.origin,
-    required this.backupIds,
-    required this.transactionId,
-    this.exposures = const <ExposureRecord>[],
-    this.derivedPrompts = const <DerivedPromptRecord>[],
-    this.installationRoute,
-  });
-
-  factory InstallationRecord.fromJson(Object? value) {
-    final map = _object(value, 'installation');
-    final scope = _enumValue(_string(map, 'scope'), const ['project', 'user']);
-    final kind = _enumValue(
-      _string(map, 'artifactKind'),
-      ArtifactKind.values.map((value) => value.wireName).toList(),
-    );
-    final canonical = kind == 'skill-canonical';
-    if (canonical) {
-      if (_integer(map, 'recordSchemaVersion') != 2 ||
-          !map.containsKey('exposures')) {
-        throw const FormatException(
-          'Unsupported canonical installation schema.',
-        );
-      }
-    } else if (map.containsKey('recordSchemaVersion') ||
-        map.containsKey('exposures')) {
-      throw const FormatException(
-        'Unexpected canonical installation evidence.',
-      );
-    }
-    final location = _absolutePath(_string(map, 'location'));
-    final nativeRoot = _absolutePath(_string(map, 'nativeRoot'));
-    final path = p.posix.isAbsolute(nativeRoot) ? p.posix : p.context;
-    if (!path.isWithin(nativeRoot, location)) {
-      throw const FormatException('Installation location escapes native root.');
-    }
-    final route = map.containsKey('installationRoute')
-        ? InstallationRoute.fromJson(map['installationRoute'])
-        : null;
-    if (route != null &&
-        (route.scope.name != scope ||
-            switch (route.method) {
-              InstallationMethod.canonical => kind != 'skill-canonical',
-              InstallationMethod.copy => kind != 'skill-copy',
-              InstallationMethod.sourceLink => kind != 'skill-link',
-            })) {
-      throw const FormatException(
-        'Installation route does not match its record.',
-      );
-    }
-    return InstallationRecord(
-      installationId: _id(_string(map, 'installationId'), 'ins'),
-      kind: ArtifactKind.values.firstWhere((value) => value.wireName == kind),
-      scope: LifecycleScope.values.firstWhere((value) => value.name == scope),
-      nativeDestination: _string(map, 'nativeDestination'),
-      nativeForm: _string(map, 'nativeForm'),
-      location: location,
-      nativeRoot: nativeRoot,
-      name: _string(map, 'name'),
-      nativeProfile: _nullableString(map, 'nativeProfile'),
-      validatedProfiles: _stringList(map['validatedProfiles']),
-      knownConsumers: _stringList(map['knownConsumers']),
-      baseline: ArtifactBaseline.fromJson(map['baseline']),
-      lifecycle: _enumValue(_string(map, 'lifecycle'), const [
-        'live',
-        'removed',
-      ]),
-      origin: _object(map['origin'], 'origin'),
-      backupIds: [
-        for (final id in _stringList(map['backupIds'])) _id(id, 'bak'),
-      ],
-      transactionId: _nullableId(map['transactionId'], 'trx'),
-      installationRoute: route,
-      exposures: map['exposures'] == null
-          ? const <ExposureRecord>[]
-          : [
-              for (final exposure in _list(map['exposures'], 'exposures'))
-                ExposureRecord.fromJson(exposure),
-            ],
-      derivedPrompts: map['derivedPrompts'] == null
-          ? const <DerivedPromptRecord>[]
-          : [
-              for (final prompt in _list(
-                map['derivedPrompts'],
-                'derivedPrompts',
-              ))
-                DerivedPromptRecord.fromJson(prompt),
-            ],
-    );
-  }
-
-  final String installationId;
-  final ArtifactKind kind;
-  final LifecycleScope scope;
-  final String nativeDestination;
-  final String nativeForm;
-  final String location;
-  final String nativeRoot;
-  final String name;
-  final String? nativeProfile;
-  final List<String> validatedProfiles;
-  final List<String> knownConsumers;
-  final ArtifactBaseline baseline;
-  final String lifecycle;
-  final Map<String, Object?> origin;
-  final List<String> backupIds;
-  final String? transactionId;
-  final List<ExposureRecord> exposures;
-  final List<DerivedPromptRecord> derivedPrompts;
-  final InstallationRoute? installationRoute;
-
-  InstallationRecord copyWith({
-    ArtifactKind? kind,
-    String? nativeForm,
-    ArtifactBaseline? baseline,
-    String? lifecycle,
-    List<String>? backupIds,
-    String? transactionId,
-    List<ExposureRecord>? exposures,
-    List<DerivedPromptRecord>? derivedPrompts,
-    List<String>? knownConsumers,
-    List<String>? validatedProfiles,
-    Map<String, Object?>? origin,
-    InstallationRoute? installationRoute,
-    bool clearTransaction = false,
-    bool clearInstallationRoute = false,
-  }) => InstallationRecord(
-    installationId: installationId,
-    kind: kind ?? this.kind,
-    scope: scope,
-    nativeDestination: nativeDestination,
-    nativeForm: nativeForm ?? this.nativeForm,
-    location: location,
-    nativeRoot: nativeRoot,
-    name: name,
-    nativeProfile: nativeProfile,
-    validatedProfiles: validatedProfiles ?? this.validatedProfiles,
-    knownConsumers: knownConsumers ?? this.knownConsumers,
-    baseline: baseline ?? this.baseline,
-    lifecycle: lifecycle ?? this.lifecycle,
-    origin: origin ?? this.origin,
-    backupIds: backupIds ?? this.backupIds,
-    transactionId: clearTransaction
-        ? null
-        : transactionId ?? this.transactionId,
-    exposures: exposures ?? this.exposures,
-    derivedPrompts: derivedPrompts ?? this.derivedPrompts,
-    installationRoute: clearInstallationRoute
-        ? null
-        : installationRoute ?? this.installationRoute,
-  );
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'installationId': installationId,
-    'artifactKind': kind.wireName,
-    'scope': scope.name,
-    'nativeDestination': nativeDestination,
-    'nativeForm': nativeForm,
-    'location': location,
-    'nativeRoot': nativeRoot,
-    'name': name,
-    'nativeProfile': nativeProfile,
-    'validatedProfiles': validatedProfiles,
-    'knownConsumers': knownConsumers,
-    'baseline': baseline.toJson(),
-    'origin': origin,
-    'lifecycle': lifecycle,
-    'backupIds': backupIds,
-    'transactionId': transactionId,
-    if (installationRoute != null)
-      'installationRoute': installationRoute!.toJson(),
-    if (kind == ArtifactKind.skillCanonical) ...<String, Object?>{
-      'recordSchemaVersion': 2,
-      'exposures': [for (final exposure in exposures) exposure.toJson()],
-    },
-    if (derivedPrompts.isNotEmpty)
-      'derivedPrompts': [for (final prompt in derivedPrompts) prompt.toJson()],
-  };
-}
-
-/// Narrow filesystem seam used by deterministic failure tests. The default
-/// implementation performs only local filesystem operations.
-class LifecycleIO {
-  const new({this.fs = const local.LocalFileSystem()});
-
-  final fslib.FileSystem fs;
-
-  void before(String operation, String path) {}
-
-  FileSystemEntityType type(String path, {required bool followLinks}) =>
-      fs.typeSync(path, followLinks: followLinks);
-
-  List<FileSystemEntity> list(String path) =>
-      fs.directory(path).listSync(followLinks: false);
-
-  List<int> read(String path, int maxBytes) {
-    before('read', path);
-    final file = fs.file(path).openSync();
-    try {
-      return file.readSync(maxBytes + 1);
-    } finally {
-      file.closeSync();
-    }
-  }
-
-  void createDirectory(String path) {
-    before('createDirectory', path);
-    fs.directory(path).createSync(recursive: true);
-  }
-
-  void copyFile(String source, String destination) {
-    before('copy', source);
-    fs.file(source).copySync(destination);
-  }
-
-  void rename(String source, String destination) {
-    before('rename', source);
-    final type = this.type(source, followLinks: false);
-    switch (type) {
-      case FileSystemEntityType.file:
-        fs.file(source).renameSync(destination);
-      case FileSystemEntityType.directory:
-        fs.directory(source).renameSync(destination);
-      case FileSystemEntityType.link:
-        fs.link(source).renameSync(destination);
-      default:
-        throw FileSystemException('Cannot rename unsupported entry', source);
-    }
-  }
-
-  void delete(String path) {
-    before('delete', path);
-    final type = this.type(path, followLinks: false);
-    switch (type) {
-      case FileSystemEntityType.file:
-        fs.file(path).deleteSync();
-      case FileSystemEntityType.directory:
-        fs.directory(path).deleteSync(recursive: true);
-      case FileSystemEntityType.link:
-        fs.link(path).deleteSync();
-      default:
-        throw FileSystemException('Cannot delete unsupported entry', path);
-    }
-  }
-
-  void deleteEmptyDirectory(String path) {
-    before('deleteEmptyDirectory', path);
-    fs.directory(path).deleteSync();
-  }
-
-  void write(String path, List<int> bytes) {
-    before('write', path);
-    fs.file(path).writeAsBytesSync(bytes, flush: true);
-  }
-
-  String linkKind(String path) => const NativeLinkService().inspectKind(path);
-
-  String readLink(String path) => const NativeLinkService().readTarget(path);
-
-  void createLink(String path, String target) {
-    before('createLink', path);
-    const NativeLinkService().createDirectoryLink(path, target);
-  }
-}
-
 interface class LifecycleStateService {
   LifecycleStateService({this.io = const LifecycleIO()});
 
   final LifecycleIO io;
 
+  // The management-document and ledger persistence modules, wired from the
+  // same IO seam while the facade retains every existing method signature.
+  late final ManagementDocuments _managementDocuments = ManagementDocuments(io);
+  late final LedgerStore _ledgerStore = LedgerStore(io);
+
+  // The backup persistence store. Artifact analysis — the manifest digest
+  // and the artifact copy machinery — stays engine-side per the lifecycle
+  // split; the store receives narrow closures over it rather than importing
+  // the facade.
+  late final BackupStore _backupStore = BackupStore(
+    io: io,
+    computeBaseline: _manifest,
+    copySource: _copySource,
+  );
+
+  // The transaction-journal persistence and validation store. The strict
+  // cross-route evidence format stays conversion-owned, so the journal
+  // receives a narrow decode closure over RouteJournalEvidence rather than
+  // importing the conversion layer itself.
+  late final TransactionJournal _transactionJournal = TransactionJournal(
+    io: io,
+    decodeRouteJournal: (encoded) =>
+        RouteJournalEvidence.decode(encoded, io.fs.path).toJson(),
+  );
+
+  // The document-driven transaction completion coordinator. It owns journal
+  // completion state machines and coordinated record reconciliation above the
+  // persistence stores; this narrow engine adapter retains artifact baseline,
+  // canonical authority, and staging interpretation in the facade.
+  late final TransactionCompletion _transactionCompletion =
+      TransactionCompletion(
+        io: io,
+        journal: _transactionJournal,
+        ledger: _ledgerStore,
+        backups: _backupStore,
+        engine: _LifecycleTransactionCompletionEngine(this),
+      );
+
   /// A new installation identifier.
   String newInstallationId() => _newId('ins');
 
   /// Makes one management directory private.
-  void protectDirectory(String path) => _makePrivate(path);
+  void protectDirectory(String path) =>
+      _managementDocuments.protectDirectory(path);
 
   /// Writes one protected management document.
   ///
@@ -1280,16 +170,8 @@ interface class LifecycleStateService {
   /// seam. Conversion phase changes replace the same document, so this method
   /// deliberately does not depend on platform-specific rename-overwrite
   /// behavior.
-  void writeProtectedDocument(String path, List<int> bytes) {
-    if (bytes.length > maxManagementDocumentBytes) {
-      throw MambaException('Management update exceeds 8 MiB.', exitCode: 3);
-    }
-    _chargeManagementBytes(bytes.length, Zone.current);
-    final directory = io.fs.path.dirname(path);
-    io.createDirectory(directory);
-    _makePrivate(directory);
-    io.write(path, bytes);
-  }
+  void writeProtectedDocument(String path, List<int> bytes) =>
+      _managementDocuments.writeProtectedDocument(path, bytes);
 
   /// Applies one coordinated ownership transition.
   ///
@@ -1410,16 +292,7 @@ interface class LifecycleStateService {
           );
         }
       }
-      final path = io.fs.path.join(state, 'installations.json');
-      final existing =
-          io.type(path, followLinks: false) == FileSystemEntityType.notFound
-          ? const <String, Object?>{}
-          : _object(_readManagementJson(path), 'installation ledger');
-      _writeManagementJson(path, <String, Object?>{
-        ...existing,
-        'schemaVersion': managementSchemaVersion,
-        'installations': [for (final record in updated) record.toJson()],
-      });
+      _ledgerStore.writeAll(state, updated, preserveUnknownKeys: true);
     }
   }
 
@@ -1486,16 +359,7 @@ interface class LifecycleStateService {
         );
       }
     }
-    final path = io.fs.path.join(state, 'installations.json');
-    final existing =
-        io.type(path, followLinks: false) == FileSystemEntityType.notFound
-        ? const <String, Object?>{}
-        : _object(_readManagementJson(path), 'installation ledger');
-    _writeManagementJson(path, <String, Object?>{
-      ...existing,
-      'schemaVersion': managementSchemaVersion,
-      'installations': [for (final record in updated) record.toJson()],
-    });
+    _ledgerStore.writeAll(state, updated, preserveUnknownKeys: true);
   }
 
   /// Runs a coordinated operation under the lifecycle lock domain.
@@ -1565,7 +429,6 @@ interface class LifecycleStateService {
   }
 
   static final _inProcessLocks = <String, Future<void>>{};
-  static final _random = Random.secure();
 
   /// Ensures the native installation ledger exists alongside other management
   /// artifacts, such as parent-unit records created earlier in the same scope.
@@ -1616,10 +479,9 @@ interface class LifecycleStateService {
             ? io.fs.path.basename(location)
             : current.candidate.name,
       );
-      final transactionPath = io.fs.path.join(
+      final transactionPath = _transactionJournal.transactionPath(
         state,
-        'transactions',
-        '$transactionId.json',
+        transactionId,
       );
       var published = false;
       var committed = false;
@@ -1706,15 +568,13 @@ interface class LifecycleStateService {
         _requireAbsent(location);
         io.rename(stage, location);
         published = true;
-        _writeTransaction(transactionPath, <String, Object?>{
-          ..._readTransaction(transactionPath),
+        _updateTransaction(transactionPath, <String, Object?>{
           'phase': 'published',
         });
         _verifyBaseline(location, baseline, resource.kind);
         _commitRecords(state, [record], const <String, Object?>{});
         committed = true;
-        _writeTransaction(transactionPath, <String, Object?>{
-          ..._readTransaction(transactionPath),
+        _updateTransaction(transactionPath, <String, Object?>{
           'installationId': installationId,
           'phase': 'committed',
         });
@@ -1794,10 +654,9 @@ interface class LifecycleStateService {
     return _serialized(context, primary, () async {
       final state = context.stateRoot();
       final transactionId = _newId('trx');
-      final transactionPath = io.fs.path.join(
+      final transactionPath = _transactionJournal.transactionPath(
         state,
-        'transactions',
-        '$transactionId.json',
+        transactionId,
       );
       _blockPendingAcrossScopes(context, primary);
       // One unit publishes several native paths. A pending transaction reserves
@@ -2173,8 +1032,7 @@ interface class LifecycleStateService {
           _requireAbsent(entry.path);
           io.rename(staged[index]!, entry.path);
           published.add(index);
-          _writeTransaction(transactionPath, <String, Object?>{
-            ..._readTransaction(transactionPath),
+          _updateTransaction(transactionPath, <String, Object?>{
             'publishedIndices': published,
             'phase': 'published',
           });
@@ -2190,15 +1048,13 @@ interface class LifecycleStateService {
         commitAttempted = true;
         _commitRecords(state, newRecords, const <String, Object?>{});
         committed = true;
-        _writeTransaction(transactionPath, <String, Object?>{
-          ..._readTransaction(transactionPath),
+        _updateTransaction(transactionPath, <String, Object?>{
           'phase': 'committedCleanupPending',
         });
         for (final root in stagingRoots) {
           _removeIfPresent(root);
         }
-        _writeTransaction(transactionPath, <String, Object?>{
-          ..._readTransaction(transactionPath),
+        _updateTransaction(transactionPath, <String, Object?>{
           'phase': 'committed',
         });
         return ResourceUnitPublicationResult(
@@ -2274,8 +1130,7 @@ interface class LifecycleStateService {
         }
         if (restored) {
           try {
-            _writeTransaction(transactionPath, <String, Object?>{
-              ..._readTransaction(transactionPath),
+            _updateTransaction(transactionPath, <String, Object?>{
               'phase': 'failedRestored',
             });
           } on Exception catch (journalError) {
@@ -2374,10 +1229,9 @@ interface class LifecycleStateService {
       }
       final installationId = _newId('ins');
       final transactionId = _newId('trx');
-      final transactionPath = io.fs.path.join(
+      final transactionPath = _transactionJournal.transactionPath(
         state,
-        'transactions',
-        '$transactionId.json',
+        transactionId,
       );
       final record = InstallationRecord(
         installationId: installationId,
@@ -2416,8 +1270,7 @@ interface class LifecycleStateService {
       try {
         _commitRecords(state, [record], const <String, Object?>{});
         committed = true;
-        _writeTransaction(transactionPath, <String, Object?>{
-          ..._readTransaction(transactionPath),
+        _updateTransaction(transactionPath, <String, Object?>{
           'phase': 'committed',
         });
       } catch (error) {
@@ -2577,10 +1430,9 @@ interface class LifecycleStateService {
             ? io.fs.path.basename(record.location)
             : record.name,
       );
-      final transactionPath = io.fs.path.join(
+      final transactionPath = _transactionJournal.transactionPath(
         state,
-        'transactions',
-        '$transactionId.json',
+        transactionId,
       );
       final quarantine = _quarantinePath(
         record.nativeRoot,
@@ -2891,10 +1743,9 @@ interface class LifecycleStateService {
       requireObserved(record);
       _blockPendingAcrossScopes(context, record.location);
       final transactionId = _newId('trx');
-      final transactionPath = io.fs.path.join(
+      final transactionPath = _transactionJournal.transactionPath(
         state,
-        'transactions',
-        '$transactionId.json',
+        transactionId,
       );
       final quarantine = _quarantinePath(
         record.nativeRoot,
@@ -3110,11 +1961,15 @@ interface class LifecycleStateService {
         );
       }
       _requireApproval(context, 'recovery');
-      final recovered = await RouteRecoveryService(state: this).recover(
-        context,
-        transactionId,
-        action: RouteRecoveryAction.parse(action),
-      );
+      final recovered =
+          await RouteRecoveryService(
+            state: this,
+            transactionJournal: _transactionJournal,
+          ).recover(
+            context,
+            transactionId,
+            action: RouteRecoveryAction.parse(action),
+          );
       return LifecycleResult(
         command: '${_resourceLabel(resource.kind)} recover',
         outcome: 'recovered',
@@ -3251,424 +2106,13 @@ interface class LifecycleStateService {
   List<Map<String, Object?>> _readTransactions(
     String state,
     Set<ArtifactKind> kinds,
-  ) {
-    return runZoned(() {
-      final root = io.fs.path.join(state, 'transactions');
-      if (io.type(root, followLinks: false) == FileSystemEntityType.notFound) {
-        return <Map<String, Object?>>[];
-      }
-      final result = <Map<String, Object?>>[];
-      for (final file in io.list(root)) {
-        if (io.fs.path.extension(file.path) != '.json') continue;
-        final transaction = _validateTransaction(
-          _readTransaction(file.path),
-          state,
-          io.fs.path.basenameWithoutExtension(file.path),
-        );
-        if (kinds.any((kind) => kind.wireName == transaction['artifactKind'])) {
-          result.add(transaction);
-        }
-      }
-      result.sort(
-        (left, right) =>
-            '${left['transactionId']}'.compareTo('${right['transactionId']}'),
-      );
-      return result;
-    }, zoneValues: <Object, Object?>{_metadataBudgetZone: _MetadataBudget()});
-  }
+  ) => _transactionJournal.readTransactions(state, kinds);
 
   Map<String, Object?> _transactionById(
     String state,
     String id,
     ArtifactKind kind,
-  ) {
-    if (!RegExp(r'^trx_[a-f0-9]{32}$').hasMatch(id)) {
-      throw MambaException('Invalid transaction ID.', exitCode: 4);
-    }
-    final path = io.fs.path.join(state, 'transactions', '$id.json');
-    if (io.type(path, followLinks: false) != FileSystemEntityType.file) {
-      throw MambaException(
-        'No transaction $id exists in the selected scope.',
-        exitCode: 4,
-      );
-    }
-    final transaction = _validateTransaction(_readTransaction(path), state, id);
-    if (transaction['artifactKind'] != kind.wireName) {
-      throw MambaException(
-        'The transaction is not a ${_resourceLabel(kind)} artifact.',
-        exitCode: 4,
-      );
-    }
-    return transaction;
-  }
-
-  Map<String, Object?> _validateTransaction(
-    Map<String, Object?> transaction,
-    String state,
-    String expectedId,
-  ) {
-    try {
-      final schemaVersion = _integer(transaction, 'schemaVersion');
-      if (_id(_string(transaction, 'transactionId'), 'trx') != expectedId ||
-          (schemaVersion != 1 && schemaVersion != 2)) {
-        throw const FormatException(
-          'Transaction identity or schema is invalid.',
-        );
-      }
-      if (transaction['operation'] == 'cross-route') {
-        return _validateRouteTransaction(transaction, expectedId);
-      }
-      if (schemaVersion == 2) {
-        return _validateCoordinatedTransaction(transaction, state, expectedId);
-      }
-      final operation = _enumValue(_string(transaction, 'operation'), const [
-        'install',
-        'adopt',
-        'replace',
-        'remove',
-        'restore',
-        'cleanup',
-      ]);
-      final artifactKind = _enumValue(
-        _string(transaction, 'artifactKind'),
-        const ['skill-copy', 'skill-link', 'skill-canonical', 'agent-file'],
-      );
-      if (artifactKind == 'skill-canonical' && operation != 'cleanup') {
-        throw const FormatException(
-          'Canonical transitions require schema-version-2 evidence.',
-        );
-      }
-      _enumValue(_string(transaction, 'scope'), const ['project', 'user']);
-      final location = _absolutePath(_string(transaction, 'location'));
-      final nativeRoot = _absolutePath(_string(transaction, 'nativeRoot'));
-      if (operation != 'cleanup' &&
-          !io.fs.path.isWithin(nativeRoot, location)) {
-        throw const FormatException(
-          'Transaction location escapes native authority.',
-        );
-      }
-      _enumValue(_string(transaction, 'phase'), const [
-        'prepared',
-        'quarantined',
-        'absentVerified',
-        'published',
-        'committedCleanupPending',
-        'cleanupVerified',
-        'committed',
-        'rolledBack',
-        'failedRestored',
-        'recoveryRequired',
-        'recoveringRollback',
-        'recoveringComplete',
-      ]);
-      final oldRecord = transaction['oldRecord'] == null
-          ? null
-          : InstallationRecord.fromJson(transaction['oldRecord']);
-      final newRecord = transaction['newRecord'] == null
-          ? null
-          : InstallationRecord.fromJson(transaction['newRecord']);
-      final kindName = transaction['artifactKind']! as String;
-      final staged = transaction['stagedPath'];
-      if (staged is String) {
-        final expectedName = kindName != 'agent-file'
-            ? (newRecord ?? oldRecord)?.name
-            : io.fs.path.basename(location);
-        final expected = io.fs.path.join(
-          io.fs.path.dirname(nativeRoot),
-          '.agent-resource',
-          'staging',
-          expectedId,
-          expectedName,
-        );
-        if (!io.fs.path.equals(_absolutePath(staged), expected)) {
-          throw const FormatException(
-            'Transaction staging path does not match its identity.',
-          );
-        }
-      }
-      final quarantine = transaction['quarantinePath'];
-      if (quarantine is String) {
-        final expected = operation == 'cleanup'
-            ? io.fs.path.join(
-                state,
-                'backups',
-                _id(_string(transaction, 'backupId'), 'bak'),
-                'cleanup-quarantine',
-              )
-            : io.fs.path.join(
-                io.fs.path.dirname(nativeRoot),
-                '.agent-resource',
-                'quarantine',
-                expectedId,
-                io.fs.path.basename(location),
-              );
-        if (!io.fs.path.equals(_absolutePath(quarantine), expected)) {
-          throw const FormatException(
-            'Transaction quarantine path does not match its identity.',
-          );
-        }
-      }
-      final derivedEntries = transaction['derivedPrompts'];
-      if (derivedEntries != null) {
-        if (operation != 'remove' && operation != 'restore') {
-          throw const FormatException(
-            'Derived prompt evidence is unexpected for this operation.',
-          );
-        }
-        for (final value in _list(derivedEntries, 'derived prompts')) {
-          final entry = _object(value, 'derived prompt');
-          final promptPath = _absolutePath(_string(entry, 'path'));
-          ArtifactBaseline.fromJson(entry['baseline']);
-          final basename = io.fs.path.basename(promptPath);
-          final promptRoot = io.fs.path.dirname(promptPath);
-          if (operation == 'remove') {
-            if (entry['stagedPath'] != null ||
-                !io.fs.path.equals(
-                  _absolutePath(_string(entry, 'quarantinePath')),
-                  _quarantinePath(promptRoot, expectedId, promptPath),
-                )) {
-              throw const FormatException(
-                'Derived prompt quarantine path does not match its identity.',
-              );
-            }
-          } else {
-            if (entry['wasPresent'] is! bool ||
-                !io.fs.path.equals(
-                  _absolutePath(_string(entry, 'stagedPath')),
-                  _stagePath(promptRoot, expectedId, basename),
-                )) {
-              throw const FormatException(
-                'Derived prompt staging path does not match its identity.',
-              );
-            }
-          }
-        }
-      }
-      for (final record in [oldRecord, newRecord]) {
-        if (record == null) continue;
-        if (!io.fs.path.equals(record.location, location) ||
-            !io.fs.path.equals(record.nativeRoot, nativeRoot) ||
-            (record == newRecord && record.kind.wireName != kindName) ||
-            (record == oldRecord &&
-                kindName == 'agent-file' &&
-                record.kind != ArtifactKind.agentFile) ||
-            (transaction['installationId'] is String &&
-                record.installationId != transaction['installationId'])) {
-          throw const FormatException(
-            'Transaction record and physical authority do not match.',
-          );
-        }
-      }
-      if (oldRecord != null &&
-          transaction['oldBaseline'] != null &&
-          jsonEncode(oldRecord.baseline.toJson()) !=
-              jsonEncode(transaction['oldBaseline'])) {
-        throw const FormatException(
-          'Original baseline evidence does not match.',
-        );
-      }
-      if (newRecord != null &&
-          transaction['newBaseline'] != null &&
-          jsonEncode(newRecord.baseline.toJson()) !=
-              jsonEncode(transaction['newBaseline'])) {
-        throw const FormatException('New baseline evidence does not match.');
-      }
-      return transaction;
-    } on FormatException catch (error) {
-      throw MambaException(
-        'Unsafe or unsupported transaction $expectedId: ${error.message}',
-        exitCode: 4,
-      );
-    }
-  }
-
-  /// Validates strict cross-route journal evidence and derives the display
-  /// fields the shared recovery surface summarizes.
-  Map<String, Object?> _validateRouteTransaction(
-    Map<String, Object?> transaction,
-    String expectedId,
-  ) {
-    try {
-      final doc = RouteJournalEvidence.decode(
-        jsonEncode(transaction),
-        io.fs.path,
-      ).toJson();
-      final firstNew = InstallationRecord.fromJson(
-        (doc['newRecords'] as List).first,
-      );
-      final firstAction = (doc['actions'] as List).first as Map;
-      return <String, Object?>{
-        ...doc,
-        'artifactKind': firstNew.kind.wireName,
-        'location': firstAction['path'],
-        'installationId': firstNew.installationId,
-      };
-    } on FormatException catch (error) {
-      throw MambaException(
-        'Unsafe or unsupported transaction $expectedId: ${error.message}',
-        exitCode: 4,
-      );
-    }
-  }
-
-  Map<String, Object?> _validateCoordinatedTransaction(
-    Map<String, Object?> transaction,
-    String state,
-    String expectedId,
-  ) {
-    final operation = _enumValue(_string(transaction, 'operation'), const [
-      'resource-unit-install',
-      'canonical-replace',
-      'canonical-remove',
-      'canonical-detach',
-      'canonical-restore',
-    ]);
-    _artifactKindFromWire(_string(transaction, 'artifactKind'));
-    final scope = _enumValue(_string(transaction, 'scope'), const [
-      'project',
-      'user',
-    ]);
-    _enumValue(_string(transaction, 'phase'), const [
-      'prepared',
-      'quarantined',
-      'published',
-      'committedCleanupPending',
-      'committed',
-      'rolledBack',
-      'failedRestored',
-      'recoveryRequired',
-      'recoveringRollback',
-      'recoveringComplete',
-    ]);
-    final location = _absolutePath(_string(transaction, 'location'));
-    final nativeRoot = _absolutePath(_string(transaction, 'nativeRoot'));
-    if (!io.fs.path.isWithin(nativeRoot, location)) {
-      throw const FormatException(
-        'Coordinated location escapes its native root.',
-      );
-    }
-    final records = <InstallationRecord>[];
-    for (final key in const ['oldRecord', 'newRecord']) {
-      if (transaction[key] != null) {
-        records.add(InstallationRecord.fromJson(transaction[key]));
-      }
-    }
-    for (final key in const ['oldRecords', 'newRecords']) {
-      if (transaction[key] != null) {
-        records.addAll([
-          for (final value in _list(transaction[key], key))
-            InstallationRecord.fromJson(value),
-        ]);
-      }
-    }
-    if (records.isEmpty ||
-        records.any(
-          (record) =>
-              record.scope.name != scope ||
-              (record.installationId != transaction['installationId'] &&
-                  operation != 'resource-unit-install'),
-        ) ||
-        !records.any(
-          (record) =>
-              io.fs.path.equals(record.location, location) &&
-              io.fs.path.equals(record.nativeRoot, nativeRoot),
-        )) {
-      throw const FormatException(
-        'Coordinated record authority is inconsistent.',
-      );
-    }
-    if (operation == 'resource-unit-install') {
-      final entries = _list(transaction['entries'], 'resource-unit entries');
-      final indices = <int>{};
-      for (final value in entries) {
-        final entry = _object(value, 'resource-unit entry');
-        final index = _nonNegativeValue(entry['index']);
-        if (!indices.add(index)) {
-          throw const FormatException('Duplicate resource-unit entry index.');
-        }
-        final entryLocation = _absolutePath(_string(entry, 'location'));
-        final entryRoot = _absolutePath(_string(entry, 'nativeRoot'));
-        if (!io.fs.path.isWithin(entryRoot, entryLocation)) {
-          throw const FormatException(
-            'Resource-unit entry escapes its native root.',
-          );
-        }
-        _artifactKindFromWire(_string(entry, 'artifactKind'));
-        ArtifactBaseline.fromJson(entry['newBaseline']);
-        final expectedStage = _stagePath(
-          entryRoot,
-          expectedId,
-          '$index-${io.fs.path.basename(entryLocation)}',
-        );
-        if (!io.fs.path.equals(
-          _absolutePath(_string(entry, 'stagedPath')),
-          expectedStage,
-        )) {
-          throw const FormatException(
-            'Resource-unit staging evidence is unsafe.',
-          );
-        }
-      }
-      final published = <int>{};
-      for (final value in _list(
-        transaction['publishedIndices'],
-        'published indices',
-      )) {
-        final index = _nonNegativeValue(value);
-        if (!indices.contains(index) || !published.add(index)) {
-          throw const FormatException('Invalid published resource-unit index.');
-        }
-      }
-    } else {
-      if (transaction['oldRecord'] == null ||
-          transaction['newRecord'] == null) {
-        throw const FormatException(
-          'Canonical transition records are missing.',
-        );
-      }
-      final changes = _canonicalJournalChanges(transaction);
-      final promptChanges = <_CanonicalChange>[];
-      for (final change in changes) {
-        if (change.kind == ArtifactKind.promptTemplate) {
-          promptChanges.add(change);
-        }
-        if (!io.fs.path.isWithin(change.nativeRoot, change.location)) {
-          throw const FormatException(
-            'Canonical change escapes its native root.',
-          );
-        }
-        final expected = change.withTransaction(expectedId);
-        if (change.stagedPath != expected.stagedPath ||
-            change.quarantinePath != expected.quarantinePath) {
-          throw const FormatException('Canonical storage evidence is unsafe.');
-        }
-      }
-      final old = InstallationRecord.fromJson(transaction['oldRecord']);
-      final desired = InstallationRecord.fromJson(transaction['newRecord']);
-      final expectedRemovals =
-          operation == 'canonical-replace' && desired.derivedPrompts.isEmpty
-          ? _canonicalPromptRemovals(old)
-          : const <_CanonicalChange>[];
-      if (jsonEncode([for (final change in promptChanges) change.toJson()]) !=
-          jsonEncode([
-            for (final change in expectedRemovals)
-              change.withTransaction(expectedId).toJson(),
-          ])) {
-        throw const FormatException(
-          'Canonical derived Prompt removals do not match the recorded baselines.',
-        );
-      }
-      for (final action in _stringList(transaction['completedActions'])) {
-        final match = RegExp(r'^(\d+)-(remove|publish)$').firstMatch(action);
-        if (match == null ||
-            int.parse(match.group(1)!) < 0 ||
-            int.parse(match.group(1)!) >= changes.length) {
-          throw const FormatException('Invalid completed canonical action.');
-        }
-      }
-    }
-    return transaction;
-  }
+  ) => _transactionJournal.transactionById(state, id, kind);
 
   String _rollbackCoordinatedTransaction(
     String state,
@@ -3693,7 +2137,7 @@ interface class LifecycleStateService {
     Map<String, Object?> transaction,
   ) {
     final id = transaction['transactionId']! as String;
-    final path = io.fs.path.join(state, 'transactions', '$id.json');
+    final path = _transactionJournal.transactionPath(state, id);
     final entries = _resourceUnitJournalEntries(transaction);
     final published = _intList(transaction['publishedIndices']);
     for (final index in published.reversed) {
@@ -3728,78 +2172,14 @@ interface class LifecycleStateService {
   String _completeResourceUnitTransaction(
     String state,
     Map<String, Object?> transaction,
-  ) {
-    final id = transaction['transactionId']! as String;
-    final path = io.fs.path.join(state, 'transactions', '$id.json');
-    final entries = _resourceUnitJournalEntries(transaction);
-    final published = _intList(transaction['publishedIndices']);
-    for (final index in entries.keys) {
-      final entry = entries[index]!;
-      final location = entry['location']! as String;
-      final baseline = ArtifactBaseline.fromJson(entry['newBaseline']);
-      final kind = _artifactKindFromWire(entry['artifactKind']! as String);
-      if (!published.contains(index)) {
-        final staged = entry['stagedPath']! as String;
-        _verifyBaseline(staged, baseline, kind);
-        _requireAbsent(location);
-        io.createDirectory(io.fs.path.dirname(location));
-        _requireAbsent(location);
-        io.rename(staged, location);
-        published.add(index);
-        _writeTransaction(path, <String, Object?>{
-          ..._readTransaction(path),
-          'publishedIndices': published,
-          'phase': 'published',
-        });
-      }
-      _verifyBaseline(location, baseline, kind);
-    }
-    final newRecords = _coordinatedRecords(transaction, 'newRecords');
-    for (final record in newRecords) {
-      _verifyCoordinatedRecordState(record);
-    }
-    _commitCoordinatedRecords(state, transaction, newRecords);
-    _writeTransaction(path, <String, Object?>{
-      ..._readTransaction(path),
-      'phase': 'committedCleanupPending',
-    });
-    for (final entry in entries.values) {
-      final staged = entry['stagedPath']! as String;
-      if (io.type(staged, followLinks: false) !=
-          FileSystemEntityType.notFound) {
-        _verifyBaseline(
-          staged,
-          ArtifactBaseline.fromJson(entry['newBaseline']),
-          _artifactKindFromWire(entry['artifactKind']! as String),
-        );
-        io.delete(staged);
-      }
-    }
-    final stagingRoots = <String>{
-      for (final entry in entries.values)
-        io.fs.path.dirname(entry['stagedPath']! as String),
-    };
-    for (final root in stagingRoots) {
-      if (io.type(root, followLinks: false) != FileSystemEntityType.notFound) {
-        if (io.list(root).isNotEmpty) {
-          throw MambaException(
-            'Committed staging cleanup has unexpected remaining evidence: $root',
-            exitCode: 6,
-          );
-        }
-        io.delete(root);
-      }
-    }
-    _advanceTransaction(path, 'committed');
-    return 'committed';
-  }
+  ) => _transactionCompletion.completeResourceUnit(state, transaction);
 
   String _rollbackCanonicalTransaction(
     String state,
     Map<String, Object?> transaction,
   ) {
     final id = transaction['transactionId']! as String;
-    final path = io.fs.path.join(state, 'transactions', '$id.json');
+    final path = _transactionJournal.transactionPath(state, id);
     final changes = _canonicalJournalChanges(transaction);
     final completed = _stringList(transaction['completedActions']);
     if (!_rollbackCanonicalActions(changes, completed, this)) {
@@ -3833,75 +2213,18 @@ interface class LifecycleStateService {
   String _completeCanonicalTransaction(
     String state,
     Map<String, Object?> transaction,
-  ) {
-    final id = transaction['transactionId']! as String;
-    final path = io.fs.path.join(state, 'transactions', '$id.json');
-    final changes = _canonicalJournalChanges(transaction);
-    final completed = _stringList(transaction['completedActions']);
-    final desired = InstallationRecord.fromJson(transaction['newRecord']);
-    final cleanupPending = transaction['phase'] == 'committedCleanupPending';
-    if (cleanupPending &&
-        !_coordinatedRecordsMatch(state, const [], [
-          desired,
-        ], committed: true)) {
-      throw MambaException(
-        'The canonical ledger changed before cleanup recovery.',
-        exitCode: 6,
-      );
-    }
-    for (var index = 0; index < changes.length; index++) {
-      _applyCanonicalChange(changes[index], completed, path, index);
-    }
-    _verifyCoordinatedRecordState(desired);
-    _requireCanonicalPromptRemovalsApplied(
-      changes,
-      cleanupPending: cleanupPending,
-    );
-    _commitCoordinatedRecords(state, transaction, [desired]);
-    _writeTransaction(path, <String, Object?>{
-      ..._readTransaction(path),
-      'phase': 'committedCleanupPending',
-    });
-    for (final change in changes.where((change) => change.removeOld)) {
-      final quarantine = change.quarantinePath!;
-      if (cleanupPending &&
-          io.type(quarantine, followLinks: false) ==
-              FileSystemEntityType.notFound) {
-        continue;
-      }
-      _verifyBaseline(quarantine, change.oldBaseline!, change.kind);
-      io.delete(quarantine);
-    }
-    _advanceTransaction(path, 'committed');
-    return 'committed';
-  }
+  ) => _transactionCompletion.completeCanonical(state, transaction);
 
   Map<int, Map<String, Object?>> _resourceUnitJournalEntries(
     Map<String, Object?> transaction,
-  ) => <int, Map<String, Object?>>{
-    for (final value in _list(transaction['entries'], 'resource-unit entries'))
-      _nonNegativeValue(_object(value, 'resource-unit entry')['index']):
-          _object(value, 'resource-unit entry'),
-  };
+  ) => _transactionJournal.resourceUnitEntries(transaction);
 
   List<_CanonicalChange> _canonicalJournalChanges(
     Map<String, Object?> transaction,
-  ) => [
-    for (final value in _list(transaction['changes'], 'canonical changes'))
-      _CanonicalChange.fromJson(value),
-  ];
+  ) => _transactionJournal.canonicalJournalChanges(transaction);
 
-  List<int> _intList(Object? value) => [
-    for (final item in _list(value, 'integer list')) _nonNegativeValue(item),
-  ];
-
-  List<InstallationRecord> _coordinatedRecords(
-    Map<String, Object?> transaction,
-    String key,
-  ) => [
-    for (final value in _list(transaction[key], key))
-      InstallationRecord.fromJson(value),
-  ];
+  List<int> _intList(Object? value) =>
+      _transactionJournal.nonNegativeIntList(value);
 
   void _verifyCoordinatedRecordState(InstallationRecord record) {
     if (record.kind == ArtifactKind.skillCanonical) {
@@ -3916,113 +2239,29 @@ interface class LifecycleStateService {
   void _restoreCoordinatedRecords(
     String state,
     Map<String, Object?> transaction,
-  ) {
-    final oldRecords = _coordinatedRecords(transaction, 'oldRecords');
-    final newRecords = _coordinatedRecords(transaction, 'newRecords');
-    final current = _readRecords(state);
-    final expected = <String, List<InstallationRecord>>{};
-    for (final record in [...oldRecords, ...newRecords]) {
-      expected.putIfAbsent(record.installationId, () => []).add(record);
-    }
-    for (final record in current) {
-      final alternatives = expected[record.installationId];
-      if (alternatives != null &&
-          alternatives.every(
-            (candidate) =>
-                jsonEncode(candidate.toJson()) != jsonEncode(record.toJson()),
-          )) {
-        throw MambaException(
-          'Management evidence changed after the coordinated transaction.',
-          exitCode: 6,
-        );
-      }
-    }
-    final ids = expected.keys.toSet();
-    final restored =
-        [
-          for (final record in current)
-            if (!ids.contains(record.installationId)) record,
-          ...oldRecords,
-        ]..sort(
-          (left, right) => left.installationId.compareTo(right.installationId),
-        );
-    _writeManagementJson(
-      io.fs.path.join(state, 'installations.json'),
-      <String, Object?>{
-        'schemaVersion': managementSchemaVersion,
-        'installations': [for (final record in restored) record.toJson()],
-      },
-    );
-  }
+  ) => _transactionCompletion.restoreCoordinatedRecords(state, transaction);
 
   void _commitCoordinatedRecords(
     String state,
     Map<String, Object?> transaction,
     List<InstallationRecord> desired,
-  ) {
-    final oldRecords = transaction['oldRecords'] != null
-        ? _coordinatedRecords(transaction, 'oldRecords')
-        : [InstallationRecord.fromJson(transaction['oldRecord'])];
-    final current = _readRecords(state);
-    for (final id in <String>{
-      for (final record in [...oldRecords, ...desired]) record.installationId,
-    }) {
-      final actual = current.where((record) => record.installationId == id);
-      if (actual.isEmpty) continue;
-      final expected = [
-        for (final record in [...oldRecords, ...desired])
-          if (record.installationId == id) record,
-      ];
-      if (expected.every(
-        (record) =>
-            jsonEncode(record.toJson()) != jsonEncode(actual.single.toJson()),
-      )) {
-        throw MambaException(
-          'Management evidence changed before coordinated recovery.',
-          exitCode: 6,
-        );
-      }
-    }
-    _commitRecords(state, desired, const <String, Object?>{});
-  }
+  ) => _transactionCompletion.commitCoordinatedRecords(
+    state,
+    transaction,
+    desired,
+  );
 
   bool _coordinatedRecordsMatch(
     String state,
     List<InstallationRecord> oldRecords,
     List<InstallationRecord> newRecords, {
     required bool committed,
-  }) {
-    final ids = <String>{
-      for (final record in [...oldRecords, ...newRecords])
-        record.installationId,
-    };
-    for (final id in ids) {
-      final actual = _findRecord(state, installationId: id);
-      if (committed) {
-        final expected = newRecords.where(
-          (record) => record.installationId == id,
-        );
-        if (expected.length != 1 ||
-            actual == null ||
-            jsonEncode(actual.toJson()) !=
-                jsonEncode(expected.single.toJson())) {
-          return false;
-        }
-      } else {
-        final expected = oldRecords.where(
-          (record) => record.installationId == id,
-        );
-        if (expected.isEmpty) {
-          if (actual != null) return false;
-        } else if (actual == null ||
-            jsonEncode(actual.toJson()) !=
-                jsonEncode(expected.single.toJson())) {
-          return false;
-        }
-      }
-    }
-    return true;
-  }
+  }) => _transactionCompletion.coordinatedRecordsMatch(
+    state,
+    oldRecords,
+    newRecords,
+    committed: committed,
+  );
 
   List<String> _availableRecoveryActions(Map<String, Object?> transaction) {
     final phase = transaction['phase'];
@@ -4063,10 +2302,9 @@ interface class LifecycleStateService {
     if (transaction['operation'] != 'cleanup') {
       _prepareStaging(transaction['nativeRoot']! as String);
     }
-    final path = io.fs.path.join(
+    final path = _transactionJournal.transactionPath(
       state,
-      'transactions',
-      '${transaction['transactionId']}.json',
+      transaction['transactionId']! as String,
     );
     final operation = transaction['operation']! as String;
     final location = transaction['location']! as String;
@@ -4260,271 +2498,17 @@ interface class LifecycleStateService {
   String _rollbackStoragePath(
     Map<String, Object?> transaction,
     String basename,
-  ) => io.fs.path.join(
-    io.fs.path.dirname(transaction['nativeRoot']! as String),
-    '.agent-resource',
-    'quarantine',
+  ) => _transactionJournal.quarantineEntryPath(
+    transaction['nativeRoot']! as String,
     transaction['transactionId']! as String,
     basename,
   );
 
-  String _completeTransaction(String state, Map<String, Object?> transaction) {
-    if (transaction['operation'] != 'cleanup') {
-      _prepareStaging(transaction['nativeRoot']! as String);
-    }
-    final path = io.fs.path.join(
-      state,
-      'transactions',
-      '${transaction['transactionId']}.json',
-    );
-    final phase = transaction['phase']! as String;
-    final operation = transaction['operation']! as String;
-    final kind = _artifactKindFromWire(transaction['artifactKind']! as String);
-    final location = transaction['location']! as String;
-    final oldValue = transaction['oldRecord'];
-    final old = oldValue == null ? null : InstallationRecord.fromJson(oldValue);
-    final quarantine = transaction['quarantinePath'] as String?;
-    final recordCommitted =
-        phase == 'committedCleanupPending' || phase == 'cleanupVerified';
+  String _completeTransaction(String state, Map<String, Object?> transaction) =>
+      _transactionCompletion.complete(state, transaction);
 
-    void requireQuarantine(
-      ArtifactBaseline baseline,
-      ArtifactKind evidenceKind,
-    ) {
-      if (quarantine == null ||
-          io.type(quarantine, followLinks: false) ==
-              FileSystemEntityType.notFound) {
-        throw MambaException(
-          'Required pre-commit quarantine is missing or ambiguous.',
-          exitCode: 6,
-        );
-      }
-      _verifyBaseline(quarantine, baseline, evidenceKind);
-    }
-
-    void verifyRecord(InstallationRecord expected) {
-      final actual = _findRecord(
-        state,
-        installationId: expected.installationId,
-      );
-      if (actual == null ||
-          jsonEncode(actual.toJson()) != jsonEncode(expected.toJson())) {
-        throw MambaException(
-          'The committed installation record does not match transaction evidence.',
-          exitCode: 6,
-        );
-      }
-    }
-
-    BackupRecord? cleanupBackup;
-    if (operation == 'cleanup') {
-      cleanupBackup = _backupById(
-        state,
-        transaction['backupId']! as String,
-        kind,
-      );
-    }
-
-    // Pre-commit physical evidence is validated before any management write.
-    if (phase == 'quarantined' && operation == 'remove') {
-      if (old == null) {
-        throw const FormatException('Missing original record.');
-      }
-      _requireAbsent(location);
-      requireQuarantine(old.baseline, old.kind);
-      for (final prompt in _transactionPrompts(transaction)) {
-        final promptQuarantine = prompt.quarantinePath;
-        if (promptQuarantine == null ||
-            io.type(promptQuarantine, followLinks: false) ==
-                FileSystemEntityType.notFound) {
-          throw MambaException(
-            'Required pre-commit prompt quarantine is missing or ambiguous.',
-            exitCode: 6,
-          );
-        }
-        _verifyBaseline(
-          promptQuarantine,
-          prompt.baseline,
-          ArtifactKind.promptTemplate,
-        );
-        _requireAbsent(prompt.path);
-      }
-    } else if (phase == 'quarantined' && operation == 'cleanup') {
-      requireQuarantine(cleanupBackup!.baseline, cleanupBackup.kind);
-      _requireAbsent(cleanupBackup.artifactPath);
-    }
-
-    if (phase == 'prepared' && operation == 'adopt') {
-      verifyRecord(InstallationRecord.fromJson(transaction['newRecord']));
-    } else if (phase == 'published' ||
-        (phase == 'prepared' && operation == 'install') ||
-        (phase == 'absentVerified' && operation == 'restore') ||
-        (recordCommitted &&
-            (operation == 'replace' || operation == 'restore'))) {
-      final baseline = ArtifactBaseline.fromJson(transaction['newBaseline']);
-      if (phase == 'absentVerified' &&
-          io.type(location, followLinks: false) ==
-              FileSystemEntityType.notFound) {
-        final staged = transaction['stagedPath']! as String;
-        _verifyBaseline(staged, baseline, kind);
-        io.createDirectory(io.fs.path.dirname(location));
-        io.rename(staged, location);
-      }
-      _verifyBaseline(location, baseline, kind);
-      if (operation == 'restore') {
-        for (final prompt in _transactionPrompts(transaction)) {
-          if (io.type(prompt.path, followLinks: false) !=
-              FileSystemEntityType.notFound) {
-            _verifyBaseline(
-              prompt.path,
-              prompt.baseline,
-              ArtifactKind.promptTemplate,
-            );
-            continue;
-          }
-          if (prompt.wasPresent) {
-            throw MambaException(
-              'A pre-existing derived Prompt disappeared during restore: '
-              '${prompt.path}',
-              exitCode: 6,
-            );
-          }
-          final staged = prompt.stagedPath;
-          if (staged == null ||
-              io.type(staged, followLinks: false) ==
-                  FileSystemEntityType.notFound) {
-            throw MambaException(
-              'Staged derived Prompt is missing for restore: ${prompt.path}',
-              exitCode: 6,
-            );
-          }
-          _verifyBaseline(staged, prompt.baseline, ArtifactKind.promptTemplate);
-          io.createDirectory(io.fs.path.dirname(prompt.path));
-          io.rename(staged, prompt.path);
-        }
-      }
-      final expected = operation == 'install'
-          ? InstallationRecord.fromJson(transaction['newRecord'])
-          : old!.copyWith(
-              baseline: baseline,
-              lifecycle: 'live',
-              backupIds: <String>{
-                ...old.backupIds,
-                if (transaction['backupId'] is String && operation == 'replace')
-                  transaction['backupId']! as String,
-                if (transaction['outgoingBackupId'] is String)
-                  transaction['outgoingBackupId']! as String,
-              }.toList(),
-            );
-      if (recordCommitted) {
-        verifyRecord(expected);
-      } else {
-        _commitRecords(state, [expected], const <String, Object?>{});
-      }
-    } else if (operation == 'remove' &&
-        (phase == 'quarantined' || recordCommitted)) {
-      if (old == null) {
-        throw const FormatException('Missing original record.');
-      }
-      _requireAbsent(location);
-      final expected = old.copyWith(
-        lifecycle: 'removed',
-        backupIds: <String>{
-          ...old.backupIds,
-          transaction['backupId']! as String,
-        }.toList(),
-      );
-      if (recordCommitted) {
-        verifyRecord(expected);
-      } else {
-        _commitRecords(state, [expected], const <String, Object?>{});
-      }
-      for (final prompt in _transactionPrompts(transaction)) {
-        final promptQuarantine = prompt.quarantinePath;
-        if (promptQuarantine != null &&
-            io.type(promptQuarantine, followLinks: false) !=
-                FileSystemEntityType.notFound) {
-          _verifyBaseline(
-            promptQuarantine,
-            prompt.baseline,
-            ArtifactKind.promptTemplate,
-          );
-          io.delete(promptQuarantine);
-        } else if (io.type(prompt.path, followLinks: false) !=
-            FileSystemEntityType.notFound) {
-          _verifyBaseline(
-            prompt.path,
-            prompt.baseline,
-            ArtifactKind.promptTemplate,
-          );
-          io.delete(prompt.path);
-        }
-      }
-    } else if (operation == 'cleanup' &&
-        (phase == 'quarantined' || recordCommitted)) {
-      final backup = cleanupBackup!;
-      final record = _readRecords(
-        state,
-      ).firstWhere((record) => record.installationId == backup.installationId);
-      if (recordCommitted) {
-        if (backup.retention != 'cleaned' ||
-            record.backupIds.contains(backup.backupId)) {
-          throw MambaException(
-            'Cleanup metadata is not in its committed state.',
-            exitCode: 6,
-          );
-        }
-      } else {
-        _writeBackup(backup.copyWith(retention: 'cleaned'));
-        _commitRecords(state, [
-          record.copyWith(
-            backupIds: record.backupIds
-                .where((id) => id != backup.backupId)
-                .toList(),
-          ),
-        ], const <String, Object?>{});
-      }
-    } else if (!recordCommitted) {
-      throw MambaException(
-        'No interrupted publication or record transition is provable from $phase.',
-        exitCode: 6,
-      );
-    }
-
-    if (quarantine != null &&
-        io.type(quarantine, followLinks: false) !=
-            FileSystemEntityType.notFound) {
-      if (old != null) {
-        _verifyBaseline(quarantine, old.baseline, old.kind);
-      } else if (cleanupBackup != null) {
-        _verifyBaseline(quarantine, cleanupBackup.baseline, cleanupBackup.kind);
-      }
-      io.delete(quarantine);
-    } else if (operation != 'install' &&
-        operation != 'adopt' &&
-        !(operation == 'restore' && old?.lifecycle == 'removed') &&
-        phase != 'cleanupVerified') {
-      throw MambaException(
-        'Required quarantine is missing before cleanup verification.',
-        exitCode: 6,
-      );
-    }
-    _advanceTransaction(path, 'committed');
-    return 'committed';
-  }
-
-  void _deleteRecord(String state, String installationId) {
-    final records = _readRecords(state)
-        .where((record) => record.installationId != installationId)
-        .toList();
-    _writeManagementJson(
-      io.fs.path.join(state, 'installations.json'),
-      <String, Object?>{
-        'schemaVersion': 1,
-        'installations': [for (final record in records) record.toJson()],
-      },
-    );
-  }
+  void _deleteRecord(String state, String installationId) =>
+      _ledgerStore.delete(state, installationId);
 
   Future<LifecycleResult> restore({
     required LifecycleResource resource,
@@ -4593,10 +2577,9 @@ interface class LifecycleStateService {
       }
       _blockPendingAcrossScopes(context, record.location);
       final transactionId = _newId('trx');
-      final transactionPath = io.fs.path.join(
+      final transactionPath = _transactionJournal.transactionPath(
         state,
-        'transactions',
-        '$transactionId.json',
+        transactionId,
       );
       final stage = _stagePath(
         record.nativeRoot,
@@ -4891,11 +2874,7 @@ interface class LifecycleStateService {
       _verifyBackup(current);
       _blockPendingAcrossScopes(context, current.location);
       final transactionId = _newId('trx');
-      final path = io.fs.path.join(
-        state,
-        'transactions',
-        '$transactionId.json',
-      );
+      final path = _transactionJournal.transactionPath(state, transactionId);
       final quarantine = io.fs.path.join(
         state,
         'backups',
@@ -5223,194 +3202,29 @@ interface class LifecycleStateService {
     String state,
     InstallationRecord record,
     String transactionId,
-  ) {
-    final backupId = _newId('bak');
-    final directory = io.fs.path.join(state, 'backups', backupId);
-    final artifact = io.fs.path.join(directory, switch (record.kind) {
-      ArtifactKind.skillCopy || ArtifactKind.skillCanonical => 'artifact',
-      ArtifactKind.skillLink => 'artifact-link.json',
-      ArtifactKind.agentFile =>
-        'artifact${io.fs.path.extension(record.location)}',
-      ArtifactKind.promptTemplate => 'artifact.md',
-    });
-    _makePrivate(directory);
-    if (record.kind == ArtifactKind.skillLink) {
-      _writeManagementJson(artifact, record.baseline.toJson());
-    } else {
-      _copySource(record.location, artifact, record.kind);
-    }
-    final actual = _manifest(artifact, record.kind);
-    if (actual.digest != record.baseline.digest) {
-      throw MambaException(
-        'The independent backup did not match the owned baseline.',
-        exitCode: 4,
-      );
-    }
-    final derived = <BackupDerivedPrompt>[];
-    for (var index = 0; index < record.derivedPrompts.length; index++) {
-      final prompt = record.derivedPrompts[index];
-      if (io.type(prompt.path, followLinks: false) ==
-          FileSystemEntityType.notFound) {
-        continue;
-      }
-      final promptArtifact = io.fs.path.join(directory, 'prompt-$index.md');
-      io.copyFile(prompt.path, promptArtifact);
-      final promptActual = _manifest(
-        promptArtifact,
-        ArtifactKind.promptTemplate,
-      );
-      if (promptActual.digest != prompt.baseline.digest) {
-        throw MambaException(
-          'The independent backup did not match the owned baseline.',
-          exitCode: 4,
-        );
-      }
-      derived.add(
-        BackupDerivedPrompt(
-          path: prompt.path,
-          baseline: prompt.baseline,
-          artifactPath: promptArtifact,
-        ),
-      );
-    }
-    final backup = BackupRecord(
-      backupId: backupId,
-      installationId: record.installationId,
-      transactionId: transactionId,
-      kind: record.kind,
-      scope: record.scope,
-      location: record.location,
-      nativeRoot: record.nativeRoot,
-      baseline: record.baseline,
-      artifactPath: artifact,
-      retention: 'retained',
-      canonicalRecord: record.kind == ArtifactKind.skillCanonical
-          ? record
-          : null,
-      derivedPrompts: derived,
-    );
-    _writeBackup(backup);
-    return backup;
-  }
+  ) => _backupStore.createBackup(state, record, transactionId);
 
-  void _writeBackup(BackupRecord backup) {
-    final state = io.fs.path.dirname(
-      io.fs.path.dirname(io.fs.path.dirname(backup.artifactPath)),
-    );
-    _writeManagementJson(
-      io.fs.path.join(state, 'backups', backup.backupId, 'backup.json'),
-      backup.toJson(),
-    );
-  }
+  void _writeBackup(BackupRecord backup) => _backupStore.writeBackup(backup);
 
-  List<BackupRecord> _readBackups(String state, Set<ArtifactKind> kinds) {
-    return runZoned(() {
-      final root = io.fs.path.join(state, 'backups');
-      if (io.type(root, followLinks: false) == FileSystemEntityType.notFound) {
-        return <BackupRecord>[];
-      }
-      if (io.type(root, followLinks: false) != FileSystemEntityType.directory) {
-        throw MambaException(
-          'Backup storage is not a directory: $root',
-          exitCode: 4,
-        );
-      }
-      final result = <BackupRecord>[];
-      for (final directory in io.list(root)) {
-        if (io.type(directory.path, followLinks: false) !=
-            FileSystemEntityType.directory) {
-          throw MambaException(
-            'Unexpected entry in backup storage: ${directory.path}',
-            exitCode: 4,
-          );
-        }
-        final metadata = io.fs.path.join(directory.path, 'backup.json');
-        if (io.type(metadata, followLinks: false) ==
-            FileSystemEntityType.notFound) {
-          throw MambaException(
-            'Backup metadata is missing: $metadata',
-            exitCode: 4,
-          );
-        }
-        final backup = _decodeBackup(metadata, state);
-        if (kinds.contains(backup.kind)) result.add(backup);
-      }
-      result.sort((left, right) => left.backupId.compareTo(right.backupId));
-      return result;
-    }, zoneValues: <Object, Object?>{_metadataBudgetZone: _MetadataBudget()});
-  }
+  List<BackupRecord> _readBackups(String state, Set<ArtifactKind> kinds) =>
+      _backupStore.readBackups(state, kinds);
 
-  BackupRecord _backupById(String state, String id, ArtifactKind kind) {
-    final metadata = io.fs.path.join(state, 'backups', id, 'backup.json');
-    if (!RegExp(r'^bak_[a-f0-9]{32}$').hasMatch(id) ||
-        io.type(metadata, followLinks: false) ==
-            FileSystemEntityType.notFound) {
-      throw MambaException(
-        'No retained backup $id exists in the selected scope.',
-        exitCode: 4,
-      );
-    }
-    final backup = _decodeBackup(metadata, state);
-    if (backup.backupId != id || backup.kind != kind) {
-      throw MambaException(
-        'Backup identity or artifact kind does not match.',
-        exitCode: 4,
-      );
-    }
-    return backup;
-  }
+  BackupRecord _backupById(String state, String id, ArtifactKind kind) =>
+      _backupStore.backupById(state, id, kind);
 
-  BackupRecord _decodeBackup(String metadata, String state) {
-    try {
-      return BackupRecord.fromJson(_readManagementJson(metadata), state);
-    } on FormatException catch (error) {
-      throw MambaException(
-        'Invalid backup record $metadata: ${error.message}',
-        exitCode: 4,
-      );
-    }
-  }
+  String _backupIntegrity(BackupRecord backup) =>
+      _backupStore.backupIntegrity(backup).wireName;
 
-  String _backupIntegrity(BackupRecord backup) {
-    try {
-      _verifyBackup(backup);
-      return 'unchanged';
-    } on Exception {
-      return 'unableToVerify';
-    }
-  }
+  void _verifyBackup(BackupRecord backup) => _backupStore.verifyBackup(backup);
 
-  void _verifyBackup(BackupRecord backup) {
-    if (backup.retention != 'retained') {
-      throw MambaException('The backup is not retained.', exitCode: 4);
-    }
-    if (_manifest(backup.artifactPath, backup.kind).digest !=
-        backup.baseline.digest) {
-      throw MambaException(
-        'The retained backup is changed or ambiguous.',
-        exitCode: 4,
-      );
-    }
-  }
-
-  void _advanceTransaction(String path, String phase) {
-    _writeTransaction(path, <String, Object?>{
-      ..._readTransaction(path),
-      'phase': phase,
-    });
-  }
+  void _advanceTransaction(String path, String phase) =>
+      _transactionJournal.advance(path, phase);
 
   String _quarantinePath(
     String nativeRoot,
     String transactionId,
     String location,
-  ) => io.fs.path.join(
-    io.fs.path.dirname(nativeRoot),
-    '.agent-resource',
-    'quarantine',
-    transactionId,
-    io.fs.path.basename(location),
-  );
+  ) => _transactionJournal.quarantinePath(nativeRoot, transactionId, location);
 
   bool _rollbackReplacement(
     String location,
@@ -5927,7 +3741,7 @@ interface class LifecycleStateService {
       throw const FormatException('Missing inverse restore evidence.');
     }
     final bytes = io.read(path, maxConversionRestoreEvidenceBytes);
-    _chargeManagementBytes(bytes.length, Zone.current);
+    chargeManagementBytes(bytes.length, Zone.current);
     final ConversionRestoreEvidence evidence;
     try {
       evidence = ConversionRestoreEvidence.decode(utf8.decode(bytes));
@@ -5950,7 +3764,7 @@ interface class LifecycleStateService {
       throw const FormatException('Missing conversion participant evidence.');
     }
     final bytes = io.read(path, maxConversionEvidenceBytes);
-    _chargeManagementBytes(bytes.length, Zone.current);
+    chargeManagementBytes(bytes.length, Zone.current);
     final evidence = ConversionEvidence.decode(utf8.decode(bytes));
     if (io.fs.path.basename(path) != '${evidence.transactionId}.json') {
       throw const FormatException('Conversion evidence identity mismatch.');
@@ -6003,7 +3817,7 @@ interface class LifecycleStateService {
     Set<String> excluded = const {},
     String? expectedScope,
   }) {
-    final root = io.fs.path.join(state, 'transactions');
+    final root = _transactionJournal.transactionsRoot(state);
     _requireUnlinkedCoordinationPath(root);
     final type = io.type(root, followLinks: false);
     if (type == FileSystemEntityType.notFound) return;
@@ -6086,7 +3900,7 @@ interface class LifecycleStateService {
       location: location,
       validatedPaths: validatedPaths,
     );
-    final root = io.fs.path.join(state, 'transactions');
+    final root = _transactionJournal.transactionsRoot(state);
     if (io.type(root, followLinks: false) != FileSystemEntityType.notFound) {
       for (final file in io.list(root)) {
         if (io.fs.path.extension(file.path) != '.json') continue;
@@ -6545,8 +4359,7 @@ interface class LifecycleStateService {
         io.createDirectory(io.fs.path.dirname(quarantine));
         io.rename(location, quarantine);
       }
-      _writeTransaction(transactionPath, <String, Object?>{
-        ...transaction,
+      _updateTransaction(transactionPath, <String, Object?>{
         'phase': 'failedRestored',
       });
       return io.type(location, followLinks: false) ==
@@ -6556,242 +4369,46 @@ interface class LifecycleStateService {
     }
   }
 
-  void _ensureLedger(String state) {
-    final path = io.fs.path.join(state, 'installations.json');
-    if (io.type(path, followLinks: false) != FileSystemEntityType.notFound) {
-      _readRecords(state);
-      return;
-    }
-    if (io.type(state, followLinks: false) != FileSystemEntityType.notFound) {
-      final unexpected = io
-          .list(state)
-          .where(
-            (entry) => !_privateStateDirectories.contains(
-              io.fs.path.basename(entry.path),
-            ),
-          );
-      if (unexpected.isNotEmpty) {
-        throw MambaException(
-          'Installation ownership evidence is missing from non-empty state: $path',
-          exitCode: 4,
-        );
-      }
-    }
-    _writeManagementJson(path, <String, Object?>{
-      'schemaVersion': 1,
-      'installations': const <Object?>[],
-    });
-  }
+  void _ensureLedger(String state) => _ledgerStore.ensure(state);
 
-  List<InstallationRecord> _readRecords(String state) {
-    final path = io.fs.path.join(state, 'installations.json');
-    if (io.type(path, followLinks: false) == FileSystemEntityType.notFound) {
-      if (io.type(state, followLinks: false) == FileSystemEntityType.notFound) {
-        return <InstallationRecord>[];
-      }
-      final unexpected = io
-          .list(state)
-          .where(
-            (entry) => !_privateStateDirectories.contains(
-              io.fs.path.basename(entry.path),
-            ),
-          );
-      if (unexpected.isEmpty) return <InstallationRecord>[];
-      throw MambaException(
-        'Installation ownership evidence is missing: $path',
-        exitCode: 4,
-      );
-    }
-    final Object? document;
-    final Map<String, Object?> map;
-    try {
-      document = _readManagementJson(path);
-      map = _object(document, 'installation ledger');
-    } on FormatException catch (error) {
-      throw MambaException(
-        'Invalid installation ledger $path: ${error.message}',
-        exitCode: 4,
-      );
-    }
-    if (map['schemaVersion'] != managementSchemaVersion) {
-      throw MambaException(
-        'Unsupported installation ledger schema: $path. Use a compatible '
-        'previous Agent Resource CLI to recover or remove this state; it was '
-        'not modified.',
-        exitCode: 4,
-      );
-    }
-    final List<InstallationRecord> records;
-    try {
-      records = [
-        for (final value in _list(map['installations'], 'installations'))
-          InstallationRecord.fromJson(value),
-      ];
-    } on FormatException catch (error) {
-      throw MambaException(
-        'Invalid installation record in $path: ${error.message}',
-        exitCode: 4,
-      );
-    }
-    final ids = <String>{};
-    final locations = <String>{};
-    for (final record in records) {
-      if (!ids.add(record.installationId)) {
-        throw MambaException(
-          'Duplicate installation identity in $path.',
-          exitCode: 4,
-        );
-      }
-      if (record.lifecycle == 'live' &&
-          !locations.add(_pathKey(record.location))) {
-        throw MambaException(
-          'Overlapping installation authority in $path.',
-          exitCode: 4,
-        );
-      }
-    }
-    return records;
-  }
+  List<InstallationRecord> _readRecords(String state) =>
+      _ledgerStore.read(state);
 
-  void _refuseCrossScopeOwnership(LifecycleContext context, String location) {
-    for (final scope in const [LifecycleScope.project, LifecycleScope.user]) {
-      if (scope == context.scope) continue;
-      final String otherState;
-      try {
-        otherState = context.stateRoot(scope);
-      } on MambaException {
-        continue;
-      }
-      final ledger = io.fs.path.join(otherState, 'installations.json');
-      if (io.type(ledger, followLinks: false) ==
-          FileSystemEntityType.notFound) {
-        final stateType = io.type(otherState, followLinks: false);
-        final lockOnly =
-            stateType != FileSystemEntityType.notFound &&
-            io
-                .list(otherState)
-                .every(
-                  (entry) => io.fs.path.basename(entry.path) == 'coordination',
-                );
-        if (stateType == FileSystemEntityType.notFound || lockOnly) {
-          continue;
-        }
-      }
-      final other = _findRecord(otherState, location: location);
-      if (other != null && other.lifecycle == 'live') {
-        throw MambaException(
-          'Another scope already owns this physical installation; authority is ambiguous.',
-          exitCode: 4,
-        );
-      }
-    }
-  }
+  void _refuseCrossScopeOwnership(LifecycleContext context, String location) =>
+      _ledgerStore.refuseCrossScopeOwnership(
+        location,
+        currentScope: context.scope,
+        stateRoot: (scope) => context.stateRoot(scope),
+      );
 
   InstallationRecord? _findRecord(
     String state, {
     String? installationId,
     String? location,
     bool liveOnly = false,
-  }) {
-    final matches = _readRecords(state).where(
-      (record) =>
-          (installationId == null || record.installationId == installationId) &&
-          (location == null || io.fs.path.equals(record.location, location)) &&
-          (!liveOnly || record.lifecycle == 'live'),
-    );
-    if (matches.length > 1) {
-      throw MambaException(
-        'Ambiguous managed installation records.',
-        exitCode: 4,
-      );
-    }
-    return matches.isEmpty ? null : matches.single;
-  }
+  }) => _ledgerStore.find(
+    state,
+    installationId: installationId,
+    location: location,
+    liveOnly: liveOnly,
+  );
 
   void _commitRecords(
     String state,
     List<InstallationRecord> upsert,
     Map<String, Object?> transaction,
-  ) {
-    final records = _readRecords(state).toList();
-    for (final record in upsert) {
-      final index = records.indexWhere(
-        (current) => current.installationId == record.installationId,
-      );
-      final conflictingAuthority = records.any(
-        (current) =>
-            current.installationId != record.installationId &&
-            current.lifecycle == 'live' &&
-            record.lifecycle == 'live' &&
-            io.fs.path.equals(current.location, record.location),
-      );
-      if (conflictingAuthority) {
-        throw MambaException(
-          'A different managed installation already owns ${record.location}.',
-          exitCode: 4,
-        );
-      }
-      if (index < 0) {
-        records.add(record);
-      } else {
-        records[index] = record;
-      }
-    }
-    records.sort(
-      (left, right) => left.installationId.compareTo(right.installationId),
-    );
-    final path = io.fs.path.join(state, 'installations.json');
-    final existing =
-        io.type(path, followLinks: false) == FileSystemEntityType.notFound
-        ? const <String, Object?>{}
-        : _object(_readManagementJson(path), 'installation ledger');
-    _writeManagementJson(path, <String, Object?>{
-      ...existing,
-      'schemaVersion': 1,
-      'installations': [for (final record in records) record.toJson()],
-    });
-  }
+  ) => _ledgerStore.commit(state, upsert);
 
   Map<String, Object?> _readTransaction(String path) =>
-      _object(_readManagementJson(path), 'transaction');
+      _transactionJournal.readDocument(path);
 
-  void _writeTransaction(String path, Map<String, Object?> value) {
-    _writeManagementJson(path, value);
-  }
+  void _writeTransaction(String path, Map<String, Object?> value) =>
+      _transactionJournal.writeDocument(path, value);
 
-  Object? _readManagementJson(String path) {
-    final bytes = io.read(path, maxManagementDocumentBytes);
-    _chargeManagementBytes(bytes.length, Zone.current);
-    if (bytes.length > maxManagementDocumentBytes) {
-      throw MambaException(
-        'Management document exceeds 8 MiB: $path',
-        exitCode: 3,
-      );
-    }
-    try {
-      return BoundedJsonParser(utf8.decode(bytes, allowMalformed: false))
-          .parse();
-    } on FormatException catch (error) {
-      throw MambaException(
-        'Invalid management document $path: ${error.message}',
-        exitCode: 4,
-      );
-    }
-  }
+  void _updateTransaction(String path, Map<String, Object?> updates) =>
+      _transactionJournal.updateDocument(path, updates);
 
-  void _writeManagementJson(String path, Object? value) {
-    final bytes = utf8.encode(jsonEncode(value));
-    _chargeManagementBytes(bytes.length, Zone.current);
-    if (bytes.length > maxManagementDocumentBytes) {
-      throw MambaException('Management update exceeds 8 MiB.', exitCode: 3);
-    }
-    io.createDirectory(io.fs.path.dirname(path));
-    _makePrivate(io.fs.path.dirname(path));
-    final temporary = '$path.${_newId('tmp')}.tmp';
-    _requireAbsent(temporary);
-    io.write(temporary, bytes);
-    io.rename(temporary, path);
-  }
+  Object? _readManagementJson(String path) => _managementDocuments.read(path);
 
   Future<T> _serialized<T>(
     LifecycleContext context,
@@ -6846,7 +4463,7 @@ interface class LifecycleStateService {
       return await runZoned(
         guarded,
         zoneValues: <Object, Object?>{
-          _metadataBudgetZone: _MetadataBudget(),
+          metadataBudgetZone: MetadataBudget(),
           _coordinationZone: keys,
         },
       );
@@ -6934,11 +4551,7 @@ interface class LifecycleStateService {
     }
   }
 
-  void _requireAbsent(String path) {
-    if (io.type(path, followLinks: false) != FileSystemEntityType.notFound) {
-      throw MambaException('The destination is occupied: $path', exitCode: 4);
-    }
-  }
+  void _requireAbsent(String path) => _managementDocuments.requireAbsent(path);
 
   void _requireApproval(LifecycleContext context, String operation) {
     if (!context.approved) {
@@ -7001,78 +4614,10 @@ interface class LifecycleStateService {
     );
   }
 
-  String _stagePath(String nativeRoot, String transactionId, String name) {
-    final path = io.fs.path.join(
-      io.fs.path.dirname(nativeRoot),
-      '.agent-resource',
-      'staging',
-      transactionId,
-      name,
-    );
-    return path;
-  }
+  String _stagePath(String nativeRoot, String transactionId, String name) =>
+      _transactionJournal.stagePath(nativeRoot, transactionId, name);
 
-  void _makePrivate(String path) {
-    if (io.type(path, followLinks: false) == FileSystemEntityType.notFound) {
-      io.createDirectory(path);
-    }
-    if (io.type(path, followLinks: false) != FileSystemEntityType.directory) {
-      throw MambaException(
-        'Private storage is not a directory: $path',
-        exitCode: 4,
-      );
-    }
-    if (io.fs is! local.LocalFileSystem) return;
-    if (Platform.isWindows) {
-      final username = Platform.environment['USERNAME'];
-      if (username == null || username.trim().isEmpty) {
-        throw MambaException(
-          'Cannot verify the Windows owner for private management storage.',
-          exitCode: 4,
-        );
-      }
-      final restricted = Process.runSync('icacls', [
-        path,
-        '/inheritance:r',
-        '/grant:r',
-        '$username:(OI)(CI)F',
-        'SYSTEM:(OI)(CI)F',
-        'Administrators:(OI)(CI)F',
-      ]);
-      if (restricted.exitCode != 0) {
-        throw MambaException(
-          'Could not restrict Windows management storage ACLs: $path',
-          exitCode: 4,
-        );
-      }
-      final verification = Process.runSync('icacls', [path]);
-      final acl = '${verification.stdout}'.toLowerCase();
-      final broadGrants = ['everyone', 'authenticated users', 'builtin\\users'];
-      if (verification.exitCode != 0 ||
-          !acl.contains(username.toLowerCase()) ||
-          broadGrants.any(acl.contains)) {
-        throw MambaException(
-          'Windows management storage privacy could not be verified: $path',
-          exitCode: 4,
-        );
-      }
-      return;
-    }
-    final result = Process.runSync('chmod', ['700', path]);
-    if (result.exitCode != 0) {
-      throw MambaException(
-        'Could not make management storage private: $path',
-        exitCode: 4,
-      );
-    }
-    final mode = FileStat.statSync(path).mode;
-    if (mode & 0x3F != 0) {
-      throw MambaException(
-        'Management storage is not private: $path',
-        exitCode: 4,
-      );
-    }
-  }
+  void _makePrivate(String path) => _managementDocuments.protectDirectory(path);
 
   void _removeIfPresent(String path) {
     if (io.type(path, followLinks: false) != FileSystemEntityType.notFound) {
@@ -7080,10 +4625,55 @@ interface class LifecycleStateService {
     }
   }
 
-  static String _newId(String prefix) {
-    final bytes = List<int>.generate(16, (_) => _random.nextInt(256));
-    return '${prefix}_${bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join()}';
-  }
+  static String _newId(String prefix) => ManagementDocuments.newId(prefix);
+}
+
+/// Narrow engine adapter used by the lifecycle-owned completion coordinator.
+///
+/// These forwards are deliberately behavior-only: artifact baselines, staging
+/// authority, canonical authority, and canonical action interpretation remain
+/// engine responsibilities while document completion mechanics do not.
+final class _LifecycleTransactionCompletionEngine
+    implements TransactionCompletionEngine {
+  const _LifecycleTransactionCompletionEngine(this._service);
+
+  final LifecycleStateService _service;
+
+  @override
+  void prepareStaging(String nativeRoot) =>
+      _service._prepareStaging(nativeRoot);
+
+  @override
+  void verifyBaseline(
+    String path,
+    ArtifactBaseline expected,
+    ArtifactKind kind,
+  ) => _service._verifyBaseline(path, expected, kind);
+
+  @override
+  void requireAbsent(String path) => _service._requireAbsent(path);
+
+  @override
+  void verifyCoordinatedRecordState(InstallationRecord record) =>
+      _service._verifyCoordinatedRecordState(record);
+
+  @override
+  void requireCanonicalPromptRemovalsApplied(
+    List<CanonicalJournalChange> changes, {
+    bool cleanupPending = false,
+  }) => _service._requireCanonicalPromptRemovalsApplied(
+    changes,
+    cleanupPending: cleanupPending,
+  );
+
+  @override
+  void applyCanonicalChange(
+    CanonicalJournalChange change,
+    List<String> completed,
+    String transactionPath,
+    int index,
+  ) =>
+      _service._applyCanonicalChange(change, completed, transactionPath, index);
 }
 
 final class _InstallPreparation {
@@ -7106,20 +4696,12 @@ ArtifactKind _contentKind(ArtifactKind kind) => switch (kind) {
   _ => kind,
 };
 
-ArtifactKind _artifactKindFromWire(String value) => switch (value) {
-  'skill-copy' => ArtifactKind.skillCopy,
-  'skill-link' => ArtifactKind.skillLink,
-  'skill-canonical' => ArtifactKind.skillCanonical,
-  'agent-file' => ArtifactKind.agentFile,
-  'prompt-template' => ArtifactKind.promptTemplate,
-  _ => throw FormatException('Unsupported artifact kind: $value'),
-};
+ArtifactKind _artifactKindFromWire(String value) => artifactKindFromWire(value);
 
 String _resourceLabel(ArtifactKind kind) =>
     kind == ArtifactKind.agentFile ? 'agent' : 'skill';
 
-String _pathKey(String path) =>
-    Platform.isWindows ? p.normalize(path).toLowerCase() : p.normalize(path);
+String _pathKey(String path) => pathKey(path);
 
 void _sameCandidate(LifecycleCandidate left, LifecycleCandidate right) {
   if (left.name != right.name || left.nativeForm != right.nativeForm) {
@@ -7130,130 +4712,13 @@ void _sameCandidate(LifecycleCandidate left, LifecycleCandidate right) {
   }
 }
 
-Map<String, Object?> _object(Object? value, String label) {
-  if (value is! Map<String, Object?>) {
-    throw FormatException('$label must be an object.');
-  }
-  return value;
-}
+Map<String, Object?> _object(Object? value, String label) =>
+    requireObject(value, label);
 
-List<Object?> _list(Object? value, String label) {
-  if (value is! List<Object?>) {
-    throw FormatException('$label must be an array.');
-  }
-  return value;
-}
+List<Object?> _list(Object? value, String label) => requireList(value, label);
 
-String _string(Map<String, Object?> map, String key) {
-  final value = map[key];
-  if (value is! String || value.isEmpty) {
-    throw FormatException('$key must be a nonempty string.');
-  }
-  return value;
-}
+String _string(Map<String, Object?> map, String key) => requireString(map, key);
 
-String? _nullableString(Map<String, Object?> map, String key) {
-  final value = map[key];
-  if (value != null && value is! String) {
-    throw FormatException('$key must be a string or null.');
-  }
-  return value as String?;
-}
+List<String> _stringList(Object? value) => requireStringList(value);
 
-int _integer(Map<String, Object?> map, String key) {
-  final value = map[key];
-  if (value is! int) throw FormatException('$key must be an integer.');
-  return value;
-}
-
-int _nonNegativeValue(Object? value) {
-  if (value is! int || value < 0) {
-    throw const FormatException('Expected a non-negative integer.');
-  }
-  return value;
-}
-
-int _nonNegativeInteger(Map<String, Object?> map, String key) {
-  final value = _integer(map, key);
-  if (value < 0) throw FormatException('$key must not be negative.');
-  return value;
-}
-
-bool _bool(Map<String, Object?> map, String key) {
-  final value = map[key];
-  if (value is! bool) throw FormatException('$key must be a boolean.');
-  return value;
-}
-
-String _enumValue(String value, List<String> choices) {
-  if (!choices.contains(value)) {
-    throw FormatException('Unsupported value: $value.');
-  }
-  return value;
-}
-
-String? _digest(Object? value) {
-  if (value == null) return null;
-  if (value is! String || !RegExp(r'^[a-f0-9]{64}$').hasMatch(value)) {
-    throw const FormatException('Invalid SHA-256 digest.');
-  }
-  return value;
-}
-
-String _id(String value, String prefix) {
-  if (!RegExp('^${prefix}_[a-f0-9]{32}\$').hasMatch(value)) {
-    throw FormatException('Invalid $prefix identifier.');
-  }
-  return value;
-}
-
-String? _nullableId(Object? value, String prefix) =>
-    value == null ? null : _id(value is String ? value : '', prefix);
-
-List<String> _stringList(Object? value) {
-  final list = _list(value, 'string list');
-  if (list.any((item) => item is! String)) {
-    throw const FormatException('Expected a string array.');
-  }
-  return List<String>.unmodifiable(list.cast<String>());
-}
-
-String _absolutePath(String value) {
-  _rejectTerminalControls(value);
-  final path = p.posix.isAbsolute(value) ? p.posix : p.context;
-  if (!path.isAbsolute(value) || path.normalize(value) != value) {
-    throw const FormatException('Expected a normalized absolute path.');
-  }
-  return value;
-}
-
-String _relativePath(String value) {
-  _rejectTerminalControls(value);
-  final path = value.contains('\\') ? p.context : p.posix;
-  if (value.isEmpty ||
-      path.isAbsolute(value) ||
-      path.normalize(value) != value ||
-      path.split(value).any((part) => part == '..')) {
-    throw FormatException('Invalid baseline relative path: $value');
-  }
-  return value;
-}
-
-void _rejectTerminalControls(String value) {
-  if (value.codeUnits.any((unit) => unit < 0x20 || unit == 0x7F)) {
-    throw const FormatException(
-      'Filesystem paths must not contain control characters.',
-    );
-  }
-}
-
-Object? _terminalSafe(Object? value) {
-  if (value is! String) return value;
-  final buffer = StringBuffer();
-  for (final unit in value.codeUnits) {
-    buffer.writeCharCode(unit < 0x20 || unit == 0x7F ? 0x3F : unit);
-  }
-  return buffer.toString();
-}
-
-/// Duplicate-key, depth and node enforcing JSON parser for management data.
+String _absolutePath(String value) => requireAbsolutePath(value);

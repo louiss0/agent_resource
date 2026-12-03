@@ -4,7 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:mamba/mamba.dart';
 
 import '../harness/harness_id.dart';
-import '../services/acquisition_service.dart';
+import 'acquisition_model.dart';
 import 'installation_route.dart';
 
 enum InstallationResourceType { skill, agent }

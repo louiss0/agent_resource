@@ -4,6 +4,7 @@ import 'dart:io';
 import '../conversion/route_journal_evidence.dart';
 import '../conversion/route_recovery_paths.dart';
 import '../conversion/route_recovery_plan.dart';
+import '../lifecycle/transaction_journal.dart';
 import '../skill_files.dart';
 import 'lifecycle_state_service.dart';
 import 'native_link_service.dart';
@@ -18,8 +19,20 @@ import 'route_recovery_observation_service.dart';
 /// after completion and staged new artifacts after rollback are deleted only
 /// when they still match their recorded baseline, and are otherwise retained.
 interface class RouteRecoveryService {
-  RouteRecoveryService({required this.state});
+  RouteRecoveryService({
+    required this.state,
+    TransactionJournal? transactionJournal,
+  }) : _transactionJournal =
+           transactionJournal ??
+           TransactionJournal(
+             io: state.io,
+             decodeRouteJournal: (encoded) => RouteJournalEvidence.decode(
+               encoded,
+               state.io.fs.path,
+             ).toJson(),
+           );
   final LifecycleStateService state;
+  final TransactionJournal _transactionJournal;
 
   Future<Map<String, Object?>> recover(
     LifecycleContext context,
@@ -33,10 +46,9 @@ interface class RouteRecoveryService {
         throw const FormatException('Invalid route transaction identity');
       }
       final fs = state.io.fs;
-      final path = fs.path.join(
+      final path = _transactionJournal.transactionPath(
         context.stateRoot(),
-        'transactions',
-        '$transactionId.json',
+        transactionId,
       );
 
       RouteJournalEvidence read() {
