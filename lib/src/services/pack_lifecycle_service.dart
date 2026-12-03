@@ -27,8 +27,8 @@ import '../pack/pack_discovery.dart';
 import '../plugin/plugin_install_plan.dart';
 import '../plugin/plugin_lane_drivers.dart';
 import '../plugin/plugin_lane_matrix.dart' show PluginLaneStatus;
+import '../plugin/plugin_pack_lane.dart';
 import '../plugin/plugin_selection.dart';
-import '../plugin/portable_plugin_compatibility.dart' show PortablePluginLane;
 import '../plugin/plugin_candidate_discovery.dart';
 import '../plugin/plugin_catalog_source.dart';
 import '../pack/pack_mcp_admission.dart';
@@ -43,7 +43,6 @@ import '../pack/release_policy.dart' as release_policy;
 import '../pack/skill_admission.dart';
 import '../skill_files.dart';
 import '../skill_validation.dart';
-import '../validation/validation_diagnostics.dart';
 import 'acquisition_service.dart';
 import 'agent_lifecycle_service.dart';
 import 'lifecycle_state_service.dart';
@@ -1487,7 +1486,7 @@ interface class PackLifecycleService {
         exitCode: PackProcessStatus.invalidInput.code,
       );
     }
-    final lanes = _validatePluginInstallRequest(request);
+    final lanes = validatePluginInstallRequest(request);
     final context = _context(request);
     final configuration = _loadPackConfiguration(
       context: context,
@@ -1538,7 +1537,10 @@ interface class PackLifecycleService {
           .discover(
             workspace.selectedRoot,
             source,
-            omittedLinkPaths: _packRelativeOmittedLinks(workspace),
+            omittedLinkPaths: packRelativeOmittedLinks(
+              subpath: workspace.provenance.subpath,
+              omittedLinkPaths: workspace.omittedLinkPaths,
+            ),
           );
       final selected = resolvePluginSelection(candidates, request.only);
       final planner = PluginInstallPlanner(
@@ -1572,7 +1574,7 @@ interface class PackLifecycleService {
         request.clientInstall ? plan : await planner.plan(planRequest(true)),
         selectors: request.only,
         pack: request.pack,
-        contextArguments: _pluginContextArguments(request),
+        contextArguments: pluginContextArguments(request),
         allowIncompatibleTargets: request.allowIncompatibleTargets,
       );
       PackOperationResult result(PluginInstallReport report) =>
@@ -1651,95 +1653,11 @@ interface class PackLifecycleService {
   }
 
   /// Validates the explicit selectors and harness lanes of a Plugin install.
-  List<PortablePluginLane> _validatePluginInstallRequest(
-    PackLifecycleRequest request,
-  ) {
-    Never refuse(String message) => throw MambaException(
-      message,
-      exitCode: PackProcessStatus.invalidInput.code,
-    );
-    if (_requestResourceTypes(request).length > 1) {
-      refuse('--type plugin cannot be combined with other resource types.');
-    }
-    if (request.pack == null) refuse('A pack is required.');
-    if (request.only.isEmpty) {
-      refuse(
-        '--type plugin requires explicit Plugin selectors: pass --only with '
-        'a Pack-relative Plugin root or a unique manifest name. There is no '
-        'implicit all-Plugins selection.',
-      );
-    }
-    final names = PortablePluginLane.values.map((lane) => lane.name).join(', ');
-    final requested = [
-      ...request.targets,
-      if (request.targets.isEmpty && request.target != null) request.target!,
-    ];
-    if (requested.isEmpty) {
-      refuse(
-        '--type plugin requires one or more explicit --target values from '
-        '$names; no harness is inferred and there is no default of all '
-        'harnesses.',
-      );
-    }
-    final lanes = <PortablePluginLane>[];
-    for (final target in requested) {
-      final lane = PortablePluginLane.values.asNameMap()[target.trim()];
-      if (lane == null) {
-        refuse(
-          'Unsupported Plugin --target '
-          '${ValidationDiagnostics.escape(target)}; choose from $names.',
-        );
-      }
-      if (lanes.contains(lane)) {
-        refuse('Duplicate Plugin --target ${lane.name}.');
-      }
-      lanes.add(lane);
-    }
-    // --ack-shared-activation also acknowledges a shared availability
-    // publication, so only --ack-clients-stopped needs an activation.
-    if (!request.clientInstall && request.ackClientsStopped) {
-      refuse(
-        '--ack-clients-stopped acknowledges an activation; it requires '
-        '--client-install.',
-      );
-    }
-    return lanes;
-  }
-
   /// The context and release selection a Plugin rerun command repeats, so
   /// the rerun resolves the same source into the same destination.
-  List<String> _pluginContextArguments(PackLifecycleRequest request) => [
-    if (request.release case final release?) ...['--release', release],
-    if (request.bump case final bump?) ...['--bump', bump],
-    if (request.includePrerelease) '--include-prerelease',
-    if (request.cwd case final cwd?) ...['--cwd', cwd],
-    if (request.projectRoot case final root?) ...['--project-root', root],
-    if (request.home case final home?) ...['--home', home],
-    if (request.geminiDir case final dir?) ...['--gemini-dir', dir],
-    if (request.stateDir case final dir?) ...['--state-dir', dir],
-    if (request.configPath case final config?) ...['--config', config],
-  ];
-
   /// The omitted source links of [workspace] as Pack-relative paths. The
   /// acquisition records them relative to the materialized tree, which is
   /// the selected root unless a subpath selects a directory inside it.
-  List<String> _packRelativeOmittedLinks(AcquisitionWorkspace workspace) {
-    final subpath = workspace.provenance.subpath;
-    // The comparisons fold case like the catalog parser: on a
-    // case-insensitive filesystem a materialized path whose casing differs
-    // from the configured subpath still names the same directory.
-    final foldedSubpath = subpath?.toLowerCase();
-    return [
-      for (final omitted in workspace.omittedLinkPaths)
-        if (subpath == null)
-          omitted
-        else if (omitted.toLowerCase() == foldedSubpath)
-          '.'
-        else if (omitted.toLowerCase().startsWith('$foldedSubpath/'))
-          omitted.substring(subpath.length + 1),
-    ];
-  }
-
   Future<PackDiscoveryReport> _discoverPlugins(
     PackDiscoveryRequest request,
   ) async {
@@ -1802,7 +1720,10 @@ interface class PackLifecycleService {
           .discover(
             workspace.selectedRoot,
             source,
-            omittedLinkPaths: _packRelativeOmittedLinks(workspace),
+            omittedLinkPaths: packRelativeOmittedLinks(
+              subpath: workspace.provenance.subpath,
+              omittedLinkPaths: workspace.omittedLinkPaths,
+            ),
           );
       return PackDiscoveryReport(
         pack: pack.key,
