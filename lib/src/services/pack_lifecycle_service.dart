@@ -6,7 +6,6 @@ import 'package:crypto/crypto.dart';
 import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
-import 'package:path/path.dart' as p;
 
 import '../agent_inspection.dart';
 import '../configuration/effective_configuration.dart';
@@ -19,7 +18,6 @@ import '../installation/skill_target_detection.dart'
     show detectSkillInstallationTargets;
 import '../installation/installation_route.dart';
 import '../installation/resource_catalog.dart';
-import '../installation/skill_source_discovery.dart';
 import '../installation/skill_root_markdown_migration.dart';
 import '../mcp/mcp_native.dart' show mcpCanonicalDigest;
 import '../mcp/mcp_types.dart' show McpHarness;
@@ -38,9 +36,9 @@ import '../pack/pack_mcp_admission.dart';
 import '../pack/pack_models.dart';
 import '../pack/pack_skill_migration_review.dart';
 import '../pack/pack_state.dart';
+import '../pack/pack_validation.dart';
 import '../pack/release_policy.dart' as release_policy;
 import '../pack/skill_admission.dart';
-import '../plugin/plugin_boundary.dart';
 import '../skill_files.dart';
 import '../skill_validation.dart';
 import '../validation/validation_diagnostics.dart';
@@ -53,22 +51,10 @@ import '../pack/pack_mcp_installer.dart';
 import 'pack_prompt_service.dart';
 import 'skill_lifecycle_service.dart';
 
+export '../pack/pack_models.dart'
+    show PackResourceType, packDefaultResourceTypes;
+
 const _legacyRecoveryExitCode = 6;
-
-/// The resource kinds of a Pack.
-///
-/// MCP and Plugin are opt-in kinds: neither is ever part of
-/// [packDefaultResourceTypes] or of an untyped discovery.
-enum PackResourceType { skill, agent, prompt, mcp, plugin }
-
-/// The resource types an untyped pack operation selects.
-///
-/// An untyped installation retains the Skill and Agent native form defaults.
-/// It never opts into the Prompt, MCP or Plugin selections.
-const List<PackResourceType> packDefaultResourceTypes = <PackResourceType>[
-  PackResourceType.skill,
-  PackResourceType.agent,
-];
 
 enum PackOperation {
   install,
@@ -252,6 +238,11 @@ interface class PackLifecycleService {
     fileSystem: _fileSystem,
     observeBaseline: _lifecycleState.observeBaseline,
   );
+  late final PackCatalogReader _catalogReader = PackCatalogReader(
+    fileSystem: _fileSystem,
+  );
+  late final PackValidationInspector _validationInspector =
+      PackValidationInspector(fileSystem: _fileSystem, admission: _admission);
   late final AgentLifecycleService _agents = AgentLifecycleService(
     state: _lifecycleState,
     fileSystem: _fileSystem,
@@ -506,7 +497,7 @@ interface class PackLifecycleService {
     }
     final acquired = await _acquire(pack, configuration, request: request);
     try {
-      final catalog = _readSourceCatalog(
+      final catalog = _catalogReader.read(
         acquired.workspace,
         type: PackResourceType.mcp,
       );
@@ -1086,7 +1077,7 @@ interface class PackLifecycleService {
     }
 
     for (final type in types) {
-      final expectedKinds = _isSkillFamily(type)
+      final expectedKinds = isSkillFamilyResourceType(type)
           ? const {
               ArtifactKind.skillCopy,
               ArtifactKind.skillLink,
@@ -1127,20 +1118,20 @@ interface class PackLifecycleService {
             for (final candidate in await _discovery.scopeCandidates(
               acquired.workspace,
               pack,
-              _readSourceCatalog(acquired.workspace),
+              _catalogReader.read(acquired.workspace),
             )) {
               if (!candidate.promptCandidate) continue;
               match(type, candidate.name);
             }
             continue;
           }
-          for (final candidate in await _validationCandidates(
+          for (final candidate in await _validationInspector.candidates(
             acquired.workspace,
             pack,
             type,
             agentProfile: _targetAgentProfile(request.target),
           )) {
-            final inspected = _inspectPackResource(candidate, pack);
+            final inspected = _validationInspector.inspect(candidate, pack);
             final name = inspected.name;
             if (name != null) match(type, name);
           }
@@ -1244,26 +1235,26 @@ interface class PackLifecycleService {
           ? await _discovery.scopeCandidates(
               workspace,
               pack,
-              _readSourceCatalog(workspace),
+              _catalogReader.read(workspace),
             )
           : const <PackScopeCandidate>[];
-      final inspected = <_InspectedPackResource>[];
+      final inspected = <InspectedPackResource>[];
       for (final type in types) {
         if (type == PackResourceType.prompt) continue;
-        for (final candidate in await _validationCandidates(
+        for (final candidate in await _validationInspector.candidates(
           workspace,
           pack,
           type,
           agentProfile: _targetAgentProfile(request.target),
         )) {
-          inspected.add(_inspectPackResource(candidate, pack));
+          inspected.add(_validationInspector.inspect(candidate, pack));
         }
       }
       for (final candidate in scope) {
         if (!candidate.promptCandidate) continue;
         inspected.add(
-          _InspectedPackResource(
-            candidate: _PackValidationCandidate(
+          InspectedPackResource(
+            candidate: PackValidationCandidate(
               type: PackResourceType.prompt,
               relativePath: candidate.id,
               path: candidate.path,
@@ -1275,9 +1266,13 @@ interface class PackLifecycleService {
           ),
         );
       }
-      inspected.sort(_compareInspectedResources);
-      _requireUniqueValidationNames(inspected, pack);
-      final selected = _selectValidatedResources(request, pack, inspected);
+      inspected.sort(compareInspectedResources);
+      _validationInspector.requireUniqueNames(inspected, pack);
+      final selected = _validationInspector.selectValidated(
+        only: request.only,
+        pack: pack,
+        resources: inspected,
+      );
       final failures = <String>[
         for (final resource in selected)
           ...resource.failures.map((failure) => '${resource.label}: $failure'),
@@ -1357,7 +1352,7 @@ interface class PackLifecycleService {
     PackLifecycleRequest request,
     PackDefinition pack,
     PackConfiguration configuration,
-    List<_InspectedPackResource> scope,
+    List<InspectedPackResource> scope,
   ) async {
     final requested = _requestedTargets(request, pack, configuration);
     final targets = requested.isEmpty
@@ -1391,7 +1386,7 @@ interface class PackLifecycleService {
     PackLifecycleRequest request,
     PackDefinition pack,
     PackConfiguration configuration,
-    List<_InspectedPackResource> scope,
+    List<InspectedPackResource> scope,
   ) async {
     late final List<String> targets;
     try {
@@ -1532,7 +1527,10 @@ interface class PackLifecycleService {
     );
     try {
       final workspace = acquired.workspace;
-      final catalog = _readSourceCatalog(workspace, type: PackResourceType.mcp);
+      final catalog = _catalogReader.read(
+        workspace,
+        type: PackResourceType.mcp,
+      );
       final discovered = _mcpAdmission.discoverNative(
         workspace.selectedRoot,
         declaredPluginRoots: [
@@ -1645,7 +1643,7 @@ interface class PackLifecycleService {
     final workspace = acquired.workspace;
     try {
       final source = resolvePluginCandidateSource(
-        _readSourceCatalog(workspace, type: PackResourceType.plugin),
+        _catalogReader.read(workspace, type: PackResourceType.plugin),
         discoveryRoot: pack.discovery.pluginsDirectory,
       );
       final candidates = PluginCandidateDiscovery(fileSystem: _fileSystem)
@@ -1909,7 +1907,7 @@ interface class PackLifecycleService {
     final workspace = acquired.workspace;
     try {
       final source = resolvePluginCandidateSource(
-        _readSourceCatalog(workspace, type: PackResourceType.plugin),
+        _catalogReader.read(workspace, type: PackResourceType.plugin),
         discoveryRoot: pack.discovery.pluginsDirectory,
       );
       final plugins = PluginCandidateDiscovery(fileSystem: _fileSystem)
@@ -2005,14 +2003,14 @@ interface class PackLifecycleService {
     );
     final workspace = acquired.workspace;
     try {
-      final catalog = _readSourceCatalog(workspace);
+      final catalog = _catalogReader.read(workspace);
       final scope = await _discovery.scopeCandidates(
         workspace,
         pack,
         catalog,
         target: request.target,
       );
-      final agents = await _validationCandidates(
+      final agents = await _validationInspector.candidates(
         workspace,
         pack,
         PackResourceType.agent,
@@ -2111,7 +2109,7 @@ interface class PackLifecycleService {
       _packRecords(context, pack.key, request.resourceType),
     ).where((record) => record.lifecycle == 'live').toList();
     if (request.operation == PackOperation.update &&
-        _isSkillFamily(request.resourceType)) {
+        isSkillFamilyResourceType(request.resourceType)) {
       for (final record in existing) {
         if (record.installationRoute == null) {
           throw MambaException(
@@ -2140,7 +2138,7 @@ interface class PackLifecycleService {
     final workspace = acquired.workspace;
     final stagedSkills = <StagedSkill>[];
     try {
-      final catalog = _readSourceCatalog(workspace);
+      final catalog = _catalogReader.read(workspace);
       final reusableFolders = _reusableFolderApprovals(
         request,
         context,
@@ -2237,8 +2235,9 @@ interface class PackLifecycleService {
         if (preferred.isNotEmpty) {
           selected = selected
               .where(
-                (candidate) =>
-                    preferred.contains(_harness(candidate.profile!).name),
+                (candidate) => preferred.contains(
+                  agentHarnessForProfile(candidate.profile!).name,
+                ),
               )
               .toList();
           if (selected.isEmpty) {
@@ -3153,7 +3152,7 @@ interface class PackLifecycleService {
     );
     final workspace = acquired.workspace;
     try {
-      final catalog = _readSourceCatalog(workspace);
+      final catalog = _catalogReader.read(workspace);
       if (catalog == null) {
         throw MambaException(
           'Source association requires an explicit publisher catalog with stable resource identities.',
@@ -3712,7 +3711,7 @@ interface class PackLifecycleService {
     );
     final workspace = acquired.workspace;
     try {
-      final catalog = _readSourceCatalog(workspace);
+      final catalog = _catalogReader.read(workspace);
       final candidates = await _candidates(
         request,
         context,
@@ -4080,7 +4079,7 @@ interface class PackLifecycleService {
     List<String> promptTargets = const <String>[],
   }) {
     if (type == PackResourceType.agent) {
-      final harness = _harness(candidate.profile!);
+      final harness = agentHarnessForProfile(candidate.profile!);
       final root = _agents.installRoot(context, harness);
       final location = _fileSystem.path.join(
         root,
@@ -4263,7 +4262,9 @@ interface class PackLifecycleService {
     InstallationUnitPlan unit,
   ) {
     if (candidate.type == PackResourceType.agent) {
-      return _agents.installationResource(_harness(candidate.profile!));
+      return _agents.installationResource(
+        agentHarnessForProfile(candidate.profile!),
+      );
     }
     return _skills.installationResource(
       targets: [
@@ -4313,392 +4314,6 @@ interface class PackLifecycleService {
     );
   }
 
-  Future<List<_PackValidationCandidate>> _validationCandidates(
-    AcquisitionWorkspace workspace,
-    PackDefinition pack,
-    PackResourceType type, {
-    NativeAgentProfile? agentProfile,
-  }) async {
-    final catalogPath = _fileSystem.path.join(
-      workspace.selectedRoot,
-      packConfigurationFileName,
-    );
-    final catalogType = skillEntityType(
-      catalogPath,
-      followLinks: false,
-      fs: _fileSystem,
-    );
-    if (catalogType == FileSystemEntityType.link) {
-      throw MambaException(
-        'The publisher catalog must not be a linked source alias.',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-    final catalog = catalogType == FileSystemEntityType.notFound
-        ? null
-        : _readSourceCatalog(workspace, type: type);
-    final paths = switch (type) {
-      PackResourceType.skill || PackResourceType.prompt => [
-        for (final entry in catalog?.skills ?? const <SkillCatalogEntry>[])
-          (entry.path, null),
-      ],
-      PackResourceType.agent => [
-        for (final entry in catalog?.agents ?? const <AgentCatalogEntry>[])
-          (entry.path, entry.profile),
-      ],
-      // MCP never reaches the native skill/agent validation pipeline; the
-      // MCP admission gate handles it before candidate discovery.
-      PackResourceType.mcp => throw StateError('MCP is handled by the gate.'),
-      // Plugins never reach the native skill/agent validation pipeline.
-      PackResourceType.plugin => throw StateError(
-        'Plugins are handled by Plugin discovery.',
-      ),
-    };
-    if (catalog?.declared == true) {
-      return [
-        for (final (relative, profile) in paths)
-          _PackValidationCandidate(
-            type: type,
-            relativePath: relative,
-            path: _validationSourcePath(workspace, relative),
-            profile: profile,
-          ),
-      ];
-    }
-    if (_isSkillFamily(type)) {
-      // A root-level discovery (`.`) also probes the conventional `skills/`
-      // directory when the source root itself yields no Skill.
-      final directories = pack.discovery.skillsDirectory == '.'
-          ? const <String>['.', 'skills']
-          : <String>[pack.discovery.skillsDirectory];
-      for (var index = 0; index < directories.length; index++) {
-        final relativeRoot = directories[index];
-        final root = _validationSourcePath(workspace, relativeRoot);
-        final rootType = skillEntityType(
-          root,
-          followLinks: false,
-          fs: _fileSystem,
-        );
-        if (rootType == FileSystemEntityType.notFound) continue;
-        if (rootType != FileSystemEntityType.directory) {
-          if (index == 0) {
-            throw MambaException(
-              'Pack discovery root must be a real directory: '
-              '${ValidationDiagnostics.escape(relativeRoot)}.',
-              exitCode: PackProcessStatus.invalidInput.code,
-            );
-          }
-          continue;
-        }
-        // A discovery root inside a Plugin boundary holds Plugin internals,
-        // never standalone Skills.
-        if (insidePluginBoundary(
-          sourceRoot: workspace.selectedRoot,
-          relativePath: relativeRoot,
-          fileSystem: _fileSystem,
-        )) {
-          continue;
-        }
-        final offerings = await discoverSkillSource(
-          root: root,
-          relativeRoot: relativeRoot,
-          refuseLinkedEntries: true,
-          subject: 'Pack',
-          budgetExitCode: PackProcessStatus.invalidInput.code,
-          linkExitCode: PackProcessStatus.invalidInput.code,
-          fileSystem: _fileSystem,
-        );
-        if (offerings.isEmpty) continue;
-        return [
-          for (final offering in offerings)
-            _PackValidationCandidate(
-              type: type,
-              relativePath: offering.path,
-              path: _validationSourcePath(workspace, offering.path),
-              profile: null,
-              discoveryRoot: offering.discoveryRoot,
-              discoveryGroup: offering.discoveryGroup,
-            ),
-        ];
-      }
-      return const [];
-    }
-    final relativeRoot = pack.discovery.agentsDirectory;
-    final root = _validationSourcePath(workspace, relativeRoot);
-    final rootType = skillEntityType(root, followLinks: false, fs: _fileSystem);
-    if (rootType == FileSystemEntityType.notFound) return const [];
-    if (rootType != FileSystemEntityType.directory) {
-      throw MambaException(
-        'Pack discovery root must be a real directory: '
-        '${ValidationDiagnostics.escape(relativeRoot)}.',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-    // An Agent discovery root inside a Plugin boundary holds Plugin
-    // internals, never standalone Agents.
-    if (insidePluginBoundary(
-      sourceRoot: workspace.selectedRoot,
-      relativePath: relativeRoot,
-      fileSystem: _fileSystem,
-    )) {
-      return const [];
-    }
-    final result = <_PackValidationCandidate>[];
-    var entries = 0;
-    Future<void> visit(
-      fslib.Directory directory,
-      String relative,
-      int depth,
-    ) async {
-      if (depth > 16) {
-        throw MambaException(
-          'Pack discovery exceeds its depth-16 budget.',
-          exitCode: PackProcessStatus.invalidInput.code,
-        );
-      }
-      final children = <fslib.FileSystemEntity>[];
-      await for (final child in directory.list(followLinks: false)) {
-        if (++entries > 20000) {
-          throw MambaException(
-            'Pack discovery exceeds its 20,000-entry budget.',
-            exitCode: PackProcessStatus.invalidInput.code,
-          );
-        }
-        children.add(child);
-      }
-      children.sort((left, right) => left.path.compareTo(right.path));
-      for (final child in children) {
-        final childRelative = p.posix.join(
-          relative,
-          _fileSystem.path.basename(child.path),
-        );
-        final childType = skillEntityType(
-          child.path,
-          followLinks: false,
-          fs: _fileSystem,
-        );
-        if (childType == FileSystemEntityType.link) {
-          throw MambaException(
-            'Pack discovery refuses linked source entries: '
-            '${ValidationDiagnostics.escape(childRelative)}.',
-            exitCode: PackProcessStatus.invalidInput.code,
-          );
-        }
-        if (childType == FileSystemEntityType.directory) {
-          // A Plugin marker is a package boundary: never descend into it.
-          if (hasPluginMarker(child.path, fileSystem: _fileSystem)) continue;
-          await visit(child as fslib.Directory, childRelative, depth + 1);
-        } else if (childType == FileSystemEntityType.file &&
-            const {
-              '.md',
-              '.toml',
-            }.contains(_fileSystem.path.extension(child.path))) {
-          result.add(
-            _PackValidationCandidate(
-              type: type,
-              relativePath: childRelative,
-              path: child.path,
-              profile: agentProfile,
-            ),
-          );
-          if (result.length > 1000) {
-            throw MambaException(
-              'Pack discovery exceeds its 1,000-resource budget.',
-              exitCode: PackProcessStatus.invalidInput.code,
-            );
-          }
-        }
-      }
-    }
-
-    await visit(_fileSystem.directory(root), relativeRoot, 0);
-    return result;
-  }
-
-  String _validationSourcePath(
-    AcquisitionWorkspace workspace,
-    String relative,
-  ) {
-    if (relative == '.') return workspace.selectedRoot;
-    final path = _catalogPath(workspace, relative);
-    var current = workspace.selectedRoot;
-    if (relative != '.') {
-      for (final segment in p.posix.split(relative)) {
-        current = _fileSystem.path.join(current, segment);
-        if (skillEntityType(current, followLinks: false, fs: _fileSystem) ==
-            FileSystemEntityType.link) {
-          throw MambaException(
-            'Pack source paths must not contain linked aliases: '
-            '${ValidationDiagnostics.escape(relative)}.',
-            exitCode: PackProcessStatus.invalidInput.code,
-          );
-        }
-      }
-    }
-    return path;
-  }
-
-  _InspectedPackResource _inspectPackResource(
-    _PackValidationCandidate candidate,
-    PackDefinition pack,
-  ) {
-    String? name;
-    final failures = <String>[];
-    final warnings = <String>[];
-    try {
-      if (_isSkillFamily(candidate.type)) {
-        name = readDeclaredSkillName(candidate.path, fs: _fileSystem);
-        final approvedExtraFolders = pack.resources.skills.overrides
-            .where((override) => override.name == name)
-            .expand((override) => override.extraFolders)
-            .toSet();
-        _admission.inspect(
-          candidate.path,
-          approvedExtraFolders: approvedExtraFolders,
-        );
-        final report = validateSkill(candidate.path, fs: _fileSystem);
-        for (final diagnostic in report.diagnostics) {
-          final label =
-              'native: ${_validationDiagnosticLabel(diagnostic.code, diagnostic.field)}';
-          if (diagnostic.severity == DiagnosticSeverity.error) {
-            failures.add(label);
-          } else {
-            warnings.add(label);
-          }
-        }
-      } else if (candidate.profile == null) {
-        failures.add(
-          'eligibility: NATIVE_PROFILE_REQUIRED: discovered Agents require an '
-          'explicit catalog profile (claude, codex, pi-common, or '
-          'antigravity); no profile was inferred',
-        );
-      } else {
-        final report = inspectNativeAgent(
-          AgentInspectionInput(
-            nativeFile: candidate.path,
-            harness: _harness(candidate.profile!),
-          ),
-          operation: AgentOperation.validate,
-          fileSystem: _fileSystem,
-        );
-        final identity = report.identity['name'];
-        if (identity is Map<String, Object?>) {
-          name = identity['resolved'] as String?;
-        }
-        if (name == null) {
-          failures.add('native: NATIVE_NAME_UNRESOLVED');
-        }
-        for (final diagnostic in report.diagnostics) {
-          final label =
-              'native: ${_validationDiagnosticLabel(diagnostic.code, diagnostic.field)}';
-          if (diagnostic.severity == AgentDiagnosticSeverity.error) {
-            failures.add(label);
-          } else {
-            warnings.add(label);
-          }
-        }
-      }
-    } on MambaException catch (error) {
-      failures.add(
-        _isSkillFamily(candidate.type)
-            ? 'eligibility: SKILL_SOURCE_REJECTED (source): the Skill root, '
-                  'marker, name, or tree was not admitted '
-                  '(status ${error.exitCode})'
-            : 'eligibility: NATIVE_INSPECTION_INCOMPLETE: validation could '
-                  'not complete safely (status ${error.exitCode})',
-      );
-    }
-    return _InspectedPackResource(
-      candidate: candidate,
-      name: name,
-      failures: failures,
-      warnings: warnings,
-    );
-  }
-
-  String _validationDiagnosticLabel(String code, String? field) => field == null
-      ? ValidationDiagnostics.escape(code)
-      : '${ValidationDiagnostics.escape(code)} '
-            '(${ValidationDiagnostics.escape(field)})';
-
-  void _requireUniqueValidationNames(
-    List<_InspectedPackResource> resources,
-    PackDefinition pack,
-  ) {
-    final names = <String, List<_InspectedPackResource>>{};
-    for (final resource in resources) {
-      if (resource.name != null) {
-        names.putIfAbsent(resource.name!, () => []).add(resource);
-      }
-    }
-    final duplicates = names.entries
-        .where(
-          (entry) =>
-              entry.value.length > 1 &&
-              entry.value
-                      .map((resource) => resource.candidate.type)
-                      .toSet()
-                      .length !=
-                  entry.value.length,
-        )
-        .map((entry) => entry.key)
-        .toList();
-    if (duplicates.isNotEmpty) {
-      throw MambaException(
-        'Duplicate native name(s) in pack ${pack.key}: '
-        '${duplicates.map(ValidationDiagnostics.escape).join(', ')}.',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-  }
-
-  List<_InspectedPackResource> _selectValidatedResources(
-    PackLifecycleRequest request,
-    PackDefinition pack,
-    List<_InspectedPackResource> resources,
-  ) {
-    if (request.only.isNotEmpty) {
-      final unknown = request.only
-          .where((name) => resources.every((resource) => resource.name != name))
-          .toList();
-      if (unknown.isNotEmpty) {
-        throw MambaException(
-          'Unknown native name(s) in pack ${pack.key}: '
-          '${unknown.map(ValidationDiagnostics.escape).join(', ')}.',
-          exitCode: PackProcessStatus.invalidInput.code,
-        );
-      }
-      final ambiguous = request.only.where((name) {
-        final matches = resources
-            .where((resource) => resource.name == name)
-            .toList();
-        return matches.length > 1;
-      }).toList();
-      if (ambiguous.isNotEmpty) {
-        throw MambaException(
-          'Ambiguous native name(s) across selected types: '
-          '${ambiguous.map(ValidationDiagnostics.escape).join(', ')}; '
-          'select one --type.',
-          exitCode: PackProcessStatus.invalidInput.code,
-        );
-      }
-      return resources
-          .where(
-            (resource) =>
-                resource.name == null || request.only.contains(resource.name),
-          )
-          .toList();
-    }
-    return resources.where((resource) {
-      final name = resource.name;
-      if (name == null) return true;
-      final rules = _isSkillFamily(resource.candidate.type)
-          ? pack.resources.skills
-          : pack.resources.agents;
-      return !rules.exclusions.contains(name);
-    }).toList();
-  }
-
   Future<List<_PackCandidate>> _candidates(
     PackLifecycleRequest request,
     LifecycleContext context,
@@ -4711,13 +4326,13 @@ interface class PackLifecycleService {
     List<PackWarning>? warnings,
   }) async {
     final discovered = catalog == null
-        ? await _validationCandidates(
+        ? await _validationInspector.candidates(
             workspace,
             pack,
             request.resourceType,
             agentProfile: _targetAgentProfile(request.target),
           )
-        : const <_PackValidationCandidate>[];
+        : const <PackValidationCandidate>[];
     final paths = request.promptSelection
         ? [
             for (final candidate in await _discovery.scopeCandidates(
@@ -4774,7 +4389,7 @@ interface class PackLifecycleService {
     final result = <_PackCandidate>[];
     final names = <String, String>{};
     for (final (relative, profile, discoveryRoot, discoveryGroup) in paths) {
-      final path = _catalogPath(workspace, relative);
+      final path = _catalogReader.path(workspace, relative);
       final String name;
       var extraFolders = <String>{};
       var candidatePath = path;
@@ -4846,7 +4461,9 @@ interface class PackLifecycleService {
             exitCode: PackProcessStatus.invalidInput.code,
           );
         }
-        final resource = _agents.installationResource(_harness(profile));
+        final resource = _agents.installationResource(
+          agentHarnessForProfile(profile),
+        );
         name = (await resource.inspect(path, context)).name;
       }
       final previous = names[name];
@@ -5188,7 +4805,7 @@ interface class PackLifecycleService {
   ) async {
     if (selected.isEmpty) return;
     final skillCandidates = selected
-        .where((candidate) => _isSkillFamily(candidate.type))
+        .where((candidate) => isSkillFamilyResourceType(candidate.type))
         .toList();
     if (skillCandidates.isEmpty) return;
     for (final candidate in skillCandidates) {
@@ -5296,10 +4913,6 @@ interface class PackLifecycleService {
   /// installation, so it keeps the Skill ownership record.
   PackResourceType _recordTypeOf(PackResourceType type) =>
       type == PackResourceType.prompt ? PackResourceType.skill : type;
-
-  /// Whether the type is published through the native Skill pipeline.
-  bool _isSkillFamily(PackResourceType type) =>
-      type == PackResourceType.skill || type == PackResourceType.prompt;
 
   Future<_AcquiredSource> _acquire(
     PackDefinition pack,
@@ -5578,157 +5191,6 @@ interface class PackLifecycleService {
       interactive: true,
       accepted: true,
     );
-  }
-
-  SourceCatalog? _readSourceCatalog(
-    AcquisitionWorkspace workspace, {
-    PackResourceType? type,
-  }) {
-    final path = _fileSystem.path.join(
-      workspace.selectedRoot,
-      packConfigurationFileName,
-    );
-    if (skillEntityType(path, followLinks: false, fs: _fileSystem) ==
-        FileSystemEntityType.notFound) {
-      return null;
-    }
-    if (skillEntityType(path, followLinks: false, fs: _fileSystem) !=
-        FileSystemEntityType.file) {
-      throw MambaException(
-        'The publisher catalog must be a regular file.',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-    final bytes = _fileSystem.file(path).readAsBytesSync();
-    if (bytes.length > 1024 * 1024) {
-      throw MambaException(
-        'The publisher catalog exceeds the 1 MiB budget.',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-    final SourceCatalog catalog;
-    try {
-      catalog = PackConfiguration.parse(
-        utf8.decode(bytes, allowMalformed: false),
-        configPath: path,
-        catalogScope: switch (type) {
-          PackResourceType.skill => PackCatalogSection.skills,
-          PackResourceType.prompt => PackCatalogSection.prompts,
-          PackResourceType.agent => PackCatalogSection.agents,
-          PackResourceType.mcp => PackCatalogSection.mcp,
-          PackResourceType.plugin || null => PackCatalogSection.all,
-        },
-      ).catalog;
-    } on PackConfigurationException catch (error) {
-      throw MambaException(
-        'Invalid publisher catalog ${error.configPath}: ${error.message}',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    } on FormatException catch (error) {
-      throw MambaException(
-        'Invalid publisher catalog: ${error.message}',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-    _refuseEncounteredPluginOwnership(workspace, catalog, path);
-    return catalog;
-  }
-
-  /// Refuses a declared standalone Skill, Agent or Prompt that lies within an
-  /// encountered Plugin boundary: a Plugin marker on the declared path or on
-  /// a directory above it. A Skill or Prompt directory is installed with its
-  /// whole tree, so one that contains a marked directory is refused too, like
-  /// one that contains a declared Plugin root. Declared Plugin roots are
-  /// already checked by the catalog parser. Only the marker is detected; the
-  /// Plugin is never parsed.
-  void _refuseEncounteredPluginOwnership(
-    AcquisitionWorkspace workspace,
-    SourceCatalog catalog,
-    String catalogPath,
-  ) {
-    if (!catalog.declared) return;
-    final declarations = [
-      for (final (index, entry) in catalog.skills.indexed)
-        ('catalog.skills[$index].path', entry.path, directory: true),
-      for (final (index, entry) in catalog.agents.indexed)
-        ('catalog.agents[$index].path', entry.path, directory: false),
-      for (final (index, entry) in catalog.prompts.indexed)
-        ('catalog.prompts[$index].path', entry.path, directory: true),
-    ];
-    final conflicts = <String>[];
-    for (final (issuePath, relative, :directory) in declarations) {
-      final root = enclosingPluginRoot(
-        sourceRoot: workspace.selectedRoot,
-        relativePath: relative,
-        fileSystem: _fileSystem,
-      );
-      if (root != null) {
-        conflicts.add(
-          '$issuePath: conflicts with the Plugin root ${jsonEncode(root)} '
-          'marked by its $pluginMarkerFileName: a Plugin owns every path '
-          'inside it, so it cannot also be declared as a standalone resource',
-        );
-        continue;
-      }
-      if (!directory) continue;
-      final contained = containedPluginRoot(
-        sourceRoot: workspace.selectedRoot,
-        relativePath: relative,
-        fileSystem: _fileSystem,
-      );
-      if (contained == null) continue;
-      conflicts.add(
-        '$issuePath: contains the Plugin root ${jsonEncode(contained)} '
-        'marked by its $pluginMarkerFileName: a Plugin owns every path '
-        'inside it, so it cannot also be installed as part of a standalone '
-        'resource',
-      );
-    }
-    if (conflicts.isEmpty) return;
-    throw MambaException(
-      'Invalid publisher catalog $catalogPath: ${conflicts.join('\n')}',
-      exitCode: PackProcessStatus.invalidInput.code,
-    );
-  }
-
-  String _catalogPath(AcquisitionWorkspace workspace, String relative) {
-    if (relative == '.') return workspace.selectedRoot;
-    if (relative.startsWith('../') ||
-        relative == '..' ||
-        p.posix.isAbsolute(relative)) {
-      throw MambaException(
-        'Catalog path escapes the package: $relative',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-    final path = _fileSystem.path.normalize(
-      _fileSystem.path.joinAll([
-        workspace.selectedRoot,
-        ...p.posix.split(relative),
-      ]),
-    );
-    if (!_fileSystem.path.isWithin(workspace.selectedRoot, path)) {
-      throw MambaException(
-        'Catalog path escapes the package: $relative',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-    if (skillEntityType(path, followLinks: false, fs: _fileSystem) ==
-        FileSystemEntityType.link) {
-      throw MambaException(
-        'Catalog entries must not be linked aliases: $relative',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-    for (final omitted in workspace.omittedLinkPaths) {
-      if (omitted == relative || omitted.startsWith('$relative/')) {
-        throw MambaException(
-          'The selected resource contains an unsafe source link: $omitted',
-          exitCode: PackProcessStatus.invalidInput.code,
-        );
-      }
-    }
-    return path;
   }
 
   /// Resolves the pack positional to a configured pack or an ad-hoc source.
@@ -6182,7 +5644,7 @@ interface class PackLifecycleService {
     Set<InstallationTarget> detectedTargets,
   ) async {
     if (candidate.type == PackResourceType.agent) {
-      final target = _harness(candidate.profile!).name;
+      final target = agentHarnessForProfile(candidate.profile!).name;
       if (request.target != null && request.target != target) {
         throw MambaException(
           'Agent target ${request.target} does not match native profile $target.',
@@ -6631,13 +6093,6 @@ interface class PackLifecycleService {
         _ => null,
       };
 
-  AgentHarness _harness(NativeAgentProfile profile) => switch (profile) {
-    NativeAgentProfile.claude => AgentHarness.claude,
-    NativeAgentProfile.codex => AgentHarness.codex,
-    NativeAgentProfile.piCommon => AgentHarness.pi,
-    NativeAgentProfile.antigravity => AgentHarness.antigravity,
-  };
-
   AgentHarnessSpec _agentSpec(AgentHarness harness) =>
       HarnessCatalog.instance.requireFacet(
         HarnessId.of(harness),
@@ -6744,30 +6199,8 @@ interface class PackLifecycleService {
 String _groupKey(_PackCandidate candidate) =>
     '${candidate.discoveryRoot}\u0000${candidate.discoveryGroup}';
 
-int _compareCandidateIdentity(
-  String leftName,
-  String leftPath,
-  String? leftRoot,
-  String? leftGroup,
-  String rightName,
-  String rightPath,
-  String? rightRoot,
-  String? rightGroup,
-) {
-  final leftIsRoot = leftGroup == 'root';
-  final rightIsRoot = rightGroup == 'root';
-  if (leftIsRoot != rightIsRoot) return leftIsRoot ? -1 : 1;
-  var comparison = (leftGroup ?? '').compareTo(rightGroup ?? '');
-  if (comparison != 0) return comparison;
-  comparison = (leftRoot ?? '').compareTo(rightRoot ?? '');
-  if (comparison != 0) return comparison;
-  comparison = leftName.compareTo(rightName);
-  if (comparison != 0) return comparison;
-  return leftPath.compareTo(rightPath);
-}
-
 int _compareCandidates(_PackCandidate left, _PackCandidate right) =>
-    _compareCandidateIdentity(
+    compareCandidateIdentity(
       left.name,
       left.originalPath ?? left.path,
       left.discoveryRoot,
@@ -6777,56 +6210,6 @@ int _compareCandidates(_PackCandidate left, _PackCandidate right) =>
       right.discoveryRoot,
       right.discoveryGroup,
     );
-
-int _compareInspectedResources(
-  _InspectedPackResource left,
-  _InspectedPackResource right,
-) => _compareCandidateIdentity(
-  left.name ?? '',
-  left.candidate.relativePath,
-  left.candidate.discoveryRoot,
-  left.candidate.discoveryGroup,
-  right.name ?? '',
-  right.candidate.relativePath,
-  right.candidate.discoveryRoot,
-  right.candidate.discoveryGroup,
-);
-
-final class _PackValidationCandidate {
-  const _PackValidationCandidate({
-    required this.type,
-    required this.relativePath,
-    required this.path,
-    required this.profile,
-    this.discoveryRoot,
-    this.discoveryGroup,
-  });
-
-  final PackResourceType type;
-  final String relativePath;
-  final String path;
-  final NativeAgentProfile? profile;
-  final String? discoveryRoot;
-  final String? discoveryGroup;
-}
-
-final class _InspectedPackResource {
-  const _InspectedPackResource({
-    required this.candidate,
-    required this.name,
-    required this.failures,
-    required this.warnings,
-  });
-
-  final _PackValidationCandidate candidate;
-  final String? name;
-  final List<String> failures;
-  final List<String> warnings;
-
-  String get label =>
-      '${candidate.type.name} '
-      '${ValidationDiagnostics.escape(candidate.relativePath)}';
-}
 
 final class _AcquiredSource {
   const _AcquiredSource(this.workspace, this.release);

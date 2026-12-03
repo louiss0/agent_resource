@@ -67,6 +67,21 @@ final class const PackDisposition(final String wireName) {
   String toString() => wireName;
 }
 
+/// The resource kinds of a Pack.
+///
+/// MCP and Plugin are opt-in kinds: neither is ever part of
+/// [packDefaultResourceTypes] or of an untyped discovery.
+enum PackResourceType { skill, agent, prompt, mcp, plugin }
+
+/// The resource types an untyped pack operation selects.
+///
+/// An untyped installation retains the Skill and Agent native form defaults.
+/// It never opts into the Prompt, MCP or Plugin selections.
+const List<PackResourceType> packDefaultResourceTypes = <PackResourceType>[
+  PackResourceType.skill,
+  PackResourceType.agent,
+];
+
 final class const PackResourceResult({
   required final String type,
   required final String name,
