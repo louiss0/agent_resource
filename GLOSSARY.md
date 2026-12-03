@@ -31,6 +31,12 @@ The exact project configuration setting that declares whether a local-marketplac
 **Harness-specific publication**:
 The copy and registration state Agent Resource creates for one consuming harness. It establishes neither usability in another harness nor client installation or runtime activation.
 
+**Owned publication unit**:
+The exact copy or configuration entry Agent Resource creates and manages for one harness-specific publication. It never includes unrelated entries in the containing file nor state owned by a consuming harness.
+
+**Recovery selector**:
+The stable reference to one owned unit and its fingerprinted evidence for recovery review. It identifies the state under review; it is not approval to restore and never widens ownership to the containing file.
+
 **Compatible portable subset**:
 The portable Plugin behavior a selected harness is qualified to consume without conversion. It is a compatibility boundary, not a claim of full Agent Plugins conformance.
 
