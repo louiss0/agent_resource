@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
@@ -22,6 +21,7 @@ import '../mcp/mcp_native.dart' show mcpCanonicalDigest;
 import '../mcp/mcp_types.dart' show McpHarness;
 import '../pack/github_release_resolver.dart';
 import '../pack/pack_change_set.dart';
+import '../pack/pack_adhoc.dart';
 import '../pack/pack_configuration.dart';
 import '../pack/pack_discovery.dart';
 import '../plugin/plugin_install_plan.dart';
@@ -4835,142 +4835,15 @@ interface class PackLifecycleService {
   ) {
     final configured = configuration.findPack(key);
     if (configured != null) return configured;
-    final adHoc = _adHocPack(key, context);
+    final adHoc = adHocPack(key, cwd: context.cwd, fileSystem: _fileSystem);
     if (adHoc == null) return null;
     for (final pack in configuration.packs) {
-      if (_samePackSource(pack.source, adHoc.source)) return pack;
+      if (samePackSource(pack.source, adHoc.source, fileSystem: _fileSystem)) {
+        return pack;
+      }
     }
     return adHoc;
   }
-
-  /// Whether two pack sources name the same acquisition origin.
-  bool _samePackSource(PackSource first, PackSource second) =>
-      switch ((first, second)) {
-        (LocalPackSource a, LocalPackSource b) => _fileSystem.path.equals(
-          a.path,
-          b.path,
-        ),
-        (GitHubPackSource a, GitHubPackSource b) =>
-          a.host.toLowerCase() == b.host.toLowerCase() &&
-              a.repository.toLowerCase() == b.repository.toLowerCase(),
-        (GitPackSource a, GitPackSource b) => a.url == b.url,
-        (DownloadPackSource a, DownloadPackSource b) => a.url == b.url,
-        _ => false,
-      };
-
-  /// The synthesized definition of an ad-hoc pack source, or null when
-  /// [source] is neither an existing directory nor a supported remote
-  /// locator. Remote classification mirrors the acquisition provider: a
-  /// local directory wins over the `owner/repository` GitHub shorthand.
-  PackDefinition? _adHocPack(String source, LifecycleContext context) {
-    final packSource = _adHocSource(source, context);
-    if (packSource == null) return null;
-    return PackDefinition(
-      key: _adHocPackKey(packSource),
-      source: packSource,
-      install: const PackInstall(targets: <String>[]),
-      update: _adHocTrack(packSource),
-      resources: PackResources.empty,
-      discovery: const PackDiscovery(
-        skillsDirectory: '.',
-        agentsDirectory: 'agents',
-        promptsDirectory: 'prompts',
-      ),
-    );
-  }
-
-  /// The pack source an ad-hoc positional names, or null when it is not an
-  /// existing directory, GitHub repository, Git URL, or HTTPS download.
-  PackSource? _adHocSource(String source, LifecycleContext context) {
-    final candidate = _fileSystem.path.isAbsolute(source)
-        ? source
-        : _fileSystem.path.join(context.cwd, source);
-    final normalized = _fileSystem.path.normalize(candidate);
-    if (_fileSystem.typeSync(normalized) == FileSystemEntityType.directory) {
-      return LocalPackSource(path: normalized);
-    }
-    final shorthand = RegExp(
-      r'^[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*$',
-    ).hasMatch(source);
-    if (shorthand) {
-      return GitHubPackSource(host: 'github.com', repository: source);
-    }
-    if (RegExp(r'^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+:.+$').hasMatch(source)) {
-      return GitPackSource(url: source);
-    }
-    final uri = Uri.tryParse(source);
-    if (uri == null) return null;
-    if (uri.scheme == 'https' && uri.host.toLowerCase() == 'github.com') {
-      final segments = uri.pathSegments
-          .where((part) => part.isNotEmpty)
-          .toList();
-      if (segments.length == 2 &&
-          !uri.path.contains('//') &&
-          !uri.hasQuery &&
-          !uri.hasFragment) {
-        final repository =
-            '${segments[0]}/${segments[1].replaceAll(RegExp(r'\.git$'), '')}';
-        if (_validAdHocRepository(repository)) {
-          return GitHubPackSource(host: 'github.com', repository: repository);
-        }
-      }
-    }
-    if (uri.scheme == 'git' ||
-        uri.scheme == 'ssh' ||
-        uri.scheme == 'git+https' ||
-        (uri.scheme == 'https' && uri.path.endsWith('.git'))) {
-      return GitPackSource(
-        url: uri.scheme == 'git+https'
-            ? uri.replace(scheme: 'https').toString()
-            : source,
-      );
-    }
-    if (uri.scheme == 'http' || uri.scheme == 'https') {
-      return DownloadPackSource(url: source);
-    }
-    return null;
-  }
-
-  /// Whether [repository] has the `owner/repository` shape a GitHub source
-  /// declaration accepts.
-  static bool _validAdHocRepository(String repository) {
-    final parts = repository.split('/');
-    return parts.length == 2 &&
-        parts.every(
-          (part) =>
-              part.isNotEmpty &&
-              part != '.' &&
-              part != '..' &&
-              RegExp(r'^[A-Za-z0-9_.-]+$').hasMatch(part),
-        );
-  }
-
-  /// The update track an ad-hoc source tracks by default. Git sources follow
-  /// HEAD; downloads re-resolve the locator.
-  PackUpdate _adHocTrack(PackSource source) => switch (source) {
-    GitHubPackSource() ||
-    GitPackSource() => const PackUpdate(track: BranchTrack('HEAD')),
-    DownloadPackSource() => const PackUpdate(track: DownloadTrack()),
-    _ => const PackUpdate(track: LocalTrack()),
-  };
-
-  /// The deterministic pack key of an ad-hoc source. The same source always
-  /// resolves to the same key, so later pack operations on the same source
-  /// find the recorded installations. A GitHub repository keeps its
-  /// `owner/repository` identity because source declarations must match the
-  /// pack key; other sources hash their canonical locator.
-  static String _adHocPackKey(PackSource source) => switch (source) {
-    GitHubPackSource github =>
-      github.host.toLowerCase() == 'github.com'
-          ? github.repository.toLowerCase()
-          : '${github.host}/${github.repository}'.toLowerCase(),
-    LocalPackSource local => _adHocHash(local.path),
-    GitPackSource git => _adHocHash(git.url),
-    DownloadPackSource download => _adHocHash(download.url),
-  };
-
-  static String _adHocHash(String identity) =>
-      'adhoc-${sha256.convert(utf8.encode(identity)).toString().substring(0, 16)}';
 
   /// Registers a successfully installed ad-hoc pack in the scope's
   /// configuration so later pack operations can manage it. Registration is
@@ -4998,7 +4871,7 @@ interface class PackLifecycleService {
       final context = _context(request);
       final configuration = _loadConfiguration(request, context);
       if (configuration.findPack(key) != null) return result;
-      final pack = _adHocPack(key, context);
+      final pack = adHocPack(key, cwd: context.cwd, fileSystem: _fileSystem);
       if (pack == null || configuration.findPack(pack.key) != null) {
         return result;
       }
@@ -5006,54 +4879,18 @@ interface class PackLifecycleService {
       final configPath = configuration.configPath;
       final configDirectory = _fileSystem.path.dirname(configPath);
       for (final declared in configuration.packs) {
-        if (_samePackSource(declared.source, source)) return result;
+        if (samePackSource(declared.source, source, fileSystem: _fileSystem)) {
+          return result;
+        }
       }
-      final storedPath = source is LocalPackSource
-          ? _fileSystem.path.isWithin(configDirectory, source.path)
-                ? _fileSystem.path.relative(source.path, from: configDirectory)
-                : source.path
-          : null;
       final file = _fileSystem.file(configPath);
       final existing = file.existsSync() ? await file.readAsString() : '';
-      final header = existing.trim().isEmpty ? 'schema_version = 1\n\n' : '';
-      String table(String section) =>
-          '[packs.${jsonEncode(pack.key)}.$section]';
-      final block = StringBuffer()
-        ..writeln(existing.isNotEmpty && !existing.endsWith('\n') ? '\n' : '')
-        ..writeln(table('source'))
-        ..write(switch (source) {
-          LocalPackSource() =>
-            'kind = "local"\n'
-                'path = ${jsonEncode(storedPath)}\n',
-          GitHubPackSource github =>
-            'kind = "github"\n'
-                'host = ${jsonEncode(github.host)}\n'
-                'repository = ${jsonEncode(github.repository)}\n',
-          GitPackSource git =>
-            'kind = "git"\n'
-                'url = ${jsonEncode(git.url)}\n',
-          DownloadPackSource download =>
-            'kind = "download"\n'
-                'url = ${jsonEncode(download.url)}\n',
-        })
-        ..writeln()
-        ..writeln(table('discovery'))
-        ..writeln(
-          'skills_directory = ${jsonEncode(pack.discovery.skillsDirectory)}',
-        )
-        ..writeln(
-          'agents_directory = ${jsonEncode(pack.discovery.agentsDirectory)}',
-        )
-        ..writeln(
-          'prompts_directory = ${jsonEncode(pack.discovery.promptsDirectory)}',
-        );
-      if (source is GitHubPackSource || source is GitPackSource) {
-        block
-          ..writeln()
-          ..writeln(table('update'))
-          ..writeln('track = { kind = "branch", name = "HEAD" }');
-      }
-      final content = '$header$existing${block.toString()}';
+      final content = adHocRegistrationContent(
+        pack,
+        existing: existing,
+        configDirectory: configDirectory,
+        fileSystem: _fileSystem,
+      );
       // The generated block must keep the file a valid configuration before
       // it is written.
       PackConfiguration.parse(content, configPath: configPath);
