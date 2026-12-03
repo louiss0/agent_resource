@@ -62,7 +62,6 @@ description: A test skill.
       expect(isSkillFamilyResourceType(PackResourceType.prompt), isTrue);
       expect(isSkillFamilyResourceType(PackResourceType.agent), isFalse);
       expect(isSkillFamilyResourceType(PackResourceType.mcp), isFalse);
-      expect(isSkillFamilyResourceType(PackResourceType.plugin), isFalse);
     });
   });
 

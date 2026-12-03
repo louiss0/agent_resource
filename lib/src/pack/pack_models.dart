@@ -84,7 +84,7 @@ enum PackOperation {
 ///
 /// MCP and Plugin are opt-in kinds: neither is ever part of
 /// [packDefaultResourceTypes] or of an untyped discovery.
-enum PackResourceType { skill, agent, prompt, mcp, plugin }
+enum PackResourceType { skill, agent, prompt, mcp }
 
 /// The resource types an untyped pack operation selects.
 ///

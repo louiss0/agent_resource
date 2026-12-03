@@ -1,4 +1,3 @@
-import '../plugin/plugin_candidate_discovery.dart';
 import 'pack_models.dart';
 import 'pack_requests.dart';
 import '../prompt/prompt_native_view.dart';
@@ -10,7 +9,7 @@ import '../services/prompt_inspection_service.dart';
 /// A source is reported once. A manual-only Skill is a Skill candidate that
 /// also carries its per-harness Prompt views: the discovery never exposes a
 /// duplicated Skill/Prompt resource.
-enum PackDiscoveryKind { skill, agent, prompt, mcp, plugin }
+enum PackDiscoveryKind { skill, agent, prompt, mcp }
 
 /// The native form of a discovered candidate.
 enum PackDiscoveryForm {
@@ -18,7 +17,6 @@ enum PackDiscoveryForm {
   agentFile,
   template,
   mcpRegistration,
-  portablePlugin,
 }
 
 /// One candidate of the Prompt scope of a pack source.
@@ -95,7 +93,6 @@ final class PackDiscoveryCandidate {
     this.placement = PromptPlacement.uninstalled,
     this.diagnostics = const <PromptDiagnostic>[],
     this.admission,
-    this.plugin,
   });
 
   /// The source-relative identity of the candidate.
@@ -132,11 +129,6 @@ final class PackDiscoveryCandidate {
   /// separately from its native views. Null for non-Skill kinds.
   final Map<String, Object?>? admission;
 
-  /// The Portable Plugin inventory of a Plugin candidate: its Pack-relative
-  /// package root, manifest name and static package validation. Null for
-  /// every other kind.
-  final PluginCandidate? plugin;
-
   /// Returns a copy carrying the installation [admission] report.
   PackDiscoveryCandidate withAdmission(Map<String, Object?> admission) =>
       PackDiscoveryCandidate(
@@ -150,7 +142,6 @@ final class PackDiscoveryCandidate {
         placement: placement,
         diagnostics: diagnostics,
         admission: admission,
-        plugin: plugin,
       );
 
   /// Whether the candidate belongs to the Prompt selection.
@@ -178,7 +169,6 @@ final class PackDiscoveryCandidate {
       'globalCompatibility': globalCompatibility!.name,
     'placement': placement.name,
     if (admission != null) 'installationAdmission': admission,
-    if (plugin != null) 'plugin': plugin!.toJson(),
     'views': [for (final view in views) view.toJson()],
     'diagnostics': [
       for (final diagnostic in diagnostics)
@@ -194,7 +184,6 @@ final class PackDiscoveryCandidate {
 
   /// The text rendering of the candidate.
   String renderText() {
-    if (plugin case final plugin?) return _renderPlugin(plugin);
     final lines = <String>[];
     final head = StringBuffer('${kind.name} $id');
     if (profile != null) head.write(' profile=$profile');
@@ -238,15 +227,6 @@ final class PackDiscoveryCandidate {
     }
     return lines.join('\n');
   }
-
-  /// The text rendering of a Plugin candidate: its root, manifest name,
-  /// package validation and every package diagnostic.
-  String _renderPlugin(PluginCandidate plugin) => [
-    '${kind.name} $id name=${plugin.manifestName ?? '-'} '
-        'package=${plugin.valid ? 'valid' : 'invalid'}',
-    for (final diagnostic in plugin.report.diagnostics)
-      '  package[${diagnostic.code}]: ${diagnostic.message}',
-  ].join('\n');
 
   static String _classification(PromptNativeView view) {
     final name = view.classification.name;

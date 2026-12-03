@@ -1,5 +1,4 @@
 import '../lifecycle/lifecycle_scope.dart';
-import '../plugin/plugin_install_plan.dart';
 import 'pack_models.dart';
 
 /// The interactive prompt surface injected into pack lifecycle execution.
@@ -33,14 +32,9 @@ final class const PackLifecycleRequest({
   final String? stateDir,
   final String? configPath,
   final String? target,
-  final List<String> targets = const <String>[],
   final List<String> only = const <String>[],
   final String? method,
   final String? reviewedPlan,
-  final bool clientInstall = false,
-  final bool ackClientsStopped = false,
-  final bool ackSharedActivation = false,
-  final bool allowIncompatibleTargets = false,
   final String? release,
   final String? bump,
   final bool includePrerelease = false,
@@ -63,7 +57,6 @@ final class const PackLifecycleRequest({
   final List<String> promptTargets = const <String>[],
   final bool dropPromptTargets = false,
   final Future<bool> Function(PackPlan plan)? planReview,
-  final Future<bool> Function(PluginInstallPlan plan)? pluginReview,
 });
 
 /// The read-only discovery request of one configured pack.

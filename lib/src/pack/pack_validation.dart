@@ -151,7 +151,7 @@ final class PackCatalogReader {
           PackResourceType.prompt => PackCatalogSection.prompts,
           PackResourceType.agent => PackCatalogSection.agents,
           PackResourceType.mcp => PackCatalogSection.mcp,
-          PackResourceType.plugin || null => PackCatalogSection.all,
+          null => PackCatalogSection.all,
         },
       ).catalog;
     } on PackConfigurationException catch (error) {
@@ -321,10 +321,6 @@ final class PackValidationInspector {
       // MCP never reaches the native skill/agent validation pipeline; the
       // MCP admission gate handles it before candidate discovery.
       PackResourceType.mcp => throw StateError('MCP is handled by the gate.'),
-      // Plugins never reach the native skill/agent validation pipeline.
-      PackResourceType.plugin => throw StateError(
-        'Plugins are handled by Plugin discovery.',
-      ),
     };
     if (catalog?.declared == true) {
       return [

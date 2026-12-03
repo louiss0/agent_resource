@@ -16,7 +16,6 @@ void main() {
       PackDiscoveryKind.agent => PackDiscoveryForm.agentFile,
       PackDiscoveryKind.prompt => PackDiscoveryForm.template,
       PackDiscoveryKind.mcp => PackDiscoveryForm.mcpRegistration,
-      PackDiscoveryKind.plugin => PackDiscoveryForm.portablePlugin,
     },
   );
 
@@ -99,8 +98,8 @@ void main() {
 
     test('names the explicit selection', () {
       expect(
-        packDiscoveryTypeNames(request(types: [PackResourceType.plugin])),
-        ['plugin'],
+        packDiscoveryTypeNames(request(types: [PackResourceType.mcp])),
+        ['mcp'],
       );
     });
   });

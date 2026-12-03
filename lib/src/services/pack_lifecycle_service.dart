@@ -24,13 +24,6 @@ import '../pack/pack_adhoc.dart';
 import '../pack/pack_acquisition.dart';
 import '../pack/pack_configuration.dart';
 import '../pack/pack_discovery.dart';
-import '../plugin/plugin_install_plan.dart';
-import '../plugin/plugin_lane_drivers.dart';
-import '../plugin/plugin_lane_matrix.dart' show PluginLaneStatus;
-import '../plugin/plugin_pack_lane.dart';
-import '../plugin/plugin_selection.dart';
-import '../plugin/plugin_candidate_discovery.dart';
-import '../plugin/plugin_catalog_source.dart';
 import '../pack/pack_mcp_admission.dart';
 import '../pack/pack_models.dart';
 import '../pack/pack_policy.dart';
@@ -65,7 +58,6 @@ interface class PackLifecycleService {
     fslib.FileSystem fileSystem = const local.LocalFileSystem(),
     this._state,
     this._mcpValidation,
-    this._pluginDrivers = PluginLaneDriverRegistry.empty,
     this.prompts = const PackPrompts(),
   }) : _fileSystem = fileSystem,
        _acquisition = null,
@@ -82,7 +74,6 @@ interface class PackLifecycleService {
     this.prompts = const PackPrompts(),
     this.operatingSystem,
     this._mcpValidation,
-    this._pluginDrivers = PluginLaneDriverRegistry.empty,
   }) : _fileSystem = fileSystem,
        _acquisition = acquisition ?? AcquisitionService(fileSystem: fileSystem),
        _admission = admission ?? SkillAdmission(fileSystem: fileSystem);
@@ -96,8 +87,6 @@ interface class PackLifecycleService {
   final String? operatingSystem;
   final McpValidationService? _mcpValidation;
 
-  /// The registered harness lane drivers of Plugin installation.
-  final PluginLaneDriverRegistry _pluginDrivers;
 
   late final LifecycleStateService _lifecycleState =
       _state ?? LifecycleStateService(io: LifecycleIO(fs: _fileSystem));
@@ -153,10 +142,6 @@ interface class PackLifecycleService {
       );
 
   Future<PackOperationResult> execute(PackLifecycleRequest request) async {
-    if (_requestResourceTypes(request).contains(PackResourceType.plugin)) {
-      _validateRequest(request);
-      return _executePluginRequest(request);
-    }
     var result = await _execute(request);
     result = await _registerAdHocPack(request, result);
     if (request.operation != PackOperation.install ||
@@ -401,11 +386,6 @@ interface class PackLifecycleService {
           sourceRoot: acquired.workspace.selectedRoot,
           stateRoot: context.stateRoot(LifecycleScope.user),
           reviewedResolutions: request.approveMcpCollision.toSet(),
-          declaredPluginRoots: [
-            for (final entry
-                in catalog?.plugins ?? const <PluginCatalogEntry>[])
-              entry.path,
-          ],
         ),
       );
       final source = _sourceJson(pack, acquired.workspace.provenance);
@@ -1440,10 +1420,6 @@ interface class PackLifecycleService {
       );
       final discovered = _mcpAdmission.discoverNative(
         workspace.selectedRoot,
-        declaredPluginRoots: [
-          for (final entry in catalog?.plugins ?? const <PluginCatalogEntry>[])
-            entry.path,
-        ],
       );
       final candidates = <PackDiscoveryCandidate>[];
       final seen = <String>{};
@@ -1487,293 +1463,12 @@ interface class PackLifecycleService {
     }
   }
 
-  /// Inventories the Portable Plugin candidates of a pack source.
-  ///
-  /// Plugin discovery is an explicit opt-in that cannot be combined with
-  /// other kinds. It validates each candidate statically and never writes.
-  /// Installs explicitly selected intact Portable Plugins into explicitly
-  /// requested harness lanes.
-  ///
-  /// The whole Plugin × harness matrix is planned and preflighted before any
-  /// write, and every refusal of the approval contract happens before writes.
-  Future<PackOperationResult> _executePluginRequest(
-    PackLifecycleRequest request,
-  ) async {
-    if (request.operation != PackOperation.install) {
-      throw MambaException(
-        'Portable Plugin ${request.operation.name} is not yet available; '
-        'review Plugin candidates with `pack discover --type plugin`.',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-    final lanes = validatePluginInstallRequest(request);
-    final context = _context(request);
-    final configuration = _loadPackConfiguration(
-      context: context,
-      environment: request.environment,
-      configPath: request.configPath,
-      scope: request.scope,
-    );
-    final pack = _resolvePack(request.pack!, configuration, context);
-    if (pack == null) {
-      throw MambaException(
-        'No configured pack or source matches ${request.pack} in ${configuration.configPath}.',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-    // Acquisition is read-only: only the registered lane drivers write. The
-    // release selection and interactive acquisition options still apply.
-    final acquired = await _packAcquisition.acquire(
-      pack,
-      configuration,
-      request: PackLifecycleRequest(
-        operation: PackOperation.install,
-        resourceType: PackResourceType.plugin,
-        pack: request.pack,
-        processWorkingDirectory: request.processWorkingDirectory,
-        environment: request.environment,
-        scope: request.scope,
-        cwd: request.cwd,
-        projectRoot: request.projectRoot,
-        home: request.home,
-        geminiDir: request.geminiDir,
-        stateDir: request.stateDir,
-        configPath: request.configPath,
-        release: request.release,
-        bump: request.bump,
-        includePrerelease: request.includePrerelease,
-        interactive: request.interactive,
-        dryRun: true,
-        yes: request.yes,
-      ),
-    );
-    final workspace = acquired.workspace;
-    try {
-      final source = resolvePluginCandidateSource(
-        _catalogReader.read(workspace, type: PackResourceType.plugin),
-        discoveryRoot: pack.discovery.pluginsDirectory,
-      );
-      final candidates = PluginCandidateDiscovery(fileSystem: _fileSystem)
-          .discover(
-            workspace.selectedRoot,
-            source,
-            omittedLinkPaths: packRelativeOmittedLinks(
-              subpath: workspace.provenance.subpath,
-              omittedLinkPaths: workspace.omittedLinkPaths,
-            ),
-          );
-      final selected = resolvePluginSelection(candidates, request.only);
-      final planner = PluginInstallPlanner(
-        fileSystem: _fileSystem,
-        registry: _pluginDrivers,
-      );
-      final sourceJson = _sourceJson(pack, workspace.provenance);
-      PluginInstallPlanRequest planRequest(bool activate) =>
-          PluginInstallPlanRequest(
-            pack: pack.key,
-            source: sourceJson,
-            plugins: selected,
-            lanes: lanes,
-            scope: context.scope,
-            activate: activate,
-            cwd: context.cwd,
-            projectRoot: context.projectRoot,
-            home: context.home,
-            environment: request.environment,
-          );
-      final plan = await planner.plan(planRequest(request.clientInstall));
-      final approval = PluginInstallApproval(
-        clientInstall: request.clientInstall,
-        yes: request.yes,
-        ackClientsStopped: request.ackClientsStopped,
-        ackSharedActivation: request.ackSharedActivation,
-        allowIncompatibleTargets: request.allowIncompatibleTargets,
-        reviewedPlan: request.reviewedPlan,
-      );
-      Future<String> activationCommand() async => pluginActivationCommand(
-        request.clientInstall ? plan : await planner.plan(planRequest(true)),
-        selectors: request.only,
-        pack: request.pack,
-        contextArguments: pluginContextArguments(request),
-        allowIncompatibleTargets: request.allowIncompatibleTargets,
-      );
-      PackOperationResult result(PluginInstallReport report) =>
-          PackOperationResult(
-            operation: 'plugins.install',
-            outcome: report.outcome,
-            context: {
-              'scope': context.scope.name,
-              'targets': [
-                for (final lane in {...lanes}) lane.name,
-              ],
-            },
-            source: sourceJson,
-            resources: const <PackResourceResult>[],
-            dryRun: request.dryRun,
-            report: report,
-            exitCode: report.exitCode,
-          );
-      requireCurrentPluginPlan(plan, approval);
-      if (request.dryRun) {
-        return result(
-          PluginInstallReport(
-            plan: plan,
-            activationCommand: await activationCommand(),
-          ),
-        );
-      }
-      var allowIncompatible = request.allowIncompatibleTargets;
-      if (request.interactive && !request.yes) {
-        // The command line owns the one interactive review surface; the
-        // service never renders a second review of its own.
-        final review = request.pluginReview;
-        if (review == null) {
-          throw MambaException(
-            'Interactive Plugin installation requires the command-line review; '
-            'nothing was written. Review with --dry-run and approve with '
-            '--reviewed-plan and --yes.',
-            exitCode: PackProcessStatus.invalidInput.code,
-          );
-        }
-        if (!await review(plan)) {
-          throw MambaException(
-            'Plugin installation cancelled; nothing was written.',
-            exitCode: PackProcessStatus.cancelled.code,
-          );
-        }
-        // The interactive acknowledgement covers the disclosed incompatible
-        // lanes, clients being stopped and any shared activation.
-        allowIncompatible = true;
-      } else {
-        requireUnattendedPluginApproval(plan, approval);
-      }
-      final matrix = await plan.run(
-        allowIncompatibleTargets: allowIncompatible,
-      );
-      // Any lane left only available, declined or not, gets the exact
-      // reactivation command, planned against the state after publication.
-      final leftAvailable = matrix.lanes.any(
-        (lane) => lane.outcomes.any(
-          (outcome) => outcome.status == PluginLaneStatus.availabilityOnly,
-        ),
-      );
-      return result(
-        PluginInstallReport(
-          plan: plan,
-          result: matrix,
-          activated: request.clientInstall,
-          activationCommand: !request.clientInstall || leftAvailable
-              ? await activationCommand()
-              : null,
-        ),
-      );
-    } finally {
-      await workspace.close();
-    }
-  }
-
-  /// Validates the explicit selectors and harness lanes of a Plugin install.
-  /// The context and release selection a Plugin rerun command repeats, so
-  /// the rerun resolves the same source into the same destination.
-  /// The omitted source links of [workspace] as Pack-relative paths. The
-  /// acquisition records them relative to the materialized tree, which is
-  /// the selected root unless a subpath selects a directory inside it.
-  Future<PackDiscoveryReport> _discoverPlugins(
-    PackDiscoveryRequest request,
-  ) async {
-    if (request.types.length > 1) {
-      throw MambaException(
-        '--type plugin cannot be combined with other resource types.',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-    final context = _resolveContext(
-      processWorkingDirectory: request.processWorkingDirectory,
-      environment: request.environment,
-      scope: request.scope,
-      cwd: request.cwd,
-      projectRoot: request.projectRoot,
-      home: request.home,
-      geminiDir: request.geminiDir,
-      stateDir: request.stateDir,
-    );
-    final configuration = _loadPackConfiguration(
-      context: context,
-      environment: request.environment,
-      configPath: request.configPath,
-      scope: request.scope,
-    );
-    final pack = _resolvePack(request.pack, configuration, context);
-    if (pack == null) {
-      throw MambaException(
-        'No configured pack or source matches ${request.pack} in ${configuration.configPath}.',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-    final acquired = await _packAcquisition.acquire(
-      pack,
-      configuration,
-      request: PackLifecycleRequest(
-        operation: PackOperation.install,
-        resourceType: PackResourceType.plugin,
-        pack: request.pack,
-        processWorkingDirectory: request.processWorkingDirectory,
-        environment: request.environment,
-        scope: request.scope,
-        cwd: request.cwd,
-        projectRoot: request.projectRoot,
-        home: request.home,
-        geminiDir: request.geminiDir,
-        stateDir: request.stateDir,
-        configPath: request.configPath,
-        dryRun: true,
-        yes: true,
-      ),
-    );
-    final workspace = acquired.workspace;
-    try {
-      final source = resolvePluginCandidateSource(
-        _catalogReader.read(workspace, type: PackResourceType.plugin),
-        discoveryRoot: pack.discovery.pluginsDirectory,
-      );
-      final plugins = PluginCandidateDiscovery(fileSystem: _fileSystem)
-          .discover(
-            workspace.selectedRoot,
-            source,
-            omittedLinkPaths: packRelativeOmittedLinks(
-              subpath: workspace.provenance.subpath,
-              omittedLinkPaths: workspace.omittedLinkPaths,
-            ),
-          );
-      return PackDiscoveryReport(
-        pack: pack.key,
-        source: _sourceJson(pack, workspace.provenance),
-        candidates: [
-          for (final plugin in plugins)
-            PackDiscoveryCandidate(
-              id: plugin.root,
-              path: plugin.path,
-              kind: PackDiscoveryKind.plugin,
-              form: PackDiscoveryForm.portablePlugin,
-              plugin: plugin,
-            ),
-        ],
-        types: const <String>['plugin'],
-      );
-    } finally {
-      await workspace.close();
-    }
-  }
-
   /// Discovers the candidates of a pack source without changing any state.
   ///
   /// The discovery is a bounded read-only view. It reports every source once
   /// with its per-consumer Prompt views, and it never writes management
   /// state, enrolls a membership or advances an inventory.
   Future<PackDiscoveryReport> discover(PackDiscoveryRequest request) async {
-    if (request.types.contains(PackResourceType.plugin)) {
-      return _discoverPlugins(request);
-    }
     if (request.types.contains(PackResourceType.mcp)) {
       return _discoverMcp(request);
     }

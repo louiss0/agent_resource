@@ -12,7 +12,6 @@ import 'src/installation/installation_plan.dart';
 import 'src/pack/release_policy.dart';
 import 'src/services/lifecycle_state_service.dart';
 import 'src/services/pack_lifecycle_service.dart';
-import 'src/plugin/plugin_install_plan.dart' show pluginReviewAcknowledgement;
 
 List<Command> packLifecycleCommands(
   PackResourceType resourceType,
@@ -69,10 +68,7 @@ final class PackActionCommand extends Command {
     bool Function()? stdoutIsTerminal,
     Future<bool> Function()? offerUserScope,
     Future<String?> Function()? selectScope,
-    Future<bool> Function(String review, String acknowledgement)?
-    confirmPluginPlan,
   }) : _offerUserScope = offerUserScope ?? _defaultOfferUserScope,
-       _confirmPluginPlan = confirmPluginPlan ?? _defaultConfirmPluginPlan,
        _stdinIsTerminal = stdinIsTerminal ?? (() => stdin.hasTerminal),
        _stdoutIsTerminal = stdoutIsTerminal ?? (() => stdout.hasTerminal),
        _selectScope =
@@ -101,9 +97,7 @@ final class PackActionCommand extends Command {
            },
            if (canonical) _type,
            if (_operation != PackOperation.validate) _method,
-           if (_operation == PackOperation.migrate ||
-               (canonical && _operation == PackOperation.install))
-             _reviewedPlan,
+           if (_operation == PackOperation.migrate) _reviewedPlan,
            if (_operation == PackOperation.install &&
                (_resourceType == PackResourceType.skill ||
                    _resourceType == PackResourceType.prompt))
@@ -133,12 +127,6 @@ final class PackActionCommand extends Command {
            _dryRun,
            if (_operation == PackOperation.migrate) _dropPromptTargets,
            if (_operation != PackOperation.validate) _yes,
-           if (canonical && _operation == PackOperation.install) ...const [
-             _clientInstall,
-             _ackClientsStopped,
-             _ackSharedActivation,
-             _allowIncompatibleTargets,
-           ],
          ],
          conflicts: {
            if (_operation != PackOperation.validate)
@@ -156,16 +144,6 @@ final class PackActionCommand extends Command {
   final bool Function() _stdinIsTerminal;
   final bool Function() _stdoutIsTerminal;
   final Future<String?> Function() _selectScope;
-  final Future<bool> Function(String review, String acknowledgement)
-  _confirmPluginPlan;
-  static Future<bool> _defaultConfirmPluginPlan(
-    String review,
-    String acknowledgement,
-  ) {
-    stdout.writeln(review);
-    return InstallationApprovalComponent(label: acknowledgement).render();
-  }
-
   static Future<bool> _defaultOfferUserScope() =>
       const InstallationApprovalComponent(
         label: 'Project context is unavailable. Use user scope instead?',
@@ -179,8 +157,7 @@ final class PackActionCommand extends Command {
     'target',
     regex: RegExp(r'^\s*\S[\s\S]*$'),
     description:
-        'The consuming harness. Repeat with --type plugin to select several '
-        'of codex, claude and antigravity; other operations take one.',
+        'The consuming harness of the pack operation.',
   );
   static final _harness = StringOption(
     'harness',
@@ -208,8 +185,7 @@ final class PackActionCommand extends Command {
     description:
         'Select resource kinds; defaults to skill and agent. The prompt '
         'kind installs valid skill-backed Prompts through the native Skill '
-        'installation. The plugin kind is opt-in and installs explicitly '
-        'selected intact Portable Plugins into explicit --target harnesses.',
+        'installation.',
   );
   static final _method = ChoiceOption(
     'method',
@@ -218,32 +194,8 @@ final class PackActionCommand extends Command {
   static final _reviewedPlan = StringOption(
     'reviewed-plan',
     description:
-        'The plan ID of a reviewed migration or Plugin install preview; '
-        'required to apply without confirmation.',
-  );
-  static const _clientInstall = BooleanFlag(
-    'client-install',
-    description:
-        'Request the Plugin activation handoff; without it a Plugin is only '
-        'published for availability and is not installed.',
-  );
-  static const _ackClientsStopped = BooleanFlag(
-    'ack-clients-stopped',
-    description:
-        'Acknowledge that the affected harness clients are stopped before '
-        'Plugin activation.',
-  );
-  static const _ackSharedActivation = BooleanFlag(
-    'ack-shared-activation',
-    description:
-        'Acknowledge a Plugin publication or activation that writes '
-        'committed repository content or configuration.',
-  );
-  static const _allowIncompatibleTargets = BooleanFlag(
-    'allow-incompatible-targets',
-    description:
-        'Skip incompatible Plugin × harness lanes and proceed with '
-        'compatible ones; the result stays nonzero.',
+        'The plan ID of a reviewed migration preview; required to apply '
+        'without confirmation.',
   );
   static final _release = StringOption('release');
   static final _bump = ChoiceOption('bump', choices: ReleaseBump.values);
@@ -397,25 +349,12 @@ final class PackActionCommand extends Command {
     final targets = mutating
         ? valueOf(_target) ?? const <String>[]
         : const <String>[];
-    final pluginInstall =
-        _canonical &&
-        _operation == PackOperation.install &&
-        (valueOf(_type)?.contains(PackResourceType.plugin) ?? false);
-    if (!pluginInstall && targets.length > 1) {
+    if (targets.length > 1) {
       throw MambaException(
-        '--target accepts one harness; repeat it only with --type plugin.',
+        '--target accepts one harness.',
         exitCode: 4,
       );
     }
-    if (pluginInstall && valueOf(_harness) != null) {
-      throw MambaException(
-        '--type plugin selects harnesses with repeatable --target values; '
-        'do not use --harness.',
-        exitCode: 4,
-      );
-    }
-    final installFlags = _canonical && _operation == PackOperation.install;
-    if (installFlags) _requirePluginOptionScope(valueOf, pluginInstall);
     final result = await _service.execute(
       PackLifecycleRequest(
         operation: _operation,
@@ -445,23 +384,10 @@ final class PackActionCommand extends Command {
         target: mutating
             ? valueOf(_harness) ?? (targets.isEmpty ? null : targets.first)
             : null,
-        targets: pluginInstall ? targets : const <String>[],
-        clientInstall: installFlags && valueOf(_clientInstall),
-        ackClientsStopped: installFlags && valueOf(_ackClientsStopped),
-        ackSharedActivation: installFlags && valueOf(_ackSharedActivation),
-        allowIncompatibleTargets:
-            installFlags && valueOf(_allowIncompatibleTargets),
-        pluginReview: (plan) => _confirmPluginPlan(
-          plan.renderText().join('\n'),
-          pluginReviewAcknowledgement(plan),
-        ),
         only: only,
         method: mutating ? valueOf(_method)?.wireName : null,
         reviewedPlan:
-            _operation == PackOperation.migrate ||
-                (_canonical && _operation == PackOperation.install)
-            ? valueOf(_reviewedPlan)
-            : null,
+            _operation == PackOperation.migrate ? valueOf(_reviewedPlan) : null,
         dropPromptTargets:
             _operation == PackOperation.migrate && valueOf(_dropPromptTargets),
         release: valueOf(_release),
@@ -507,60 +433,6 @@ final class PackActionCommand extends Command {
     }
     return output;
   }
-
-  /// Refuses, before effects, a `pack install` option outside the lane it
-  /// belongs to: activation flags exist only for `--type plugin`, and the
-  /// standalone-resource options do not apply to a Plugin install.
-  static void _requirePluginOptionScope(ValueOf valueOf, bool pluginInstall) {
-    if (!pluginInstall) {
-      final pluginOnly = [
-        for (final flag in const [
-          _clientInstall,
-          _ackClientsStopped,
-          _ackSharedActivation,
-          _allowIncompatibleTargets,
-        ])
-          if (valueOf(flag)) '--${flag.name}',
-        // Only the Plugin install checks a reviewed plan; a native install
-        // would silently ignore a stale one.
-        if (valueOf(_reviewedPlan) != null) '--${_reviewedPlan.name}',
-      ];
-      if (pluginOnly.isNotEmpty) {
-        throw MambaException(
-          '${pluginOnly.join(', ')} applies only to pack install --type '
-          'plugin.',
-          exitCode: 4,
-        );
-      }
-      return;
-    }
-    final unsupported = [
-      if (valueOf(_method) != null) '--method',
-      for (final flag in const [
-        _includeNew,
-        _skipNew,
-        _savePolicy,
-        _noSave,
-        _localEdits,
-      ])
-        if (valueOf(flag)) '--${flag.name}',
-      for (final option in [
-        _keepLocal,
-        _replaceLocal,
-        _approveRemoval,
-        _allowFolder,
-        _approveMcpCollision,
-      ])
-        if (valueOf(option)?.isNotEmpty ?? false) '--${option.name}',
-    ];
-    if (unsupported.isNotEmpty) {
-      throw MambaException(
-        '${unsupported.join(', ')} does not apply to pack install --type '
-        'plugin.',
-        exitCode: 4,
-      );
-    }
-  }
 }
 
 /// Reports the discovered candidates of a configured pack.
@@ -603,8 +475,7 @@ final class PackDiscoverCommand extends Command {
     description:
         'Select resource kinds; defaults to skill, agent and prompt. The '
         'prompt kind reports the sources that are a Prompt in a consumer view. '
-        'The mcp and plugin kinds are explicit opt-ins reported on their own; '
-        'plugin inventories Portable Plugin packages with their validation.',
+        'The mcp kind is an explicit opt-in reported on its own.',
   );
   static final _format = ChoiceOption.withDefault(
     'format',

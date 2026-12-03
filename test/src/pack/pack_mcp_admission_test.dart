@@ -165,7 +165,7 @@ void main() {
     });
 
     group('bounded native discovery (story 37)', () {
-      test('a declared Plugin root without a marker hides native files', () {
+      test('a marked Plugin boundary hides native files', () {
         writeFile(
           '.mcp.json',
           jsonEncode(<String, Object?>{
@@ -178,36 +178,23 @@ void main() {
           '.codex/config.toml',
           '[mcp_servers.build]\ncommand = "make"\n',
         );
+        writeFile('.codex/plugin.json', '{}');
 
-        expect(
-          service().discoverNative(sourceRoot, declaredPluginRoots: ['.']),
-          isEmpty,
-        );
-        expect(
-          service().discoverNative(sourceRoot, declaredPluginRoots: ['.codex']),
-          {
-            McpHarness.claude: {'internal'},
-            McpHarness.pi: <String>{},
-            McpHarness.antigravity: <String>{},
-          },
-        );
-        // On a case-insensitive filesystem `.CODEX` is the `.codex`
-        // directory, so a declared root never relies on case.
-        expect(
-          service().discoverNative(sourceRoot, declaredPluginRoots: ['.CODEX']),
-          {
-            McpHarness.claude: {'internal'},
-            McpHarness.pi: <String>{},
-            McpHarness.antigravity: <String>{},
-          },
-        );
+        expect(service().discoverNative(sourceRoot), {
+          McpHarness.claude: {'internal'},
+          McpHarness.pi: <String>{},
+          McpHarness.antigravity: <String>{},
+        });
+
+        writeFile('plugin.json', '{}');
+        expect(service().discoverNative(sourceRoot), isEmpty);
+
         final report = service().admit(
           PackMcpAdmissionRequest(
             declarations: [declaration('internal')],
             targetHarnesses: const [McpHarness.claude],
             sourceRoot: sourceRoot,
             stateRoot: stateRoot,
-            declaredPluginRoots: const ['.'],
           ),
         );
         expect(report.discoveredNames, isEmpty);
