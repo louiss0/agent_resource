@@ -1841,10 +1841,10 @@ interface class PackLifecycleService {
           target: request.target,
           scope: scope,
         ),
-      ]..sort(_compareDiscoveryCandidates);
+      ]..sort(comparePackDiscoveryCandidates);
       final reported = <PackDiscoveryCandidate>[];
       for (final candidate in discovered) {
-        if (!_discoveryIncludes(request, candidate)) continue;
+        if (!packDiscoveryIncludes(request, candidate)) continue;
         reported.add(
           candidate.kind == PackDiscoveryKind.skill
               ? candidate.withAdmission(
@@ -1857,7 +1857,7 @@ interface class PackLifecycleService {
         pack: pack.key,
         source: _sourceJson(pack, workspace.provenance),
         candidates: reported,
-        types: _discoveryTypes(request),
+        types: packDiscoveryTypeNames(request),
       );
     } finally {
       await workspace.close();
@@ -1865,48 +1865,8 @@ interface class PackLifecycleService {
   }
 
   /// The deterministic order of the discovered candidates.
-  int _compareDiscoveryCandidates(
-    PackDiscoveryCandidate left,
-    PackDiscoveryCandidate right,
-  ) {
-    final comparison = left.kind.index.compareTo(right.kind.index);
-    if (comparison != 0) return comparison;
-    return left.id.compareTo(right.id);
-  }
-
   /// Whether the selected kinds include one discovered candidate.
-  bool _discoveryIncludes(
-    PackDiscoveryRequest request,
-    PackDiscoveryCandidate candidate,
-  ) {
-    if (request.types.isEmpty) return true;
-    if (request.types.contains(PackResourceType.agent) &&
-        candidate.kind == PackDiscoveryKind.agent) {
-      return true;
-    }
-    if (request.types.contains(PackResourceType.prompt) &&
-        candidate.promptCandidate) {
-      return true;
-    }
-    if (request.types.contains(PackResourceType.skill) &&
-        candidate.kind == PackDiscoveryKind.skill) {
-      return true;
-    }
-    return false;
-  }
-
   /// The selected kinds of one discovery.
-  List<String> _discoveryTypes(PackDiscoveryRequest request) {
-    final types = request.types.isEmpty
-        ? const <PackResourceType>[
-            PackResourceType.skill,
-            PackResourceType.agent,
-            PackResourceType.prompt,
-          ]
-        : request.types;
-    return [for (final type in types) type.name];
-  }
-
   Future<PackOperationResult> _installOrUpdate(
     PackLifecycleRequest request,
     LifecycleContext context,

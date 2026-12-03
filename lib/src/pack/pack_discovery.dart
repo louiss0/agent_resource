@@ -1,4 +1,6 @@
 import '../plugin/plugin_candidate_discovery.dart';
+import 'pack_models.dart';
+import 'pack_requests.dart';
 import '../prompt/prompt_native_view.dart';
 import '../services/pack_prompt_service.dart';
 import '../services/prompt_inspection_service.dart';
@@ -304,4 +306,49 @@ final class PackDiscoveryReport {
     lines.add('summary: ${candidates.length} candidate(s)');
     return lines.join('\n');
   }
+}
+
+/// The deterministic ordering of discovered candidates: kind first, then
+/// the candidate identifier.
+int comparePackDiscoveryCandidates(
+  PackDiscoveryCandidate left,
+  PackDiscoveryCandidate right,
+) {
+  final comparison = left.kind.index.compareTo(right.kind.index);
+  if (comparison != 0) return comparison;
+  return left.id.compareTo(right.id);
+}
+
+/// Whether the discovery request's type selection includes [candidate].
+bool packDiscoveryIncludes(
+  PackDiscoveryRequest request,
+  PackDiscoveryCandidate candidate,
+) {
+  if (request.types.isEmpty) return true;
+  if (request.types.contains(PackResourceType.agent) &&
+      candidate.kind == PackDiscoveryKind.agent) {
+    return true;
+  }
+  if (request.types.contains(PackResourceType.prompt) &&
+      candidate.promptCandidate) {
+    return true;
+  }
+  if (request.types.contains(PackResourceType.skill) &&
+      candidate.kind == PackDiscoveryKind.skill) {
+    return true;
+  }
+  return false;
+}
+
+/// The wire names of the discovery's type selection, defaulting to every
+/// resource type when the request does not narrow the selection.
+List<String> packDiscoveryTypeNames(PackDiscoveryRequest request) {
+  final types = request.types.isEmpty
+      ? const <PackResourceType>[
+          PackResourceType.skill,
+          PackResourceType.agent,
+          PackResourceType.prompt,
+        ]
+      : request.types;
+  return [for (final type in types) type.name];
 }
