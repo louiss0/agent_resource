@@ -29,6 +29,7 @@ void main() {
       );
       expect(descriptor.mcpFields, <String>{r'$schema', 'mcpServers'});
       expect(descriptor.harnessExclusiveFields, isEmpty);
+      expect(descriptor.harnessExclusiveDirectories, isEmpty);
     });
 
     test('pins the claude package shape', () {
@@ -75,6 +76,11 @@ void main() {
         'engines',
         'dependencies',
       });
+      expect(descriptor.harnessExclusiveDirectories, <String>{
+        'commands',
+        'agents',
+        'hooks',
+      });
     });
 
     test('pins the antigravity package shape', () {
@@ -111,6 +117,10 @@ void main() {
         'logo',
         'suggestedPrompts',
         'disabled',
+      });
+      expect(descriptor.harnessExclusiveDirectories, <String>{
+        'rules',
+        'hooks',
       });
     });
   });
