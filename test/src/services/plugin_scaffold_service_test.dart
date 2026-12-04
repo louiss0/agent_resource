@@ -155,22 +155,34 @@ void main() {
       expect(content['mcp.json'], contains('redacted'));
     });
 
-    test('refuses imports and both as deferred capabilities', () async {
+    test('imports and both run the local import flow', () async {
       for (final decision in ['imports', 'both']) {
         answers
           ..clear()
           ..addAll(<String?>['portable', 'demo-plugin', decision]);
         confirmAnswers
           ..clear()
-          ..add(true);
+          ..addAll(
+            decision == 'imports'
+                ? <bool>[
+                    true, // accept the cwd parent default
+                    false, // no local import source
+                    false, // no optional metadata
+                  ]
+                : <bool>[
+                    true, // accept the cwd parent default
+                    false, // no local import source
+                    false, // no fresh Skill
+                    false, // no fresh MCP server
+                    false, // no optional metadata
+                  ],
+          );
 
-        try {
-          await service.scaffold(const PluginScaffoldRequest());
-          fail('expected a refusal for "$decision"');
-        } on MambaException catch (error) {
-          expect(error.exitCode, 4);
-          expect(error.message, contains('not yet available'));
-        }
+        final outcome = await service.scaffold(const PluginScaffoldRequest());
+
+        expect(outcome.outcome, 'planned');
+        final sources = outcome.data['sources']! as Map<String, Object?>;
+        expect(sources['decision'], decision);
       }
     });
 

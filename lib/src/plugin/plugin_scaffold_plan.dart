@@ -51,13 +51,20 @@ final class PluginScaffoldPlan {
     required this.target,
     required this.package,
     required this.files,
+    this.imports,
   });
 
   /// Builds the plan for [package] published at [destination] for [target].
+  ///
+  /// [imports] is the value-free import observation of the run — admitted
+  /// sources, selection identities, field accounts, approvals, refusals and
+  /// exact local file digests. It folds into the plan identity so a later
+  /// `--apply --plan-id` detects any drift in the reviewed import inputs.
   factory PluginScaffoldPlan.build({
     required String destination,
     required PluginTarget target,
     required PluginEmittedPackage package,
+    Map<String, Object?>? imports,
   }) {
     final files = <PluginScaffoldFileObservation>[
       for (final file in package.files)
@@ -71,6 +78,7 @@ final class PluginScaffoldPlan {
       'destination': destination,
       'target': target.name,
       'files': <Object?>[for (final file in files) file.toJson()],
+      'imports': ?imports,
     };
     final digest = sha256
         .convert(utf8.encode(jsonEncode(_canonicalJson(identity))))
@@ -81,6 +89,7 @@ final class PluginScaffoldPlan {
       target: target,
       package: package,
       files: List<PluginScaffoldFileObservation>.unmodifiable(files),
+      imports: imports,
     );
   }
 
@@ -99,6 +108,10 @@ final class PluginScaffoldPlan {
 
   /// The content observations of every planned file, sorted by path.
   final List<PluginScaffoldFileObservation> files;
+
+  /// The value-free import observation of the run, or null for a pure
+  /// fresh-authoring plan.
+  final Map<String, Object?>? imports;
 
   /// The proposed file contents for `--show-content` display, keyed by
   /// package-relative path.

@@ -66,7 +66,14 @@ final class const PluginPackageEmitter() {
           path: descriptor.mcpFileName,
           bytes: _mcpBytes(descriptor, source.mcpServers),
         ),
+      ..._supportingFiles(source.supportingFiles),
     ]..sort((left, right) => left.path.compareTo(right.path));
+    final seen = <String>{};
+    for (final file in files) {
+      if (!seen.add(file.path)) {
+        throw _invalid('The package path "${file.path}" is emitted twice.');
+      }
+    }
     return PluginEmittedPackage(target: target, files: files);
   }
 
@@ -118,6 +125,23 @@ final class const PluginPackageEmitter() {
           PluginPackageFile(path: 'skills/${skill.name}/$key', bytes: value),
         );
       }
+    }
+    return files;
+  }
+
+  // -------------------------------------------------------------------------
+  // Supporting files
+
+  /// Emits relocated supporting files at their package-relative paths. The
+  /// same path safety rule as Skill files applies; the emitted-path
+  /// uniqueness check in [emit] catches any collision.
+  List<PluginPackageFile> _supportingFiles(
+    List<PluginSupportingFile> supportingFiles,
+  ) {
+    final files = <PluginPackageFile>[];
+    for (final file in supportingFiles) {
+      _requirePath(file.path, 'supporting file path');
+      files.add(PluginPackageFile(path: file.path, bytes: file.bytes));
     }
     return files;
   }
