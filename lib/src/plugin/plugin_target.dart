@@ -9,8 +9,9 @@ enum PluginTarget { portable, claude, antigravity }
 
 /// The per-target package contract: where the manifest and MCP file live,
 /// the canonical `$schema` values, the recognized manifest and MCP
-/// top-level field sets, the harness-exclusive fields scaffold never
-/// emits, and the manifest-name constraint enforced at answer time.
+/// top-level field sets, the harness-exclusive fields and directories
+/// scaffold never emits, and the manifest-name constraint enforced at
+/// answer time.
 final class PluginTargetDescriptor {
   const PluginTargetDescriptor._({
     required this.target,
@@ -21,6 +22,7 @@ final class PluginTargetDescriptor {
     required this.manifestFields,
     required this.mcpFields,
     required this.harnessExclusiveFields,
+    required this.harnessExclusiveDirectories,
     required this.nameRule,
   });
 
@@ -45,6 +47,7 @@ final class PluginTargetDescriptor {
     },
     mcpFields: <String>{r'$schema', 'mcpServers'},
     harnessExclusiveFields: <String>{},
+    harnessExclusiveDirectories: <String>{},
     nameRule:
         '1-64 lowercase ASCII letters, digits, hyphens or periods, '
         'starting and ending alphanumeric, with no "--" or ".."',
@@ -108,6 +111,7 @@ final class PluginTargetDescriptor {
       'engines',
       'dependencies',
     },
+    harnessExclusiveDirectories: <String>{'commands', 'agents', 'hooks'},
     nameRule: 'lowercase kebab-case (^[a-z0-9]+(-[a-z0-9]+)*)',
   );
 
@@ -145,6 +149,7 @@ final class PluginTargetDescriptor {
       'suggestedPrompts',
       'disabled',
     },
+    harnessExclusiveDirectories: <String>{'rules', 'hooks'},
     nameRule:
         'lowercase kebab-case of at most 64 characters '
         '(^[a-z0-9]+(-[a-z0-9]+)*)',
@@ -182,6 +187,10 @@ final class PluginTargetDescriptor {
   /// Harness-exclusive manifest fields scaffold never emits, deferred
   /// capabilities reported as not assessed rather than validated.
   final Set<String> harnessExclusiveFields;
+
+  /// Top-level package directories whose contents are harness-exclusive:
+  /// inventoried and reported as not assessed rather than validated.
+  final Set<String> harnessExclusiveDirectories;
 
   /// The manifest-name constraint stated to the operator, for example when
   /// rejecting an answer at prompt time.
