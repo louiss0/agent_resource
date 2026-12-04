@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:mamba/mamba.dart';
 
 import 'lifecycle.dart' show LifecycleOutputFormat;
@@ -168,16 +166,9 @@ confirmation. JSON output conflicts with the interactive flow.''',
       data: outcome.data,
       diagnostics: outcome.diagnostics,
     );
-    final rendered = switch (format) {
-      LifecycleOutputFormat.json => jsonEncode(<String, Object?>{
-        ...result.envelope(),
-        'data': <String, Object?>{
-          ...result.data,
-          if (outcome.displayContent != null) 'content': outcome.displayContent,
-        },
-      }),
-      LifecycleOutputFormat.text => _renderText(result, outcome),
-    };
+    // --format json is refused above: JSON output conflicts with the
+    // interactive flow, so only the text rendering remains.
+    final rendered = _renderText(result, outcome);
     if (outcome.outcome == 'recovery-required') {
       // An uncertain placement is a recovery-required report, never a
       // success: the rendered report travels on stderr with status 1.

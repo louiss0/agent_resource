@@ -1,4 +1,5 @@
 import 'portable_plugin_package_report.dart';
+import 'portable_plugin_package_validator.dart';
 
 /// The package envelope a scaffold or validation invocation targets.
 ///
@@ -199,14 +200,14 @@ final class PluginTargetDescriptor {
   /// Returns null when [name] satisfies this target's manifest-name
   /// constraint, otherwise a message stating the rule that was violated.
   ///
-  /// The portable grammar mirrors `PortablePluginPackageValidator`; the
-  /// kebab-case grammars follow each harness's documented manifest rules
-  /// (Antigravity pins `^[a-z0-9]+(-[a-z0-9]+)*$` with a 64-character
-  /// bound; Claude documents kebab-case with no length bound).
+  /// The portable grammar is `isPortablePluginManifestName` from
+  /// `PortablePluginPackageValidator`; the kebab-case grammars follow each
+  /// harness's documented manifest rules (Antigravity pins
+  /// `^[a-z0-9]+(-[a-z0-9]+)*$` with a 64-character bound; Claude documents
+  /// kebab-case with no length bound).
   String? nameError(String name) {
     final valid = switch (target) {
-      PluginTarget.portable =>
-        name.length <= 64 && _portableName.hasMatch(name),
+      PluginTarget.portable => isPortablePluginManifestName(name),
       PluginTarget.claude => _kebabName.hasMatch(name),
       PluginTarget.antigravity =>
         name.length <= 64 && _kebabName.hasMatch(name),
@@ -215,8 +216,4 @@ final class PluginTargetDescriptor {
   }
 }
 
-// Mirrors the portable validator's `_pluginName` grammar.
-final _portableName = RegExp(
-  r'^(?!.*(?:--|\.\.))[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$',
-);
 final _kebabName = RegExp(r'^[a-z0-9]+(-[a-z0-9]+)*$');

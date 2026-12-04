@@ -7,14 +7,14 @@ import 'package:mamba/mamba.dart';
 
 import '../installation/resource_catalog.dart';
 import '../lifecycle/lifecycle_context.dart';
-import '../services/acquisition_service.dart';
-import 'remote_contract.dart';
-import 'remote_import_source.dart';
-import 'remote_provider_http.dart';
-import 'remote_provider_profile.dart';
-import 'remote_snapshot_document.dart';
-import 'remote_snapshot_store.dart';
-import 'remote_source_resolver.dart';
+import '../plugin/remote_contract.dart';
+import '../plugin/remote_import_source.dart';
+import '../plugin/remote_provider_http.dart';
+import '../plugin/remote_provider_profile.dart';
+import '../plugin/remote_snapshot_document.dart';
+import '../plugin/remote_snapshot_store.dart';
+import '../plugin/remote_source_resolver.dart';
+import 'acquisition_service.dart';
 
 /// The outcome of one remote review.
 ///

@@ -1,6 +1,6 @@
 import 'package:agent_resource/agent_resource.dart';
 import 'package:agent_resource/src/lifecycle/management_documents.dart';
-import 'package:agent_resource/src/plugin/plugin_publication_service.dart';
+import 'package:agent_resource/src/services/plugin_publication_service.dart';
 import 'package:agent_resource/src/plugin/plugin_target.dart';
 import 'package:agent_resource/src/services/plugin_scaffold_service.dart';
 import 'package:file/file.dart' show FileSystemEntityType;
@@ -16,6 +16,7 @@ void main() {
   late List<String> confirmations;
   late List<String?> answers;
   late List<bool> confirmAnswers;
+  late List<String> reviews;
   late bool terminal;
   late MemoryNoReplaceMove move;
   late MambaExecutor<MambaExecutionResult> executor;
@@ -28,6 +29,7 @@ void main() {
     confirmations = <String>[];
     answers = <String?>[];
     confirmAnswers = <bool>[];
+    reviews = <String>[];
     terminal = true;
     move = MemoryNoReplaceMove(fs);
     executor = createExecutor(
@@ -43,6 +45,7 @@ void main() {
           confirmations.add(summary);
           return confirmAnswers.isEmpty ? false : confirmAnswers.removeAt(0);
         },
+        presentReview: reviews.add,
         publication: PluginPublicationService(
           fileSystem: fs,
           io: LifecycleIO(fs: fs),
@@ -433,6 +436,7 @@ void main() {
       // identity; --yes skips only the final confirmation.
       questions.clear();
       confirmations.clear();
+      reviews.clear();
       scriptMinimalSession();
       final applied = expectSuccess(
         await executor.execute([
@@ -457,12 +461,16 @@ void main() {
         fs.file('/sandbox/project/demo-plugin/plugin.json').existsSync(),
         isTrue,
       );
-      // --yes skipped the publication review but every content gate ran.
+      // --yes skipped the publication confirmation but still disclosed
+      // the review; every content gate ran.
       expect(confirmations, hasLength(3));
       expect(
         confirmations.every((label) => !label.contains('Publish')),
         isTrue,
       );
+      expect(reviews, hasLength(1));
+      expect(reviews.single, contains('Publish the reviewed plugin package?'));
+      expect(reviews.single, contains(planId));
     });
 
     test('a stale --plan-id is refused with the current identity', () async {
@@ -625,13 +633,16 @@ void main() {
         ]),
       );
 
-      // --yes skipped the review confirmation, so the run published
-      // without ever showing the publication review.
+      // --yes skipped the review confirmation but the review itself was
+      // still disclosed before publication.
       expect(result.output, contains('plugin scaffold: published'));
       expect(
         confirmations.every((label) => !label.contains('Publish')),
         isTrue,
       );
+      expect(reviews, hasLength(1));
+      expect(reviews.single, contains('Publish the reviewed plugin package?'));
+      expect(reviews.single, contains('plan: plugin-scaffold-'));
     });
 
     test('an uncertain placement is a recovery-required failure', () async {

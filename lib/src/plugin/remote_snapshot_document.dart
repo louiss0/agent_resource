@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 
+import '../shared/canonical_json.dart';
 import 'remote_contract.dart';
 
 /// The schema version of the remote snapshot document.
@@ -130,7 +131,7 @@ final class RemoteSnapshotDocument {
 
   /// The digest that binds the document.
   String get digest => sha256
-      .convert(utf8.encode(jsonEncode(_canonical(_body()))))
+      .convert(utf8.encode(jsonEncode(canonicalJsonValue(_body()))))
       .toString();
 
   Map<String, Object?> _body() => <String, Object?>{
@@ -360,23 +361,6 @@ void _requireStagedPath(String path) {
       'The remote snapshot contains an unsafe staged path.',
     );
   }
-}
-
-/// Recursively sorts JSON-compatible values so the document digest is
-/// stable across semantically equivalent map insertion orders.
-Object? _canonical(Object? value) {
-  if (value is Map) {
-    final keys = value.keys.toList()
-      ..sort((left, right) => left.toString().compareTo(right.toString()));
-    return <String, Object?>{
-      for (final key in keys)
-        key.toString(): _canonical(value[key]),
-    };
-  }
-  if (value is List) {
-    return <Object?>[for (final entry in value) _canonical(entry)];
-  }
-  return value;
 }
 
 Map<String, Object?> _object(Object? value, String label) {

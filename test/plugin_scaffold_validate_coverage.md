@@ -103,7 +103,7 @@ repository root. Run everything with `dart test`.
 
 2. **Occupancy** — file, empty directory, and link at the destination each
    refuse before placement with the occupant byte-identical afterward.
-   - `test/src/plugin/plugin_publication_service_test.dart`:
+   - `test/src/services/plugin_publication_service_test.dart`:
      `refuses an occupied directory destination before staging`,
      `refuses an existing empty directory destination`,
      `refuses an occupied file destination and leaves it intact`,
@@ -291,13 +291,13 @@ Each named regression:
   `test/src/plugin/plugin_package_emitter_test.dart`:
   `rejects duplicate MCP server names`, `rejects duplicate skill names`.
 - **Case-variant destination collisions** —
-  `test/src/plugin/plugin_publication_service_test.dart`:
+  `test/src/services/plugin_publication_service_test.dart`:
   `refuses a case-variant sibling collision`,
   `refuses case-variant package path collisions`;
   `test/src/services/plugin_scaffold_apply_test.dart`:
   `a case-variant sibling refuses publication`.
 - **Symlinked destinations** —
-  `test/src/plugin/plugin_publication_service_test.dart`:
+  `test/src/services/plugin_publication_service_test.dart`:
   `refuses a linked destination and leaves the link untouched`,
   `refuses a destination beneath a linked ancestor`;
   `test/src/plugin/no_replace_directory_move_test.dart`:
@@ -352,7 +352,7 @@ Each named regression:
   link`, `the contained walk never traverses a link`, `the contained walk
   never starts through a linked ancestor`.
 - **Cross-filesystem publication refusal** —
-  `test/src/plugin/plugin_publication_service_test.dart`:
+  `test/src/services/plugin_publication_service_test.dart`:
   `a cross-filesystem move refusal cleans staging and copies nothing`
   (also `an unsupported platform refusal cleans staging` for the sibling
   refusal path); the move itself is covered by

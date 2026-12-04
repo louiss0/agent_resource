@@ -1,5 +1,5 @@
 import 'package:agent_resource/src/lifecycle/management_documents.dart';
-import 'package:agent_resource/src/plugin/plugin_publication_service.dart';
+import 'package:agent_resource/src/services/plugin_publication_service.dart';
 import 'package:agent_resource/src/plugin/plugin_target.dart';
 import 'package:agent_resource/src/services/plugin_scaffold_service.dart';
 import 'package:file/memory.dart';
@@ -13,6 +13,7 @@ void main() {
   late List<String?> answers;
   late List<String> confirmations;
   late List<bool> confirmAnswers;
+  late List<String> reviews;
   late MemoryNoReplaceMove move;
   late PluginScaffoldService service;
 
@@ -23,6 +24,7 @@ void main() {
     answers = <String?>[];
     confirmations = <String>[];
     confirmAnswers = <bool>[];
+    reviews = <String>[];
     move = MemoryNoReplaceMove(fs);
     service = PluginScaffoldService(
       fileSystem: fs,
@@ -32,6 +34,7 @@ void main() {
         confirmations.add(summary);
         return confirmAnswers.isEmpty ? false : confirmAnswers.removeAt(0);
       },
+      presentReview: reviews.add,
       publication: PluginPublicationService(
         fileSystem: fs,
         io: LifecycleIO(fs: fs),
@@ -320,9 +323,17 @@ void main() {
 
       expect(outcome.outcome, 'published');
       // Every content gate was still asked; only the final confirmation
-      // was skipped.
+      // was skipped — the review itself was still disclosed.
       expect(confirmations, hasLength(3));
       expect(publicationOffer(), isNull);
+      expect(reviews, hasLength(1));
+      expect(
+        reviews.single,
+        allOf(
+          contains('Publish the reviewed plugin package?'),
+          contains(outcome.plan.planId),
+        ),
+      );
     });
 
     test('--dry-run prints the plan without review', () async {

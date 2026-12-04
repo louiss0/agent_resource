@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:agent_resource/src/lifecycle/lifecycle_context.dart';
 import 'package:agent_resource/src/plugin/plugin_target.dart';
-import 'package:agent_resource/src/plugin/remote_import_acquisition_service.dart';
+import 'package:agent_resource/src/services/remote_import_acquisition_service.dart';
 import 'package:agent_resource/src/plugin/remote_provider_http.dart';
 import 'package:agent_resource/src/plugin/remote_snapshot_document.dart';
 import 'package:agent_resource/src/plugin/remote_snapshot_store.dart';
