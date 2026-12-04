@@ -85,13 +85,22 @@ and MCP, and hooks remain deferred capabilities: they are explained in the
 plan report, never offered.
 
 Planning is the default and writes nothing: no destination, staging,
-management state, plan store, backup or log. --dry-run prints the plan
-without review. --show-content includes the exact proposed bytes with
-credential-bearing values redacted.
+management state, plan store, backup or log. Every non-dry-run invocation
+reviews the plan — a value-free summary of the destination, target, plan
+identity, file observations, components, import accounts and remote
+snapshots — and offers publication confirmation; declining keeps the
+plan. --dry-run prints the plan without review. --show-content includes
+the exact proposed bytes with credential-bearing values redacted.
 
 --apply publishes a reviewed plan and requires --plan-id; either flag alone
-is a usage error. --yes skips only the final publication confirmation. JSON
-output conflicts with the interactive flow.''',
+is a usage error. The apply invocation replans through the same guided
+flow, compares the supplied identity with the recomputed plan — a stale
+token is refused with the current identity, never repaired — then
+revalidates the staged package against the target shape before reaching
+publication. Publication itself arrives with a later update, so a fully
+reviewed apply currently refuses at the publication boundary. --yes skips
+only the final publication confirmation. JSON output conflicts with the
+interactive flow.''',
       );
 
   final PluginScaffoldService _service;
@@ -122,15 +131,6 @@ output conflicts with the interactive flow.''',
         exitCode: 4,
       );
     }
-    if (apply) {
-      // Publication arrives with the apply workflow; until then the paired
-      // invocation is a usage refusal rather than a simulated success.
-      throw MambaException(
-        'plugin scaffold --apply is not yet available: publication is '
-        'implemented by a later update.',
-        exitCode: 4,
-      );
-    }
     final terminal = _hasTerminal?.call() ?? _service.hasTerminal;
     if (!terminal) {
       throw MambaException(
@@ -146,6 +146,9 @@ output conflicts with the interactive flow.''',
         parent: valueOf(_parentOption),
         dryRun: valueOf(_dryRunFlag),
         showContent: valueOf(_showContentFlag),
+        apply: apply,
+        planId: planId,
+        yes: valueOf(_yesFlag),
       ),
     );
     final result = LifecycleResult(

@@ -7,6 +7,7 @@ import 'package:test/test.dart';
 void main() {
   late MemoryFileSystem fs;
   late List<String?> answers;
+  late List<String> confirmations;
   late List<bool> confirmAnswers;
   late PluginScaffoldService service;
 
@@ -15,13 +16,16 @@ void main() {
     fs.directory('/sandbox/project').createSync(recursive: true);
     fs.currentDirectory = '/sandbox/project';
     answers = <String?>[];
+    confirmations = <String>[];
     confirmAnswers = <bool>[];
     service = PluginScaffoldService(
       fileSystem: fs,
       terminal: () => true,
       ask: (label) async => answers.isEmpty ? null : answers.removeAt(0),
-      confirm: (summary) async =>
-          confirmAnswers.isEmpty ? false : confirmAnswers.removeAt(0),
+      confirm: (summary) async {
+        confirmations.add(summary);
+        return confirmAnswers.isEmpty ? false : confirmAnswers.removeAt(0);
+      },
     );
   });
 
@@ -32,16 +36,75 @@ void main() {
     String parent = '/sandbox/project',
     bool dryRun = false,
     bool showContent = false,
+    bool apply = false,
+    String? planId,
+    bool yes = false,
+    bool publish = false,
   }) {
     answers.add('fresh');
-    confirmAnswers.addAll(<bool>[false, false, false]);
+    // Three opt-in gates declined, then the publication offer answered
+    // with [publish].
+    confirmAnswers.addAll(<bool>[false, false, false, publish]);
     return PluginScaffoldRequest(
       target: target,
       name: name,
       parent: parent,
       dryRun: dryRun,
       showContent: showContent,
+      apply: apply,
+      planId: planId,
+      yes: yes,
     );
+  }
+
+  /// An admitted local Skill import fixture and its scripted session.
+  ///
+  /// `/sandbox/imported/greeter` is a valid portable Skill; the session
+  /// selects it through the `imports` component decision.
+  void scriptSkillImport() {
+    fs.directory('/sandbox/imported/greeter').createSync(recursive: true);
+    fs
+        .file('/sandbox/imported/greeter/SKILL.md')
+        .writeAsStringSync(
+          '---\nname: greeter\ndescription: A greeting skill.\n---\n# Greeter\n',
+        );
+  }
+
+  PluginScaffoldRequest importRequest({
+    bool apply = false,
+    String? planId,
+    bool yes = false,
+    bool publish = false,
+  }) {
+    answers.addAll(<String?>[
+      'imports', // component decision
+      'skill', // import source kind
+      '/sandbox/imported', // source path
+      'skill:src1:greeter', // selected Skill identity
+    ]);
+    confirmAnswers.addAll(<bool>[
+      true, // add a local import source
+      true, // import the inventoried Skill
+      false, // no more import sources
+      false, // no optional metadata
+      publish, // publication offer
+    ]);
+    return PluginScaffoldRequest(
+      target: PluginTarget.portable,
+      name: 'demo-plugin',
+      parent: '/sandbox/project',
+      apply: apply,
+      planId: planId,
+      yes: yes,
+    );
+  }
+
+  /// The publication-offer confirmation, when one was asked.
+  String? publicationOffer() {
+    for (final confirmation in confirmations) {
+      if (confirmation.contains('Publish')) return confirmation;
+    }
+    return null;
   }
 
   group('PluginScaffoldService', () {
@@ -207,5 +270,237 @@ void main() {
         expect(error.message, contains('/sandbox/missing'));
       }
     });
+
+    test('review offers publication; declining keeps the plan', () async {
+      final outcome = await service.scaffold(minimalRequest());
+
+      expect(outcome.outcome, 'planned');
+      expect(outcome.data['reviewed'], isTrue);
+      expect(outcome.data['publication'], 'declined');
+      final offer = publicationOffer();
+      expect(offer, isNotNull);
+      expect(offer, contains('Publish'));
+      expect(offer, contains('demo-plugin'));
+      expect(offer, contains(outcome.plan.planId));
+      expect(offer, contains('/sandbox/project/demo-plugin'));
+      // Value-free: the review never carries file content.
+      expect(offer, isNot(contains('plugin.schema.json')));
+    });
+
+    test('confirming publication reaches the boundary refusal', () async {
+      try {
+        await service.scaffold(minimalRequest(publish: true));
+        fail('expected the publication boundary refusal');
+      } on MambaException catch (error) {
+        expect(error.exitCode, 4);
+        expect(error.message, contains('not yet available'));
+      }
+      expect(publicationOffer(), isNotNull);
+    });
+
+    test('--yes skips only the publication confirmation', () async {
+      try {
+        await service.scaffold(minimalRequest(yes: true));
+        fail('expected the publication boundary refusal');
+      } on MambaException catch (error) {
+        expect(error.exitCode, 4);
+        expect(error.message, contains('not yet available'));
+      }
+      // Every content gate was still asked; only the final confirmation
+      // was skipped.
+      expect(confirmations, hasLength(3));
+      expect(publicationOffer(), isNull);
+    });
+
+    test('--dry-run prints the plan without review', () async {
+      final outcome = await service.scaffold(minimalRequest(dryRun: true));
+
+      expect(outcome.outcome, 'planned');
+      expect(outcome.data['dryRun'], isTrue);
+      expect(outcome.data['reviewed'], isFalse);
+      expect(outcome.data.containsKey('publication'), isFalse);
+      // Only the three opt-in gates were confirmed; no review offer.
+      expect(confirmations, hasLength(3));
+      expect(publicationOffer(), isNull);
+    });
+
+    test('--apply without --plan-id is refused before any question', () async {
+      try {
+        await service.scaffold(minimalRequest(apply: true, yes: true));
+        fail('expected a pairing refusal');
+      } on MambaException catch (error) {
+        expect(error.exitCode, 4);
+        expect(error.message, contains('--plan-id'));
+      }
+      // The pairing is checked up front: nothing was asked.
+      expect(confirmations, isEmpty);
+    });
+
+    test(
+      'a stale --plan-id replans and reports the current identity',
+      () async {
+        final reviewed = await service.scaffold(minimalRequest());
+        final planId = reviewed.plan.planId;
+        confirmations.clear();
+
+        try {
+          await service.scaffold(
+            minimalRequest(
+              apply: true,
+              planId: 'plugin-scaffold-${'0' * 64}',
+              yes: true,
+            ),
+          );
+          fail('expected a stale plan refusal');
+        } on MambaException catch (error) {
+          expect(error.exitCode, 4);
+          expect(error.message, contains('stale'));
+          expect(error.message, contains(planId));
+          // The publication offer is never reached for a stale plan.
+          expect(publicationOffer(), isNull);
+        }
+      },
+    );
+
+    test('a current --plan-id reaches the publication boundary', () async {
+      final reviewed = await service.scaffold(minimalRequest());
+
+      try {
+        await service.scaffold(
+          minimalRequest(apply: true, planId: reviewed.plan.planId, yes: true),
+        );
+        fail('expected the publication boundary refusal');
+      } on MambaException catch (error) {
+        expect(error.exitCode, 4);
+        expect(error.message, contains('not yet available'));
+      }
+    });
+
+    test('declining the apply confirmation cancels with status 7', () async {
+      final reviewed = await service.scaffold(minimalRequest());
+
+      try {
+        await service.scaffold(
+          minimalRequest(
+            apply: true,
+            planId: reviewed.plan.planId,
+            publish: false,
+          ),
+        );
+        fail('expected a cancellation');
+      } on MambaException catch (error) {
+        expect(error.exitCode, 7);
+        expect(error.message, contains('cancelled'));
+      }
+    });
+
+    test(
+      'a changed import file refuses apply as drift and reports the new id',
+      () async {
+        scriptSkillImport();
+        final reviewed = await service.scaffold(importRequest());
+        final planId = reviewed.plan.planId;
+        confirmations.clear();
+
+        fs
+            .file('/sandbox/imported/greeter/SKILL.md')
+            .writeAsStringSync(
+              '---\nname: greeter\ndescription: A changed skill.\n---\n# Greeter\n',
+            );
+
+        try {
+          await service.scaffold(
+            importRequest(apply: true, planId: planId, yes: true),
+          );
+          fail('expected a drift refusal');
+        } on MambaException catch (error) {
+          expect(error.exitCode, 4);
+          expect(error.message, contains('stale'));
+          final current = RegExp(r'plugin-scaffold-[0-9a-f]{64}')
+              .firstMatch(error.message)
+              ?.group(0);
+          expect(current, isNotNull);
+          expect(current, isNot(equals(planId)));
+        }
+      },
+    );
+
+    test('a differing destination refuses apply as drift', () async {
+      final reviewed = await service.scaffold(minimalRequest());
+      fs.directory('/sandbox/other').createSync(recursive: true);
+
+      try {
+        await service.scaffold(
+          minimalRequest(
+            parent: '/sandbox/other',
+            apply: true,
+            planId: reviewed.plan.planId,
+            yes: true,
+          ),
+        );
+        fail('expected a drift refusal');
+      } on MambaException catch (error) {
+        expect(error.exitCode, 4);
+        expect(error.message, contains('stale'));
+      }
+    });
+
+    test('unrelated filesystem drift does not invalidate the plan', () async {
+      scriptSkillImport();
+      final reviewed = await service.scaffold(importRequest());
+
+      // Files outside the reviewed boundary are never observed.
+      fs.directory('/sandbox/unrelated').createSync(recursive: true);
+      fs.file('/sandbox/unrelated/junk.txt').writeAsStringSync('noise');
+      fs.file('/sandbox/project/notes.txt').writeAsStringSync('noise');
+
+      try {
+        await service.scaffold(
+          importRequest(apply: true, planId: reviewed.plan.planId, yes: true),
+        );
+        fail('expected the publication boundary refusal');
+      } on MambaException catch (error) {
+        // The replan reproduced the reviewed identity, so the run
+        // passed the drift check and stopped at the publication
+        // boundary instead of a stale-plan refusal.
+        expect(error.exitCode, 4);
+        expect(error.message, contains('not yet available'));
+      }
+    });
+
+    test(
+      'a staged package failing target validation refuses before publication',
+      () async {
+        // A Skill whose SKILL.md has no frontmatter fails the portable
+        // package validation the staged revalidation runs.
+        answers.addAll(<String?>['fresh', 'badskill', 'no frontmatter here']);
+        confirmAnswers.addAll(<bool>[
+          true, // add a Skill
+          false, // no more files in the Skill
+          false, // no more Skills
+          false, // no MCP server
+          false, // no optional metadata
+        ]);
+
+        try {
+          await service.scaffold(
+            const PluginScaffoldRequest(
+              target: PluginTarget.portable,
+              name: 'demo-plugin',
+              parent: '/sandbox/project',
+              yes: true,
+            ),
+          );
+          fail('expected a staged revalidation refusal');
+        } on MambaException catch (error) {
+          expect(error.exitCode, 2);
+          expect(error.message, contains('validation'));
+        }
+        expect(
+          fs.directory('/sandbox/project/demo-plugin').existsSync(),
+          isFalse,
+        );
+      },
+    );
   });
 }

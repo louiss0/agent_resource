@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
@@ -11,8 +12,11 @@ import '../plugin/plugin_import_mapping.dart';
 import '../plugin/plugin_import_model.dart';
 import '../plugin/plugin_package_emitter.dart';
 import '../plugin/plugin_package_source.dart';
+import '../plugin/plugin_package_validator.dart';
 import '../plugin/plugin_scaffold_plan.dart';
 import '../plugin/plugin_target.dart';
+import '../plugin/remote_snapshot_document.dart';
+import '../skill_validation.dart';
 import 'guided_authoring_service.dart';
 
 /// The component sources the scaffold component-decision question offers.
@@ -31,6 +35,9 @@ final class PluginScaffoldRequest {
     this.parent,
     this.dryRun = false,
     this.showContent = false,
+    this.apply = false,
+    this.planId,
+    this.yes = false,
   });
 
   /// The pre-answered package target.
@@ -47,6 +54,18 @@ final class PluginScaffoldRequest {
 
   /// Whether the proposed file contents are disclosed.
   final bool showContent;
+
+  /// Whether the reviewed plan is applied. Requires [planId]; the command
+  /// enforces the pairing before the service runs.
+  final bool apply;
+
+  /// The reviewed plan identity the caller expects. A stale identity is
+  /// refused after replanning, never repaired.
+  final String? planId;
+
+  /// Whether the final publication confirmation is skipped. It never
+  /// substitutes for any content decision.
+  final bool yes;
 }
 
 /// The result of one `plugin scaffold` planning run.
@@ -135,11 +154,27 @@ interface class PluginScaffoldService {
   GuidedConfirmationRequest? get confirmation => _confirm;
 
   /// Runs the guided scaffold flow and returns the read-only plan.
+  ///
+  /// A dry run stops at the plan: it never reviews and never confirms.
+  /// Every other run reviews the plan — the value-free review summary is
+  /// offered for publication confirmation unless [PluginScaffoldRequest.yes]
+  /// skips that final question. An `apply` run first replans and compares
+  /// the supplied [PluginScaffoldRequest.planId] with the recomputed
+  /// identity; a stale token is refused with the current identity, never
+  /// repaired. A confirmed run revalidates the whole staged package against
+  /// the selected target's shape and then reaches the publication boundary,
+  /// which refuses until the verified no-replace primitive lands.
   Future<PluginScaffoldOutcome> scaffold(PluginScaffoldRequest request) async {
     if (!hasTerminal) {
       throw MambaException(
         'plugin scaffold requires a usable terminal; there is no '
         'noninteractive content mode.',
+        exitCode: 4,
+      );
+    }
+    if (request.apply && request.planId == null) {
+      throw MambaException(
+        '--apply requires the reviewed --plan-id.',
         exitCode: 4,
       );
     }
@@ -155,8 +190,206 @@ interface class PluginScaffoldService {
       target: target,
       package: package,
       imports: collected.importObservation,
+      remoteSnapshots: collected.remoteSnapshots,
     );
-    return _outcome(request, plan, collected, descriptor);
+    if (request.dryRun) {
+      return _outcome(request, plan, collected, descriptor);
+    }
+
+    // Review binding (spec section 5): approval binds the observations.
+    // The plan identity is recomputed from the replanned observations and
+    // the planned bytes, so a supplied token that no longer matches is
+    // stale — the current identity is reported, never repaired.
+    if (request.apply && request.planId != plan.planId) {
+      throw MambaException(
+        'The supplied plan ID is stale; the current plan is ${plan.planId}. '
+        'Review the current plan and apply it with '
+        '--plan-id ${plan.planId}.',
+        exitCode: 4,
+      );
+    }
+
+    final confirmed =
+        request.yes || await _confirmPublication(plan, collected, descriptor);
+    if (!confirmed) {
+      if (request.apply) {
+        throw MambaException(
+          'The publication was cancelled; no output was written. The '
+          'reviewed plan ${plan.planId} remains valid for a later '
+          '--apply --plan-id.',
+          exitCode: 7,
+        );
+      }
+      return _outcome(
+        request,
+        plan,
+        collected,
+        descriptor,
+        publication: 'declined',
+      );
+    }
+
+    await _revalidateStagedPackage(plan);
+    throw MambaException(
+      'plugin scaffold publication is not yet available: the verified '
+      'no-replace publication primitive arrives with a later update. The '
+      'reviewed plan ${plan.planId} was revalidated but nothing was '
+      'written.',
+      exitCode: 4,
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Review and staged revalidation (spec section 5)
+
+  /// Asks the final publication confirmation.
+  ///
+  /// The review summary is value-free: destination, target, plan identity,
+  /// file observations, component names, import accounts and remote
+  /// snapshot pins — never file content, credentials, environment values
+  /// or signed locators.
+  Future<bool> _confirmPublication(
+    PluginScaffoldPlan plan,
+    _CollectedComponents collected,
+    PluginTargetDescriptor descriptor,
+  ) async {
+    final confirm = _confirm;
+    if (confirm == null) {
+      throw MambaException(
+        'plugin scaffold needs a usable terminal to confirm publication.',
+        exitCode: 4,
+      );
+    }
+    return confirm(_reviewSummary(plan, collected, descriptor));
+  }
+
+  /// The value-free review summary shown before the publication
+  /// confirmation.
+  String _reviewSummary(
+    PluginScaffoldPlan plan,
+    _CollectedComponents collected,
+    PluginTargetDescriptor descriptor,
+  ) {
+    final source = collected.source;
+    final report = collected.importReport;
+    final lines = <String>[
+      'Publish the reviewed plugin package?',
+      '  target: ${plan.target.name}',
+      '  destination: ${plan.destination}',
+      '  plan: ${plan.planId}',
+      '  manifest: ${descriptor.manifestPath}',
+      '  files: ${plan.files.length}',
+      for (final file in plan.files)
+        '    ${file.path} (${file.byteLength} bytes, sha256 ${file.sha256})',
+      '  skills: '
+          '${source.skills.isEmpty ? 'none' : source.skills.map((PluginSkill skill) => skill.name).join(', ')}',
+      '  mcpServers: '
+          '${source.mcpServers.isEmpty ? 'none' : source.mcpServers.map((PluginMcpServer server) => server.name).join(', ')}',
+      '  sources: ${collected.decision.name}',
+    ];
+    if (report != null) {
+      final approvals = report.components.fold<int>(
+        0,
+        (count, component) => count + component.approvals.length,
+      );
+      final refusals = report.components.fold<int>(
+        0,
+        (count, component) => count + component.refusals.length,
+      );
+      lines.add(
+        '  imports: ${report.components.length} components, '
+        '$approvals approvals, $refusals refusals, '
+        '${report.unsupported.length} unsupported',
+      );
+    }
+    for (final snapshot in plan.remote) {
+      lines.add(
+        '  remote snapshot: ${snapshot.snapshotId} '
+        '(manifest ${snapshot.digest})',
+      );
+    }
+    return lines.join('\n');
+  }
+
+  /// Revalidates the whole planned package against the selected target's
+  /// shape before publication.
+  ///
+  /// The planned bytes are staged into a private temporary directory —
+  /// never near the destination — and the staged tree is checked by the
+  /// same [PluginPackageValidator] `plugin validate` uses, plus an exact
+  /// content check against the plan's file observations. Validation never
+  /// executes package content and makes no compatibility claim. The
+  /// staging directory is always removed; a cleanup failure is reported.
+  Future<void> _revalidateStagedPackage(PluginScaffoldPlan plan) async {
+    final staging = await _fileSystem.systemTempDirectory.createTemp(
+      'plugin-scaffold-',
+    );
+    var cleanupFailure = false;
+    try {
+      for (final file in plan.package.files) {
+        final target = _fileSystem.file(
+          _fileSystem.path.joinAll(<String>[
+            staging.path,
+            ...file.path.split('/'),
+          ]),
+        );
+        await target.parent.create(recursive: true);
+        await target.writeAsBytes(file.bytes, flush: true);
+      }
+      // The staged bytes must be exactly the reviewed bytes.
+      for (final observation in plan.files) {
+        final staged = _fileSystem.file(
+          _fileSystem.path.joinAll(<String>[
+            staging.path,
+            ...observation.path.split('/'),
+          ]),
+        );
+        final List<int> bytes;
+        try {
+          bytes = await staged.readAsBytes();
+        } on FileSystemException {
+          throw MambaException(
+            'The staged package is missing the reviewed file '
+            '${observation.path}.',
+            exitCode: 1,
+          );
+        }
+        if (bytes.length != observation.byteLength ||
+            sha256.convert(bytes).toString() != observation.sha256) {
+          throw MambaException(
+            'The staged package does not match the reviewed plan '
+            '${plan.planId}.',
+            exitCode: 1,
+          );
+        }
+      }
+      final report = PluginPackageValidator(fileSystem: _fileSystem)
+          .validate(staging.path, plan.target);
+      final errors = <ValidationDiagnostic>[
+        for (final diagnostic in report.diagnostics)
+          if (diagnostic.severity == DiagnosticSeverity.error) diagnostic,
+      ];
+      if (errors.isNotEmpty) {
+        throw MambaException(
+          'The staged package fails ${plan.target.name} package '
+          'validation: ${errors.map((diagnostic) => diagnostic.code).join(', ')}.',
+          exitCode: 2,
+        );
+      }
+    } finally {
+      try {
+        await staging.delete(recursive: true);
+      } on Object {
+        cleanupFailure = true;
+      }
+    }
+    if (cleanupFailure) {
+      throw MambaException(
+        'The private staging cleanup failed; the staging directory may '
+        'remain under the temporary directory.',
+        exitCode: 1,
+      );
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -281,16 +514,14 @@ interface class PluginScaffoldService {
           decision: decision,
           importReport: imports.report,
           importObservations: imports.observations,
+          remoteSnapshots: imports.remoteSnapshots,
         );
       case PluginComponentDecision.both:
         final imports = await _collectImports(descriptor);
         final freshSkills = await _collectSkills();
         final freshServers = await _collectMcpServers(descriptor);
         final merged = mergePluginComponents(
-          PluginImportMergeInput(
-            skills: freshSkills,
-            mcpServers: freshServers,
-          ),
+          PluginImportMergeInput(skills: freshSkills, mcpServers: freshServers),
           <PluginImportMergeInput>[imports.merge],
         );
         return _CollectedComponents(
@@ -303,6 +534,7 @@ interface class PluginScaffoldService {
           decision: decision,
           importReport: imports.report,
           importObservations: imports.observations,
+          remoteSnapshots: imports.remoteSnapshots,
         );
     }
   }
@@ -334,9 +566,8 @@ interface class PluginScaffoldService {
         PluginImportSourceForm.packDirectory => 'pack directory',
         PluginImportSourceForm.mcpFile => 'MCP file',
       };
-      final rawPath = (await _question(
-        'Path to the $formLabel import source:',
-      )).trim();
+      final rawPath = (await _question('Path to the $formLabel import source:'))
+          .trim();
       if (rawPath.isEmpty) {
         throw MambaException(
           'The import source path must not be blank.',
@@ -350,16 +581,19 @@ interface class PluginScaffoldService {
       final source = PluginImportSource(
         id: 'src$index',
         form: form,
-        path: _fileSystem.path.normalize(
-          _fileSystem.path.absolute(rawPath),
-        ),
+        path: _fileSystem.path.normalize(_fileSystem.path.absolute(rawPath)),
         profile: profile,
       );
       final inventory = await engine.inventory(source);
       sources.add(source);
       unsupported.addAll(inventory.unsupported);
-      await _selectInventorySkills(inventory, source, skills, components,
-          observations);
+      await _selectInventorySkills(
+        inventory,
+        source,
+        skills,
+        components,
+        observations,
+      );
       await _selectInventoryMcp(
         inventory,
         source,
@@ -382,6 +616,9 @@ interface class PluginScaffoldService {
         unsupported: unsupported,
       ),
       observations: observations,
+      // Remote sources contribute their reviewed snapshot manifests here
+      // once the remote import flow is wired.
+      remoteSnapshots: const <RemoteSnapshotDocument>[],
     );
   }
 
@@ -853,8 +1090,9 @@ interface class PluginScaffoldService {
     PluginScaffoldRequest request,
     PluginScaffoldPlan plan,
     _CollectedComponents collected,
-    PluginTargetDescriptor descriptor,
-  ) {
+    PluginTargetDescriptor descriptor, {
+    String? publication,
+  }) {
     final source = collected.source;
     final report = collected.importReport;
     final deferred = _deferredNotes(descriptor);
@@ -869,6 +1107,7 @@ interface class PluginScaffoldService {
         'destination': plan.destination,
         'planId': plan.planId,
         'dryRun': request.dryRun,
+        'reviewed': !request.dryRun,
         'writes': false,
         'manifest': descriptor.manifestPath,
         if (source.mcpServers.isNotEmpty) 'mcpFile': descriptor.mcpFileName,
@@ -880,11 +1119,13 @@ interface class PluginScaffoldService {
         },
         'sources': <String, Object?>{
           'decision': collected.decision.name,
-          'imports': report == null
-              ? const <Object?>[]
-              : report.toJson(),
+          'imports': report == null ? const <Object?>[] : report.toJson(),
         },
         'files': <Object?>[for (final file in plan.files) file.toJson()],
+        'remoteSnapshots': <Object?>[
+          for (final snapshot in plan.remote) snapshot.toJson(),
+        ],
+        'publication': ?publication,
         'review': <String>[
           'target: ${plan.target.name}',
           'destination: ${plan.destination}',
@@ -935,6 +1176,7 @@ final class _CollectedComponents {
     required this.decision,
     this.importReport,
     this.importObservations = const <PluginImportFileObservation>[],
+    this.remoteSnapshots = const <RemoteSnapshotDocument>[],
   });
 
   /// The authored core handed to the emitter.
@@ -948,6 +1190,10 @@ final class _CollectedComponents {
 
   /// The exact local file observations of every admitted source.
   final List<PluginImportFileObservation> importObservations;
+
+  /// The reviewed remote snapshot manifests the run consumed. The remote
+  /// import flow populates this; a local-only run carries none.
+  final List<RemoteSnapshotDocument> remoteSnapshots;
 
   /// The value-free observation folded into the plan identity.
   Map<String, Object?>? get importObservation {
@@ -968,6 +1214,7 @@ final class _ImportCollection {
     required this.merge,
     required this.report,
     required this.observations,
+    required this.remoteSnapshots,
   });
 
   /// The merged import components for [mergePluginComponents].
@@ -978,6 +1225,11 @@ final class _ImportCollection {
 
   /// The exact local file observations of every admitted source.
   final List<PluginImportFileObservation> observations;
+
+  /// The reviewed remote snapshot manifests admitted by the run. The
+  /// remote import flow (#202) populates this; local sources contribute
+  /// none.
+  final List<RemoteSnapshotDocument> remoteSnapshots;
 }
 
 /// Whether the session of the process has a usable terminal.
