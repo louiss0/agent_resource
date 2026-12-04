@@ -800,6 +800,154 @@ void main() {
         }
       },
     );
+
+    test('measures the downloaded bytes and digest of a direct file', () async {
+      final bytes = utf8.encode('direct payload');
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) {
+        request.response
+          ..add(bytes)
+          ..close();
+      });
+      final workspace = await AcquisitionService().acquire(
+        request('http://127.0.0.1:${server.port}/payload.bin'),
+      );
+      addTearDown(workspace.close);
+      expect(workspace.provenance.downloadBytes, bytes.length);
+      expect(
+        workspace.provenance.downloadDigest,
+        sha256.convert(bytes).toString(),
+      );
+    });
+
+    test('honors the archive hint over the resolved file name', () async {
+      final bytes = ZipEncoder().encode(
+        Archive()..add(ArchiveFile.string('package/review.txt', 'hinted')),
+      );
+      // The operator-visible name carries the format (.zip) while the
+      // resolved delivery path is extensionless, as signed artifact URLs
+      // are: the hint must still pick the archive decoder.
+      final target = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => target.close(force: true));
+      target.listen((request) {
+        request.response
+          ..add(bytes)
+          ..close();
+      });
+      final origin = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => origin.close(force: true));
+      origin.listen((request) {
+        request.response.redirect(
+          Uri.parse('http://127.0.0.1:${target.port}/dl/signed'),
+          status: HttpStatus.found,
+        );
+      });
+      final locator = 'http://127.0.0.1:${origin.port}/kit.zip';
+      final extracted = await AcquisitionService().acquire(
+        AcquisitionRequest(
+          locator: locator,
+          cwd: sandbox.path,
+          resourceType: CatalogResourceType.skill,
+          archive: true,
+          deadline: acquisitionDeadline,
+        ),
+      );
+      addTearDown(extracted.close);
+      expect(extracted.provenance.kind, AcquisitionLocatorKind.archive);
+      expect(
+        File(
+          p.join(extracted.selectedRoot, 'package', 'review.txt'),
+        ).readAsStringSync(),
+        'hinted',
+      );
+
+      // The inverse hint stages the same bytes as one direct file even
+      // though the locator name looks like an archive.
+      final direct = await AcquisitionService().acquire(
+        AcquisitionRequest(
+          locator: locator,
+          cwd: sandbox.path,
+          resourceType: CatalogResourceType.skill,
+          archive: false,
+          deadline: acquisitionDeadline,
+        ),
+      );
+      addTearDown(direct.close);
+      expect(direct.provenance.directFile, isTrue);
+      expect(direct.selectedFile, isNotNull);
+    });
+
+    test('refuses a redirect outside the allowed delivery hosts', () async {
+      final target = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => target.close(force: true));
+      target.listen((request) {
+        request.response
+          ..add(utf8.encode('payload'))
+          ..close();
+      });
+      final origin = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => origin.close(force: true));
+      origin.listen((request) {
+        request.response.redirect(
+          Uri.parse('http://127.0.0.1:${target.port}/payload.bin'),
+          status: HttpStatus.found,
+        );
+      });
+      final locator = 'http://127.0.0.1:${origin.port}/start';
+      AcquisitionRequest bounded({required Set<String> hosts}) =>
+          AcquisitionRequest(
+            locator: locator,
+            cwd: sandbox.path,
+            resourceType: CatalogResourceType.skill,
+            allowedRedirectHosts: hosts,
+            deadline: acquisitionDeadline,
+          );
+
+      // An allowlist that does not name the redirect target refuses it.
+      await expectLater(
+        AcquisitionService().acquire(
+          bounded(hosts: const {'delivery.example.com'}),
+        ),
+        throwsA(
+          isA<MambaException>().having(
+            (error) => error.message,
+            'message',
+            contains('delivery hosts'),
+          ),
+        ),
+      );
+      // The same redirect succeeds when the delivery host is allowed.
+      final workspace = await AcquisitionService().acquire(
+        bounded(hosts: const {'127.0.0.1'}),
+      );
+      addTearDown(workspace.close);
+      expect(workspace.provenance.downloadBytes, 'payload'.length);
+    });
+
+    test('peels an annotated tag to its commit during fetch', () async {
+      final fixture = await _GitFixture.create(sandbox);
+      File(p.join(fixture.repository.path, 'SKILL.md'))
+          .writeAsStringSync('---\nname: review\ndescription: Fixture.\n---\n');
+      fixture
+        ..run(<String>['add', 'SKILL.md'])
+        ..run(<String>['commit', '-m', 'fixture'])
+        ..run(<String>['tag', '-a', 'v1', '-m', 'release']);
+      final commit = fixture.run(<String>['rev-parse', 'HEAD']).trim();
+      fixture.publish();
+      await fixture.serve();
+      addTearDown(fixture.dispose);
+
+      final workspace = await AcquisitionService().acquire(
+        request(fixture.locator, ref: 'v1'),
+      );
+      addTearDown(workspace.close);
+      // FETCH_HEAD^{commit} peels the annotated tag object: the recorded
+      // commit is the commit, never the tag object id.
+      expect(workspace.provenance.resolvedCommit, commit);
+      expect(workspace.provenance.requestedRef, 'v1');
+      expect(workspace.provenance.downloadBytes, greaterThan(0));
+    }, timeout: const Timeout(Duration(seconds: 30)));
   });
 }
 
