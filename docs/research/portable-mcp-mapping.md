@@ -1,3 +1,7 @@
+> **Historical design record** — this document may not describe
+> current behavior. See [README.md](../README.md) and
+> [docs/guides/](guides/) for current guidance.
+
 # Native MCP mappings to Agent Plugins 1.0.0
 
 Research for [Verify the portable MCP mapping matrix for Claude, Codex, Pi, and Antigravity](https://github.com/louiss0/agent_resource/issues/149). This is a static comparison of configuration contracts. No MCP servers or credential helpers were run, no MCP endpoints were contacted, and no credentials or authentication state were accessed.
