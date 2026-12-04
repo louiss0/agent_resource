@@ -6,6 +6,9 @@ import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
 import '../mcp/mcp_types.dart';
+import '../plugin/plugin_import_inventory.dart';
+import '../plugin/plugin_import_mapping.dart';
+import '../plugin/plugin_import_model.dart';
 import '../plugin/plugin_package_emitter.dart';
 import '../plugin/plugin_package_source.dart';
 import '../plugin/plugin_scaffold_plan.dart';
@@ -145,14 +148,15 @@ interface class PluginScaffoldService {
     final name = await _resolveName(request.name, descriptor);
     final parent = await _resolveParent(request.parent);
     final decision = await _resolveComponentDecision();
-    final source = await _collectSource(decision, name, descriptor);
-    final package = _emitter.emit(source, target);
+    final collected = await _collectSource(decision, name, descriptor);
+    final package = _emitter.emit(collected.source, target);
     final plan = PluginScaffoldPlan.build(
       destination: _fileSystem.path.join(parent, name),
       target: target,
       package: package,
+      imports: collected.importObservation,
     );
-    return _outcome(request, plan, source, descriptor);
+    return _outcome(request, plan, collected, descriptor);
   }
 
   // -------------------------------------------------------------------------
@@ -245,23 +249,299 @@ interface class PluginScaffoldService {
 
   /// Collects the authored core for the selected component decision.
   ///
-  /// Imports are a deferred capability: the decision is already offered so
-  /// the flow shape matches the specification, and the import tickets slot
-  /// their acquisition and mapping steps into this branch.
-  Future<PluginPackageSource> _collectSource(
+  /// `imports` and `both` admit explicit local sources (Skill directories,
+  /// Pack directories and named native MCP files), inventory them without
+  /// selecting, and map each explicitly selected component through its
+  /// per-field decisions. `both` then layers fresh authoring on top; the
+  /// merge refuses any name claimed by two selections.
+  Future<_CollectedComponents> _collectSource(
     PluginComponentDecision decision,
     String name,
     PluginTargetDescriptor descriptor,
-  ) => switch (decision) {
-    PluginComponentDecision.fresh => _collectFresh(name, descriptor),
-    PluginComponentDecision.imports ||
-    PluginComponentDecision.both => throw MambaException(
-      'PLUGIN_IMPORTS_DEFERRED: importing existing Skills or MCP servers '
-      'from local or remote sources is not yet available; choose fresh '
-      'authoring for now.',
-      exitCode: 4,
-    ),
-  };
+  ) async {
+    switch (decision) {
+      case PluginComponentDecision.fresh:
+        return _CollectedComponents(
+          source: await _collectFresh(name, descriptor),
+          decision: decision,
+        );
+      case PluginComponentDecision.imports:
+        final imports = await _collectImports(descriptor);
+        final merged = mergePluginComponents(
+          const PluginImportMergeInput(),
+          <PluginImportMergeInput>[imports.merge],
+        );
+        return _CollectedComponents(
+          source: PluginPackageSource(
+            metadata: await _collectMetadata(name),
+            skills: merged.skills,
+            mcpServers: merged.mcpServers,
+            supportingFiles: merged.supportingFiles,
+          ),
+          decision: decision,
+          importReport: imports.report,
+          importObservations: imports.observations,
+        );
+      case PluginComponentDecision.both:
+        final imports = await _collectImports(descriptor);
+        final freshSkills = await _collectSkills();
+        final freshServers = await _collectMcpServers(descriptor);
+        final merged = mergePluginComponents(
+          PluginImportMergeInput(
+            skills: freshSkills,
+            mcpServers: freshServers,
+          ),
+          <PluginImportMergeInput>[imports.merge],
+        );
+        return _CollectedComponents(
+          source: PluginPackageSource(
+            metadata: await _collectMetadata(name),
+            skills: merged.skills,
+            mcpServers: merged.mcpServers,
+            supportingFiles: merged.supportingFiles,
+          ),
+          decision: decision,
+          importReport: imports.report,
+          importObservations: imports.observations,
+        );
+    }
+  }
+
+  /// Runs the local import flow: admit explicit sources, inventory them
+  /// without selecting, then map each explicitly selected Skill and MCP
+  /// entry through its mapping decisions.
+  ///
+  /// Every source is admitted by name — a Skill directory, a Pack
+  /// directory, or a native MCP file with its declared profile. Nothing is
+  /// scanned implicitly and no profile is guessed.
+  Future<_ImportCollection> _collectImports(
+    PluginTargetDescriptor descriptor,
+  ) async {
+    final engine = PluginImportInventoryEngine(fileSystem: _fileSystem);
+    final sources = <PluginImportSource>[];
+    final skills = <PluginSkill>[];
+    final servers = <PluginMcpServer>[];
+    final supporting = <PluginSupportingFile>[];
+    final components = <PluginImportComponentReport>[];
+    final observations = <PluginImportFileObservation>[];
+    final unsupported = <String>[];
+    var index = 0;
+    while (await _gate('Add a local import source?')) {
+      index++;
+      final form = await _importSourceForm();
+      final formLabel = switch (form) {
+        PluginImportSourceForm.skillDirectory => 'skill directory',
+        PluginImportSourceForm.packDirectory => 'pack directory',
+        PluginImportSourceForm.mcpFile => 'MCP file',
+      };
+      final rawPath = (await _question(
+        'Path to the $formLabel import source:',
+      )).trim();
+      if (rawPath.isEmpty) {
+        throw MambaException(
+          'The import source path must not be blank.',
+          exitCode: 2,
+        );
+      }
+      McpHarness? profile;
+      if (form == PluginImportSourceForm.mcpFile) {
+        profile = await _importSourceProfile();
+      }
+      final source = PluginImportSource(
+        id: 'src$index',
+        form: form,
+        path: _fileSystem.path.normalize(
+          _fileSystem.path.absolute(rawPath),
+        ),
+        profile: profile,
+      );
+      final inventory = await engine.inventory(source);
+      sources.add(source);
+      unsupported.addAll(inventory.unsupported);
+      await _selectInventorySkills(inventory, source, skills, components,
+          observations);
+      await _selectInventoryMcp(
+        inventory,
+        source,
+        descriptor,
+        servers,
+        supporting,
+        components,
+        observations,
+      );
+    }
+    return _ImportCollection(
+      merge: PluginImportMergeInput(
+        skills: skills,
+        mcpServers: servers,
+        supportingFiles: supporting,
+      ),
+      report: PluginImportReport(
+        sources: sources,
+        components: components,
+        unsupported: unsupported,
+      ),
+      observations: observations,
+    );
+  }
+
+  /// Asks the admission form of one local import source.
+  Future<PluginImportSourceForm> _importSourceForm() async {
+    final answer = (await _question(
+      'Import source kind — skill directory, pack directory, or MCP file:',
+    )).trim().toLowerCase();
+    return switch (answer) {
+      'skill' => PluginImportSourceForm.skillDirectory,
+      'pack' => PluginImportSourceForm.packDirectory,
+      'mcp' => PluginImportSourceForm.mcpFile,
+      _ => throw MambaException(
+        'Unknown import source kind "$answer". Expected skill, pack or '
+        'mcp.',
+        exitCode: 2,
+      ),
+    };
+  }
+
+  /// Asks the explicitly declared native profile of an MCP import source.
+  /// The profile is never guessed from the file's shape or location.
+  Future<McpHarness> _importSourceProfile() async {
+    final answer = (await _question(
+      'Native MCP source profile (claude, codex, pi or antigravity):',
+    )).trim().toLowerCase();
+    for (final profile in McpHarness.values) {
+      if (profile.wireName == answer) return profile;
+    }
+    throw MambaException(
+      'Unknown MCP source profile "$answer". Expected claude, codex, pi '
+      'or antigravity.',
+      exitCode: 2,
+    );
+  }
+
+  /// Selects Skills from one admitted source's inventory and maps each
+  /// selection through its path-specific review.
+  Future<void> _selectInventorySkills(
+    PluginImportInventory inventory,
+    PluginImportSource source,
+    List<PluginSkill> skills,
+    List<PluginImportComponentReport> components,
+    List<PluginImportFileObservation> observations,
+  ) async {
+    if (inventory.skills.isEmpty) return;
+    final candidates = inventory.skills
+        .map((entry) => entry.identity)
+        .join(', ');
+    if (!await _gate(
+      'Import Skills from ${source.path}? Candidates: $candidates',
+    )) {
+      return;
+    }
+    final identities = _csv(
+      await _question('Skill identities to import, comma-separated:'),
+    );
+    if (identities.isEmpty) {
+      throw MambaException(
+        'At least one Skill identity is required.',
+        exitCode: 2,
+      );
+    }
+    final seen = <String>{};
+    for (final identity in identities) {
+      if (!seen.add(identity)) continue;
+      PluginSkillInventoryEntry? entry;
+      for (final candidate in inventory.skills) {
+        if (candidate.identity == identity) {
+          entry = candidate;
+          break;
+        }
+      }
+      if (entry == null) {
+        throw MambaException(
+          'Unknown Skill identity "$identity" for source ${source.id}; '
+          'the inventory offers: $candidates',
+          exitCode: 2,
+        );
+      }
+      if (!entry.eligible) {
+        throw MambaException(
+          'The Skill "${entry.identity}" is not importable: '
+          '${entry.ineligibleReason ?? 'ineligible'}.',
+          exitCode: 2,
+        );
+      }
+      final result = await mapPluginSkillImport(
+        entry: entry,
+        source: source,
+        fileSystem: _fileSystem,
+        confirm: _gate,
+      );
+      components.add(result.report);
+      observations.addAll(result.fileObservations);
+      final skill = result.skill;
+      if (skill != null) skills.add(skill);
+    }
+  }
+
+  /// Selects MCP entries from one admitted source's inventory and maps
+  /// each selection through its per-field decisions.
+  Future<void> _selectInventoryMcp(
+    PluginImportInventory inventory,
+    PluginImportSource source,
+    PluginTargetDescriptor descriptor,
+    List<PluginMcpServer> servers,
+    List<PluginSupportingFile> supporting,
+    List<PluginImportComponentReport> components,
+    List<PluginImportFileObservation> observations,
+  ) async {
+    if (inventory.mcpEntries.isEmpty) return;
+    final candidates = inventory.mcpEntries
+        .map((entry) => entry.identity)
+        .join(', ');
+    if (!await _gate(
+      'Import MCP entries from ${source.path}? Candidates: $candidates',
+    )) {
+      return;
+    }
+    final identities = _csv(
+      await _question('MCP entry identities to import, comma-separated:'),
+    );
+    if (identities.isEmpty) {
+      throw MambaException(
+        'At least one MCP entry identity is required.',
+        exitCode: 2,
+      );
+    }
+    final seen = <String>{};
+    for (final identity in identities) {
+      if (!seen.add(identity)) continue;
+      PluginMcpInventoryEntry? entry;
+      for (final candidate in inventory.mcpEntries) {
+        if (candidate.identity == identity) {
+          entry = candidate;
+          break;
+        }
+      }
+      if (entry == null) {
+        throw MambaException(
+          'Unknown MCP entry identity "$identity" for source ${source.id}; '
+          'the inventory offers: $candidates',
+          exitCode: 2,
+        );
+      }
+      final result = await mapPluginMcpImport(
+        entry: entry,
+        source: source,
+        target: descriptor.target,
+        fileSystem: _fileSystem,
+        confirm: _gate,
+      );
+      components.add(result.report);
+      observations.addAll(result.fileObservations);
+      final server = result.server;
+      if (server != null) servers.add(server);
+      supporting.addAll(result.supportingFiles);
+    }
+  }
 
   Future<PluginPackageSource> _collectFresh(
     String name,
@@ -572,9 +852,11 @@ interface class PluginScaffoldService {
   PluginScaffoldOutcome _outcome(
     PluginScaffoldRequest request,
     PluginScaffoldPlan plan,
-    PluginPackageSource source,
+    _CollectedComponents collected,
     PluginTargetDescriptor descriptor,
   ) {
+    final source = collected.source;
+    final report = collected.importReport;
     final deferred = _deferredNotes(descriptor);
     return PluginScaffoldOutcome(
       command: 'plugin scaffold',
@@ -597,8 +879,10 @@ interface class PluginScaffoldService {
           ],
         },
         'sources': <String, Object?>{
-          'decision': 'fresh',
-          'imports': <Object?>[],
+          'decision': collected.decision.name,
+          'imports': report == null
+              ? const <Object?>[]
+              : report.toJson(),
         },
         'files': <Object?>[for (final file in plan.files) file.toJson()],
         'review': <String>[
@@ -606,8 +890,8 @@ interface class PluginScaffoldService {
           'destination: ${plan.destination}',
           'plan: ${plan.planId}',
           'files: ${plan.files.length}',
-          'skills: ${source.skills.isEmpty ? 'none' : source.skills.map((skill) => skill.name).join(', ')}',
-          'mcpServers: ${source.mcpServers.isEmpty ? 'none' : source.mcpServers.map((server) => server.name).join(', ')}',
+          'skills: ${source.skills.isEmpty ? 'none' : source.skills.map((PluginSkill skill) => skill.name).join(', ')}',
+          'mcpServers: ${source.mcpServers.isEmpty ? 'none' : source.mcpServers.map((PluginMcpServer server) => server.name).join(', ')}',
         ],
         'deferred': deferred,
       },
@@ -634,8 +918,8 @@ interface class PluginScaffoldService {
           '${descriptor.harnessExclusiveFields.join(', ')}.',
     'Component types beyond Skills and MCP servers — commands, agents, '
         'hooks, rules and other harness-native components — are deferred.',
-    'Plugin imports from local or remote sources are deferred to a '
-        'later update.',
+    'Plugin imports from remote sources are deferred to a later update; '
+        'local sources are admitted explicitly.',
     'Hooks output is deferred in every form.',
   ];
 }
@@ -643,6 +927,58 @@ interface class PluginScaffoldService {
 /// Path characters that are unsafe or uncreatable on a supported platform,
 /// mirroring the emitter's package-path rule.
 final _unsafePathCharacters = RegExp(r'[<>:"|?*\\\x00-\x1f\x7f]');
+
+/// The collected package core plus the import observation of the run.
+final class _CollectedComponents {
+  const _CollectedComponents({
+    required this.source,
+    required this.decision,
+    this.importReport,
+    this.importObservations = const <PluginImportFileObservation>[],
+  });
+
+  /// The authored core handed to the emitter.
+  final PluginPackageSource source;
+
+  /// The component decision the operator selected.
+  final PluginComponentDecision decision;
+
+  /// The value-free import report, or null for a pure fresh run.
+  final PluginImportReport? importReport;
+
+  /// The exact local file observations of every admitted source.
+  final List<PluginImportFileObservation> importObservations;
+
+  /// The value-free observation folded into the plan identity.
+  Map<String, Object?>? get importObservation {
+    final report = importReport;
+    if (report == null) return null;
+    return <String, Object?>{
+      'report': report.toJson(),
+      'files': <Object?>[
+        for (final observation in importObservations) observation.toJson(),
+      ],
+    };
+  }
+}
+
+/// The accumulated result of the local import flow.
+final class _ImportCollection {
+  const _ImportCollection({
+    required this.merge,
+    required this.report,
+    required this.observations,
+  });
+
+  /// The merged import components for [mergePluginComponents].
+  final PluginImportMergeInput merge;
+
+  /// The value-free import report of the run.
+  final PluginImportReport report;
+
+  /// The exact local file observations of every admitted source.
+  final List<PluginImportFileObservation> observations;
+}
 
 /// Whether the session of the process has a usable terminal.
 bool _processHasTerminal() {

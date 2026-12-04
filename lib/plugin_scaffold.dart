@@ -74,9 +74,14 @@ Interactively scaffold one plugin package for a single target.
 The flow asks the required questions first — target, manifest name (checked
 against the selected target's name rule), parent directory (defaulting to
 the working directory) and the component decision — then collects the
-fresh-authoring content: Skills, MCP server entries and the opt-in metadata
-group. Harness-exclusive manifest fields, component types beyond Skills and
-MCP, hooks and imports are deferred capabilities: they are explained in the
+selected content. The component decision offers fresh authoring, imports
+from local sources, or both: a local import admits an explicit Skill
+directory, a Pack directory, or a named native MCP file with a declared
+profile, inventories it without selecting, and maps only the components
+the operator selects — each field through its documented mapping decision,
+with credentials and unsafe values refused rather than asked about. Remote
+sources, harness-exclusive manifest fields, component types beyond Skills
+and MCP, and hooks remain deferred capabilities: they are explained in the
 plan report, never offered.
 
 Planning is the default and writes nothing: no destination, staging,

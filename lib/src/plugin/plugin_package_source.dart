@@ -114,16 +114,34 @@ final class PluginMcpServer {
   final Map<String, String> headers;
 }
 
+/// One additional package file an import relocates into the package tree,
+/// for example a verified `./`-relative MCP command dependency published
+/// under `mcp/<server>/`. [path] is package-relative with `/` separators.
+final class PluginSupportingFile {
+  const PluginSupportingFile({required this.path, required this.bytes});
+
+  /// The package-relative path.
+  final String path;
+
+  /// The exact file content.
+  final List<int> bytes;
+}
+
 /// The authored core of one plugin package: the metadata core, the Skill
-/// trees, and the MCP server entries. `PluginPackageEmitter` turns this
-/// into one target's exact package file tree.
+/// trees, the MCP server entries, and any relocated supporting files.
+/// `PluginPackageEmitter` turns this into one target's exact package file
+/// tree.
 final class PluginPackageSource {
   new({
     required this.metadata,
     List<PluginSkill> skills = const <PluginSkill>[],
     List<PluginMcpServer> mcpServers = const <PluginMcpServer>[],
+    List<PluginSupportingFile> supportingFiles = const <PluginSupportingFile>[],
   }) : skills = List<PluginSkill>.unmodifiable(skills),
-       mcpServers = List<PluginMcpServer>.unmodifiable(mcpServers);
+       mcpServers = List<PluginMcpServer>.unmodifiable(mcpServers),
+       supportingFiles = List<PluginSupportingFile>.unmodifiable(
+         supportingFiles,
+       );
 
   /// The manifest metadata.
   final PluginMetadata metadata;
@@ -134,4 +152,8 @@ final class PluginPackageSource {
   /// The authored MCP servers, emitted into the target's MCP file when
   /// non-empty.
   final List<PluginMcpServer> mcpServers;
+
+  /// Relocated files an import verified and the operator approved, emitted
+  /// at their package-relative paths outside `skills/`.
+  final List<PluginSupportingFile> supportingFiles;
 }

@@ -484,16 +484,32 @@ void main() {
       expect(result.output, contains('redacted'));
     });
 
-    test('imports and both are refused as deferred capabilities', () async {
+    test('imports and both run the local import flow', () async {
+      // 'imports' with no admitted sources plans a manifest-only package;
+      // 'both' layers declined fresh sections on top of the same flow.
       for (final decision in ['imports', 'both']) {
         questions.clear();
         confirmations.clear();
         answers.addAll(<String?>['portable', 'demo-plugin', decision]);
-        confirmAnswers.add(true); // accept the cwd parent default
+        confirmAnswers.addAll(
+          decision == 'imports'
+              ? <bool>[
+                  true, // accept the cwd parent default
+                  false, // no local import source
+                  false, // no optional metadata
+                ]
+              : <bool>[
+                  true, // accept the cwd parent default
+                  false, // no local import source
+                  false, // no fresh Skill
+                  false, // no fresh MCP server
+                  false, // no optional metadata
+                ],
+        );
 
-        final result = await executor.execute(['plugin', 'scaffold']);
+        final result = expectSuccess(await executor.execute(['plugin', 'scaffold']));
 
-        expectFailure(result, exitCode: 4, message: 'not yet available');
+        expect(result.output, contains('plugin scaffold: planned'));
       }
     });
 
