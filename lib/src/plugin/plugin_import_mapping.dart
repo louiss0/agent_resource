@@ -486,6 +486,11 @@ final class _McpImportBuilder {
   bool entryRefused = false;
   bool cwdOmitted = false;
 
+  /// A `./`-relative command queues its relocation as a review, so [command]
+  /// stays unset until the operator answers. The transport requirement must
+  /// not read that pending state as a missing field.
+  bool commandReviewPending = false;
+
   /// The package-side endpoint key of the target's MCP file.
   String get targetEndpointKey =>
       target == PluginTarget.antigravity ? 'serverUrl' : 'url';
@@ -579,7 +584,9 @@ final class _McpImportBuilder {
   /// account stays complete even when a required field is absent.
   void finishTransportRequirements() {
     if (entryRefused) return;
-    if (transport == McpTransport.stdio && command == null) {
+    if (transport == McpTransport.stdio &&
+        command == null &&
+        !commandReviewPending) {
       refuseField(
         'command',
         'missing-required-transport-field',
@@ -703,6 +710,7 @@ final class _McpImportBuilder {
         sha256: sha256.convert(bytes).toString(),
       ),
     );
+    commandReviewPending = true;
     pendingReviews.add(
       _PendingReview(
         'Relocate "$absolute" into the package as "$packagePath" for '

@@ -18,6 +18,7 @@ import '../../support/memory_no_replace_move.dart';
 
 void main() {
   const commitA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  const commitB = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 
   late MemoryFileSystem fs;
   late List<String?> answers;
@@ -117,7 +118,10 @@ void main() {
   }
 
   /// Stages one repository-shaped payload for the fake acquisition.
-  AcquisitionWorkspace repositoryWorkspace({required String root}) {
+  AcquisitionWorkspace repositoryWorkspace({
+    required String root,
+    String resolvedCommit = commitA,
+  }) {
     for (final entry in const <String, String>{
       'reviewer/SKILL.md':
           '---\nname: reviewer\ndescription: The reviewer skill.\n---\n',
@@ -138,13 +142,13 @@ void main() {
         directFile: false,
         durableLocalDirectory: false,
         requestedRef: 'refs/heads/main',
-        resolvedCommit: commitA,
+        resolvedCommit: resolvedCommit,
         downloadBytes: 42,
       ),
     );
   }
 
-  void githubRepository() {
+  void githubRepository({String commit = commitA}) {
     http.onPath(
       '/repos/octo/kit',
       (_, _) => _json(<String, Object?>{
@@ -157,19 +161,25 @@ void main() {
     http.onPath(
       '/repos/octo/kit/branches/main',
       (_, _) => _json(<String, Object?>{
-        'commit': <String, Object?>{'sha': commitA},
+        'commit': <String, Object?>{'sha': commit},
       }),
     );
     http.onPath(
-      '/repos/octo/kit/commits/$commitA',
-      (_, _) => _json(<String, Object?>{'sha': commitA}),
+      '/repos/octo/kit/commits/$commit',
+      (_, _) => _json(<String, Object?>{'sha': commit}),
     );
   }
 
   /// Runs one remote repository review that ends with publication declined.
-  Future<PluginScaffoldOutcome> reviewRemote() async {
-    githubRepository();
-    acquisition.next = repositoryWorkspace(root: '/tmp/acq-repo');
+  Future<PluginScaffoldOutcome> reviewRemote({
+    String commit = commitA,
+    String root = '/tmp/acq-repo',
+  }) async {
+    githubRepository(commit: commit);
+    acquisition.next = repositoryWorkspace(
+      root: root,
+      resolvedCommit: commit,
+    );
     answers.addAll(<String?>[
       'imports',
       'repository',
@@ -332,6 +342,71 @@ void main() {
       );
       expect(receipts(), isEmpty);
     });
+
+    test('publication enrolls no pack, lifecycle or client state', () async {
+      scriptMinimalSession(publish: true);
+
+      final outcome = await service.scaffold(request());
+
+      expect(outcome.outcome, 'published');
+      // The complete state footprint is the authoring receipt alone: no
+      // Pack registration, harness publication, client state, enablement,
+      // lifecycle enrollment or plan store exists anywhere.
+      final stateRoot = '/sandbox/project/.agent-resource';
+      final statePaths = <String>[
+        for (final entity in fs
+            .directory(stateRoot)
+            .listSync(recursive: true))
+          fs.path.relative(entity.path, from: stateRoot),
+      ]..sort();
+      expect(statePaths, isNotEmpty);
+      for (final path in statePaths) {
+        expect(
+          path == 'authoring-receipts' ||
+              path.startsWith('authoring-receipts/'),
+          isTrue,
+          reason: path,
+        );
+      }
+      final projectPaths = <String>[
+        for (final entity in fs
+            .directory('/sandbox/project')
+            .listSync(recursive: true))
+          fs.path.relative(entity.path, from: '/sandbox/project'),
+      ];
+      for (final banned in <String>[
+        'lifecycle',
+        'packs',
+        'installations',
+        'transactions',
+        'clients',
+        'harness',
+        'enablement',
+        'plan-store',
+      ]) {
+        expect(
+          projectPaths.where(
+            (path) => path.toLowerCase().contains(banned),
+          ),
+          isEmpty,
+          reason: banned,
+        );
+      }
+      // The published tree is exactly the emitted package — no extra
+      // enrollment, marker or metadata file.
+      final packageFiles = <String>[
+        for (final entity in fs
+            .directory('/sandbox/project/demo-plugin')
+            .listSync(recursive: true))
+          if (fs.typeSync(entity.path, followLinks: false) ==
+              FileSystemEntityType.file)
+            fs.path.relative(
+              entity.path,
+              from: '/sandbox/project/demo-plugin',
+            ),
+      ]..sort();
+      expect(packageFiles, <String>['plugin.json']);
+    });
   });
 
   group('remote snapshot apply', () {
@@ -391,6 +466,72 @@ void main() {
                 label.contains(snapshotId),
           ),
           isTrue,
+        );
+        // Publication removes no original: the acquired workspace the
+        // snapshot was reviewed from is untouched.
+        expect(
+          fs
+              .file('/tmp/acq-repo/reviewer/SKILL.md')
+              .readAsStringSync(),
+          contains('name: reviewer'),
+        );
+      },
+    );
+
+    test(
+      'an advanced remote ref yields a new plan identity and the stale '
+      'apply is refused',
+      () async {
+        final reviewed = await reviewRemote();
+        final planId = reviewed.plan.planId;
+
+        // The branch advances: a fresh review resolves commitB, acquires a
+        // second snapshot and plans a different identity.
+        questions.clear();
+        confirmations.clear();
+        answers.clear();
+        confirmAnswers.clear();
+        final advanced = await reviewRemote(
+          commit: commitB,
+          root: '/tmp/acq-repo-b',
+        );
+        expect(advanced.outcome, 'planned');
+        expect(advanced.plan.planId, isNot(planId));
+        final advancedSnapshot = advanced.plan.remote.single.snapshotId;
+        expect(
+          advancedSnapshot,
+          isNot(reviewed.plan.remote.single.snapshotId),
+        );
+        expect(
+          advanced.plan.remote.single.source['resolvedCommit'],
+          commitB,
+        );
+
+        // Applying the stale identity while binding the advanced snapshot
+        // replans to the new identity and refuses — never repaired.
+        questions.clear();
+        confirmations.clear();
+        answers.clear();
+        confirmAnswers.clear();
+        scriptRemoteApply(advancedSnapshot);
+
+        await expectLater(
+          service.scaffold(request(apply: true, planId: planId, yes: true)),
+          throwsA(
+            isA<MambaException>().having(
+              (e) => e.message,
+              'message',
+              allOf(
+                contains('stale'),
+                contains(advanced.plan.planId),
+                isNot(contains(planId)),
+              ),
+            ),
+          ),
+        );
+        expect(
+          fs.directory('/sandbox/project/demo-plugin').existsSync(),
+          isFalse,
         );
       },
     );
@@ -637,6 +778,9 @@ final class _FakeProviderHttp implements RemoteProviderHttpClient {
     String path,
     RemoteProviderHttpResponse Function(Uri, Map<String, String>) handler,
   ) {
+    // Re-registering a path replaces its route so a test can advance a
+    // provider resolution between runs.
+    routes.removeWhere((entry) => entry.path == path);
     routes.add((path: path, handler: handler));
   }
 

@@ -525,6 +525,179 @@ void main() {
     });
   });
 
+  group('containment', () {
+    // The harness targets share the portable containment walk: every link
+    // in the tree must resolve inside the package root, and reads through
+    // contained links are followed. These are the claude/antigravity halves
+    // of the portable containment matrix.
+    test('claude: refuses a manifest link that resolves outside the root',
+        () {
+      _writeJson(p.join(sandbox, 'manifest.json'), _claudeManifest());
+      Directory(p.join(root, '.claude-plugin')).createSync();
+      Link(p.join(root, '.claude-plugin', 'plugin.json')).createSync(
+        p.join(sandbox, 'manifest.json'),
+      );
+
+      final report = _validator.validate(root, PluginTarget.claude);
+
+      expect(report.valid, isFalse);
+      expect(_errorCodes(report), ['PLUGIN_PATH_ESCAPE']);
+      expect(
+        report.diagnostics.single.field,
+        '.claude-plugin/plugin.json',
+      );
+      expect(report.manifestName, isNull);
+    });
+
+    test('claude: refuses an .mcp.json link that resolves outside the root',
+        () {
+      _writeJson(
+        p.join(root, '.claude-plugin', 'plugin.json'),
+        _claudeManifest(),
+      );
+      _writeJson(p.join(sandbox, 'mcp.json'), <String, Object?>{
+        'mcpServers': <String, Object?>{},
+      });
+      Link(p.join(root, '.mcp.json')).createSync(p.join(sandbox, 'mcp.json'));
+
+      final report = _validator.validate(root, PluginTarget.claude);
+
+      expect(_errorCodes(report), ['PLUGIN_PATH_ESCAPE']);
+      expect(report.diagnostics.single.field, '.mcp.json');
+      expect(report.mcpState, PluginPackageMcpState.invalid);
+    });
+
+    test('claude: refuses a skills link that resolves outside the root', () {
+      _writeJson(
+        p.join(root, '.claude-plugin', 'plugin.json'),
+        _claudeManifest(),
+      );
+      _writeSkill(p.join(sandbox, 'elsewhere'), 'stolen');
+      Link(p.join(root, 'skills')).createSync(p.join(sandbox, 'elsewhere'));
+
+      final report = _validator.validate(root, PluginTarget.claude);
+
+      expect(_errorCodes(report), ['PLUGIN_PATH_ESCAPE']);
+      expect(report.diagnostics.single.field, 'skills');
+      expect(report.skills, isEmpty);
+    });
+
+    test('claude: skips a Skill whose directory link escapes the root', () {
+      _writeJson(
+        p.join(root, '.claude-plugin', 'plugin.json'),
+        _claudeManifest(),
+      );
+      _writeSkill(root, 'kept');
+      _writeSkill(sandbox, 'stolen');
+      Link(p.join(root, 'skills', 'stolen')).createSync(
+        p.join(sandbox, 'skills', 'stolen'),
+      );
+
+      final report = _validator.validate(root, PluginTarget.claude);
+
+      expect(_errorCodes(report), ['PLUGIN_PATH_ESCAPE']);
+      expect(report.diagnostics.single.field, 'skills/stolen');
+      expect([for (final skill in report.skills) skill.name], ['kept']);
+    });
+
+    test('claude: refuses any nested package link that escapes the root', () {
+      _writeJson(
+        p.join(root, '.claude-plugin', 'plugin.json'),
+        _claudeManifest(),
+      );
+      _writeSkill(root, 'alpha');
+      _writeText(p.join(sandbox, 'secret.txt'), 'x');
+      Link(
+        p.join(root, 'skills', 'alpha', 'references', 'secret'),
+      ).createSync(p.join(sandbox, 'secret.txt'), recursive: true);
+
+      final report = _validator.validate(root, PluginTarget.claude);
+
+      expect(_errorCodes(report), ['PLUGIN_PATH_ESCAPE']);
+      expect(
+        report.diagnostics.single.field,
+        'skills/alpha/references/secret',
+      );
+    });
+
+    test('claude: follows package links that stay inside the root', () {
+      _writeJson(p.join(root, 'meta', 'manifest.json'), _claudeManifest());
+      Directory(p.join(root, '.claude-plugin')).createSync();
+      // The link lives in .claude-plugin/, so its target is relative to
+      // that directory.
+      Link(p.join(root, '.claude-plugin', 'plugin.json')).createSync(
+        p.join('..', 'meta', 'manifest.json'),
+      );
+      _writeJson(p.join(root, 'meta', 'mcp.json'), <String, Object?>{
+        'mcpServers': <String, Object?>{
+          'web': <String, Object?>{'type': 'http', 'url': 'https://example.com'},
+        },
+      });
+      Link(p.join(root, '.mcp.json')).createSync(p.join('meta', 'mcp.json'));
+      _writeSkill(root, 'demo');
+
+      final report = _validator.validate(root, PluginTarget.claude);
+
+      expect(report.valid, isTrue, reason: _codes(report).join(', '));
+      expect(report.manifestName, 'demo-plugin');
+      expect(report.mcpState, PluginPackageMcpState.nonEmpty);
+      expect(report.mcpServerNames, ['web']);
+    });
+
+    test('antigravity: refuses a plugin.json link outside the root', () {
+      _writeJson(p.join(sandbox, 'plugin.json'), _antigravityManifest());
+      Link(p.join(root, 'plugin.json')).createSync(p.join('..', 'plugin.json'));
+
+      final report = _validator.validate(root, PluginTarget.antigravity);
+
+      expect(report.valid, isFalse);
+      expect(_errorCodes(report), ['PLUGIN_PATH_ESCAPE']);
+      expect(report.diagnostics.single.field, 'plugin.json');
+      expect(report.manifestName, isNull);
+    });
+
+    test(
+      'antigravity: refuses an mcp_config.json link outside the root',
+      () {
+        _writeJson(p.join(root, 'plugin.json'), _antigravityManifest());
+        _writeJson(p.join(sandbox, 'mcp_config.json'), <String, Object?>{
+          'mcpServers': <String, Object?>{},
+        });
+        Link(p.join(root, 'mcp_config.json')).createSync(
+          p.join(sandbox, 'mcp_config.json'),
+        );
+
+        final report = _validator.validate(root, PluginTarget.antigravity);
+
+        expect(_errorCodes(report), ['PLUGIN_PATH_ESCAPE']);
+        expect(report.diagnostics.single.field, 'mcp_config.json');
+        expect(report.mcpState, PluginPackageMcpState.invalid);
+      },
+    );
+
+    test('antigravity: refuses a skills link outside the root', () {
+      _writeJson(p.join(root, 'plugin.json'), _antigravityManifest());
+      _writeSkill(p.join(sandbox, 'elsewhere'), 'stolen');
+      Link(p.join(root, 'skills')).createSync(p.join(sandbox, 'elsewhere'));
+
+      final report = _validator.validate(root, PluginTarget.antigravity);
+
+      expect(_errorCodes(report), ['PLUGIN_PATH_ESCAPE']);
+      expect(report.diagnostics.single.field, 'skills');
+      expect(report.skills, isEmpty);
+    });
+
+    test('antigravity: refuses a dangling link outside the root', () {
+      _writeJson(p.join(root, 'plugin.json'), _antigravityManifest());
+      Link(p.join(root, 'ghost')).createSync(p.join('..', 'missing', 'target'));
+
+      final report = _validator.validate(root, PluginTarget.antigravity);
+
+      expect(_errorCodes(report), ['PLUGIN_PATH_ESCAPE']);
+      expect(report.diagnostics.single.field, 'ghost');
+    });
+  });
+
   group('common', () {
     test('refuses a blank root for every target', () {
       for (final target in PluginTarget.values) {
