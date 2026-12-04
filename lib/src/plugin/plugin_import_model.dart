@@ -7,6 +7,7 @@
 library;
 
 import '../mcp/mcp_types.dart';
+import 'remote_snapshot_document.dart';
 
 /// The deepest directory an import walk may descend.
 const int pluginImportMaxDepth = 16;
@@ -41,20 +42,57 @@ enum PluginImportSourceForm {
   /// An explicitly named native MCP configuration file with an explicitly
   /// declared source profile.
   mcpFile,
+
+  /// A staged remote repository or archive payload inventoried as a
+  /// directory source. The payload is the verified private snapshot root.
+  remoteRepository,
+
+  /// A staged remote uploaded-artifact payload inventoried as a directory
+  /// source (an archive that materialized to a tree).
+  remoteArtifact,
 }
 
-/// One admitted local import source.
+/// The remote snapshot binding of one admitted remote source.
+///
+/// The binding carries the validated, digest-bound snapshot manifest: the
+/// deployment and repository identity, the requested selector, the resolved
+/// commit or artifact identity with its expected digest, and the staged
+/// path/content digests. It is value-free by construction — the manifest
+/// rejects credential values, credential references and locators — and it
+/// folds into the plan identity so review and apply stay bound to the exact
+/// reviewed snapshot.
+final class PluginImportRemoteBinding {
+  const PluginImportRemoteBinding({required this.document});
+
+  /// The validated snapshot manifest of the reviewed acquisition.
+  final RemoteSnapshotDocument document;
+
+  /// The snapshot identity.
+  String get snapshotId => document.snapshotId;
+
+  /// The JSON observation shape.
+  Map<String, Object?> toJson() => <String, Object?>{
+    'snapshotId': document.snapshotId,
+    'document': document.toJson(),
+  };
+}
+
+/// One admitted local or remote import source.
 ///
 /// [id] is the session-scoped source identity (`src1`, `src2`, …) that
 /// qualifies every selection identity of the source. [path] is the absolute
-/// admitted path; for an MCP file [profile] is the explicitly declared
-/// native profile — it is never guessed and no configuration is scanned.
+/// admitted path — for a remote source the verified private snapshot payload
+/// root or a staged file inside it; for an MCP file [profile] is the
+/// explicitly declared native profile — it is never guessed and no
+/// configuration is scanned. [remote] binds a remote-derived source to its
+/// exact reviewed snapshot.
 final class PluginImportSource {
   const PluginImportSource({
     required this.id,
     required this.form,
     required this.path,
     this.profile,
+    this.remote,
   });
 
   /// The session-scoped source identity.
@@ -69,13 +107,18 @@ final class PluginImportSource {
   /// The declared native MCP profile; null for Skill and Pack sources.
   final McpHarness? profile;
 
+  /// The remote snapshot binding; null for purely local sources.
+  final PluginImportRemoteBinding? remote;
+
   /// A stable, value-free description of the source for reports and the
-  /// plan: the form, the path, and the profile when one was declared.
+  /// plan: the form, the path, the profile when one was declared, and the
+  /// remote snapshot evidence when the source is remote-derived.
   Map<String, Object?> toJson() => <String, Object?>{
     'id': id,
     'form': form.name,
     'path': path,
     if (profile != null) 'profile': profile!.wireName,
+    if (remote != null) 'remote': remote!.toJson(),
   };
 }
 

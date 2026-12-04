@@ -80,7 +80,12 @@ directory, a Pack directory, or a named native MCP file with a declared
 profile, inventories it without selecting, and maps only the components
 the operator selects — each field through its documented mapping decision,
 with credentials and unsafe values refused rather than asked about. Remote
-sources, harness-exclusive manifest fields, component types beyond Skills
+imports are admitted only after explicit acquisition authorization: the
+operator chooses a qualified provider profile and an explicit repository
+or artifact selector, supplies or confirms the expected artifact digest
+before any payload download, and the acquired content lands in a private
+expiring snapshot before it flows through the same inventory and mapping
+pipeline. Harness-exclusive manifest fields, component types beyond Skills
 and MCP, and hooks remain deferred capabilities: they are explained in the
 plan report, never offered.
 
