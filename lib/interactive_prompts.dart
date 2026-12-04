@@ -23,6 +23,11 @@ Future<String?> interactiveGuidedValue(String label) =>
 Future<bool> interactiveGuidedConfirmation(String summary) =>
     InstallationApprovalComponent(label: summary).render();
 
+/// Discloses the value-free plugin scaffold review without asking; used
+/// when `--yes` skips only the confirmation question.
+void interactivePluginReviewDisclosure(String summary) =>
+    stdout.writeln(summary);
+
 /// Discloses the complete redacted MCP mutation plan, then requires a
 /// confirmation. When no terminal is attached approval is false (cancelled).
 Future<bool> interactiveMcpPlanApproval(String completePlanPreview) async {

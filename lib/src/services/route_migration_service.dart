@@ -94,10 +94,9 @@ final class RouteMigrationService {
         occupiedPaths: occupied,
       );
       final transactionId = LifecycleStateService._newId('trx');
-      final journalPath = paths.join(
+      final journalPath = state._transactionJournal.transactionPath(
         stateRoot,
-        'transactions',
-        '$transactionId.json',
+        transactionId,
       );
       final recoveryPaths = RouteRecoveryPaths(paths);
       final actionPaths = [for (final action in actions) action.path];
@@ -454,20 +453,11 @@ final class RouteMigrationService {
             (left, right) =>
                 left.installationId.compareTo(right.installationId),
           );
-          final ledgerPath = paths.join(stateRoot, 'installations.json');
-          final existing =
-              io.type(ledgerPath, followLinks: false) ==
-                  FileSystemEntityType.notFound
-              ? const <String, Object?>{}
-              : _object(
-                  state._readManagementJson(ledgerPath),
-                  'installation ledger',
-                );
-          state._writeManagementJson(ledgerPath, <String, Object?>{
-            ...existing,
-            'schemaVersion': managementSchemaVersion,
-            'installations': [for (final record in records) record.toJson()],
-          });
+          state._ledgerStore.writeAll(
+            stateRoot,
+            records,
+            preserveUnknownKeys: true,
+          );
           committed = true;
         } on Object catch (error) {
           // The write may have landed before it reported failure. Compensate
@@ -490,6 +480,7 @@ final class RouteMigrationService {
         // is removed; anything changed or foreign stays as evidence.
         await RouteRecoveryService(
           state: state,
+          transactionJournal: state._transactionJournal,
         ).recover(context, transactionId, action: RouteRecoveryAction.complete);
         return List<InstallationRecord>.unmodifiable(newRecords);
       } on Object {
@@ -515,7 +506,10 @@ final class RouteMigrationService {
           throw ledgerFailure;
         }
         try {
-          await RouteRecoveryService(state: state).recover(
+          await RouteRecoveryService(
+            state: state,
+            transactionJournal: state._transactionJournal,
+          ).recover(
             context,
             transactionId,
             action: RouteRecoveryAction.rollback,

@@ -24,7 +24,6 @@ final class PackMcpAdmissionRequest {
     required this.sourceRoot,
     required this.stateRoot,
     this.reviewedResolutions = const <String>{},
-    this.declaredPluginRoots = const <String>[],
   });
 
   final List<PackMcpDeclaration> declarations;
@@ -33,11 +32,6 @@ final class PackMcpAdmissionRequest {
   /// The acquired pack source root. Bounded native discovery reads only the
   /// fixed project-level files under this root.
   final String sourceRoot;
-
-  /// The declared `[[catalog.plugins]]` roots of the source. A declared root
-  /// is a Plugin boundary whether or not it carries a marker, so native files
-  /// inside it are never standalone MCP registrations.
-  final List<String> declaredPluginRoots;
 
   /// The Agent Resource state root holding the MCP ownership ledger.
   final String stateRoot;
@@ -123,10 +117,7 @@ interface class PackMcpAdmissionService {
   /// value-free [MambaException] refusing the whole selection.
   PackMcpAdmissionReport admit(PackMcpAdmissionRequest request) {
     _requireSupportedSelection(request);
-    final discovered = discoverNative(
-      request.sourceRoot,
-      declaredPluginRoots: request.declaredPluginRoots,
-    );
+    final discovered = discoverNative(request.sourceRoot);
     final records = McpOwnershipLedger(
       fs: fileSystem,
       stateRoot: request.stateRoot,
@@ -161,14 +152,10 @@ interface class PackMcpAdmissionService {
   /// project-level files directly under [sourceRoot] are read; links are
   /// refused, and the shared reader enforces the byte/depth/node caps.
   ///
-  /// A native file inside a Plugin boundary (a declared root from
-  /// [declaredPluginRoots], marked or not, or a Plugin marker on the source
+  /// A native file inside a Plugin boundary (a Plugin marker on the source
   /// root or on a directory above the file) is a Plugin internal, never a
   /// standalone MCP registration, so it is not read.
-  Map<McpHarness, Set<String>> discoverNative(
-    String sourceRoot, {
-    Iterable<String> declaredPluginRoots = const <String>[],
-  }) {
+  Map<McpHarness, Set<String>> discoverNative(String sourceRoot) {
     final result = <McpHarness, Set<String>>{};
     for (final harness in McpHarness.values) {
       final spec = HarnessCatalog.instance.mcpSpec(harness);
@@ -177,7 +164,6 @@ interface class PackMcpAdmissionService {
             sourceRoot: sourceRoot,
             relativePath: spec.projectSegments.join('/'),
             fileSystem: fileSystem,
-            declaredRoots: declaredPluginRoots,
           ) !=
           null) {
         continue;

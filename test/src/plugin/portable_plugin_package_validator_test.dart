@@ -940,7 +940,7 @@ void main() {
         }
       });
 
-      test('reports an unreadable $label', () {
+      test('fails with status 1 for an unreadable $label', () {
         _writeJson(p.join(root, 'plugin.json'), _manifest());
         if (file == 'mcp.json') {
           _writeJson(p.join(root, 'mcp.json'), {
@@ -952,48 +952,59 @@ void main() {
         Process.runSync('chmod', ['000', target.path]);
         addTearDown(() => Process.runSync('chmod', ['644', target.path]));
 
-        final report = _validator.validate(root);
-
-        expect(report.valid, isFalse);
-        expect(_errorCodes(report), ['${prefix}_UNREADABLE']);
-        expect(report.diagnostics.single.field, file);
-        if (file == 'mcp.json') {
-          expect(report.mcpState, PortablePluginMcpState.invalid);
-        }
+        expect(
+          () => _validator.validate(root),
+          throwsA(
+            isA<MambaException>()
+                .having((error) => error.exitCode, 'exit code', 1)
+                .having(
+                  (error) => error.message,
+                  'message',
+                  contains('could not be read'),
+                ),
+          ),
+        );
       }, skip: _permissionSkip);
     }
 
-    test('reports an unreadable package directory', () {
+    test('fails with status 1 for an unreadable package directory', () {
       _writeJson(p.join(root, 'plugin.json'), _manifest());
       final locked = Directory(p.join(root, 'docs'))..createSync();
       Process.runSync('chmod', ['000', locked.path]);
       addTearDown(() => Process.runSync('chmod', ['755', locked.path]));
 
-      final report = _validator.validate(root);
-
-      expect(report.valid, isFalse);
-      expect(_errorCodes(report), ['PLUGIN_PATH_UNREADABLE']);
-      expect(report.diagnostics.single.field, 'docs');
+      expect(
+        () => _validator.validate(root),
+        throwsA(
+          isA<MambaException>()
+              .having((error) => error.exitCode, 'exit code', 1)
+              .having(
+                (error) => error.message,
+                'message',
+                contains('could not be listed'),
+              ),
+        ),
+      );
     }, skip: _permissionSkip);
 
-    test('reports an unreadable skills directory', () {
+    test('fails with status 1 for an unreadable skills directory', () {
       _writeJson(p.join(root, 'plugin.json'), _manifest());
       final skills = Directory(p.join(root, 'skills'))..createSync();
       Process.runSync('chmod', ['000', skills.path]);
       addTearDown(() => Process.runSync('chmod', ['755', skills.path]));
 
-      final report = _validator.validate(root);
-
-      expect(report.valid, isFalse);
-      expect(_errorCodes(report), [
-        'PLUGIN_PATH_UNREADABLE',
-        'PLUGIN_PATH_UNREADABLE',
-      ]);
       expect(
-        [for (final diagnostic in report.diagnostics) diagnostic.field],
-        ['skills', 'skills'],
+        () => _validator.validate(root),
+        throwsA(
+          isA<MambaException>()
+              .having((error) => error.exitCode, 'exit code', 1)
+              .having(
+                (error) => error.message,
+                'message',
+                contains('could not be listed'),
+              ),
+        ),
       );
-      expect(report.skills, isEmpty);
     }, skip: _permissionSkip);
 
     test('refuses a blank root before reading anything', () {

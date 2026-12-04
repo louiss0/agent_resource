@@ -44,10 +44,7 @@ void main() {
     test('appends a missing section with its header', () {
       final editor = NarrowTomlEditor('model = "o3"\n');
       final updated = editor.setValue(['agents', 'alpha'], 'model', 'o4');
-      expect(
-        updated.text,
-        'model = "o3"\n[agents.alpha]\nmodel = "o4"\n',
-      );
+      expect(updated.text, 'model = "o3"\n[agents.alpha]\nmodel = "o4"\n');
     });
 
     test('removes a key line entirely', () {
@@ -110,11 +107,14 @@ void main() {
   group('tomlValueAt', () {
     test('walks nested maps', () {
       expect(
-        tomlValueAt({
-          'a': {
-            'b': {'c': 1},
+        tomlValueAt(
+          {
+            'a': {
+              'b': {'c': 1},
+            },
           },
-        }, ['a', 'b', 'c']),
+          ['a', 'b', 'c'],
+        ),
         1,
       );
       expect(tomlValueAt({'a': 1}, ['missing']), isNull);

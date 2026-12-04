@@ -9,136 +9,17 @@ import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 import 'package:path/path.dart' as p;
 
+import '../installation/acquisition_model.dart';
 import '../installation/resource_catalog.dart';
 import '../skill_files.dart';
 
-const acquisitionDeadline = Duration(seconds: 120);
-
-enum AcquisitionSourceKind { collection, resource }
-
-enum AcquisitionLocatorKind { local, git, http, archive }
-
-final class AcquisitionRequest {
-  const AcquisitionRequest({
-    required this.locator,
-    required this.cwd,
-    required this.resourceType,
-    this.sourceKind,
-    this.ref,
-    this.subpath,
-    this.deadline = acquisitionDeadline,
-  });
-
-  final String locator;
-  final String cwd;
-  final CatalogResourceType resourceType;
-  final AcquisitionSourceKind? sourceKind;
-  final String? ref;
-  final String? subpath;
-  final Duration deadline;
-}
-
-final class AcquisitionProvenance {
-  const AcquisitionProvenance({
-    required this.kind,
-    required this.requestedLocator,
-    required this.resolvedLocator,
-    required this.subpath,
-    required this.temporary,
-    required this.directFile,
-    required this.durableLocalDirectory,
-    this.requestedRef,
-    this.resolvedCommit,
-    this.downloadDigest,
-    this.configDigest,
-  });
-
-  factory AcquisitionProvenance.fromJson(Object? value) {
-    if (value is! Map) {
-      throw const FormatException('Invalid acquisition provenance.');
-    }
-    String requiredText(String key) {
-      final field = value[key];
-      if (field is! String || field.isEmpty) {
-        throw FormatException('Invalid provenance $key.');
-      }
-      return field;
-    }
-
-    String? optionalText(String key) {
-      final field = value[key];
-      if (field == null) return null;
-      if (field is! String || field.isEmpty) {
-        throw FormatException('Invalid provenance $key.');
-      }
-      return field;
-    }
-
-    final kind = AcquisitionLocatorKind.values.where(
-      (item) => item.name == requiredText('kind'),
-    );
-    if (kind.length != 1 ||
-        value['temporary'] is! bool ||
-        value['durableLocalDirectory'] is! bool ||
-        (value['packageBoundary'] != null &&
-            value['packageBoundary'] != 'single-file')) {
-      throw const FormatException('Invalid acquisition provenance.');
-    }
-    return AcquisitionProvenance(
-      kind: kind.single,
-      requestedLocator: requiredText('requestedLocator'),
-      resolvedLocator: requiredText('resolvedLocator'),
-      subpath: optionalText('subpath'),
-      temporary: value['temporary'] as bool,
-      directFile: value['packageBoundary'] == 'single-file',
-      durableLocalDirectory: value['durableLocalDirectory'] as bool,
-      requestedRef: optionalText('requestedRef'),
-      resolvedCommit: optionalText('resolvedCommit'),
-      downloadDigest: optionalText('downloadDigest'),
-      configDigest: optionalText('configDigest'),
-    );
-  }
-
-  final AcquisitionLocatorKind kind;
-  final String requestedLocator;
-  final String resolvedLocator;
-  final String? subpath;
-  final bool temporary;
-  final bool directFile;
-  final bool durableLocalDirectory;
-  final String? requestedRef;
-  final String? resolvedCommit;
-  final String? downloadDigest;
-  final String? configDigest;
-
-  AcquisitionProvenance withConfigDigest(String digest) =>
-      AcquisitionProvenance(
-        kind: kind,
-        requestedLocator: requestedLocator,
-        resolvedLocator: resolvedLocator,
-        subpath: subpath,
-        temporary: temporary,
-        directFile: directFile,
-        durableLocalDirectory: durableLocalDirectory,
-        requestedRef: requestedRef,
-        resolvedCommit: resolvedCommit,
-        downloadDigest: downloadDigest,
-        configDigest: digest,
-      );
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'kind': kind.name,
-    'requestedLocator': requestedLocator,
-    'resolvedLocator': resolvedLocator,
-    if (subpath != null) 'subpath': subpath,
-    'temporary': temporary,
-    if (directFile) 'packageBoundary': 'single-file',
-    if (requestedRef != null) 'requestedRef': requestedRef,
-    if (resolvedCommit != null) 'resolvedCommit': resolvedCommit,
-    if (downloadDigest != null) 'downloadDigest': downloadDigest,
-    if (configDigest != null) 'configDigest': configDigest,
-  };
-}
+export '../installation/acquisition_model.dart'
+    show
+        acquisitionDeadline,
+        AcquisitionLocatorKind,
+        AcquisitionProvenance,
+        AcquisitionRequest,
+        AcquisitionSourceKind;
 
 /// A scoped, inert local view of an acquired source. Remote implementations
 /// own their temporary directory here; local sources are never deleted.
@@ -308,6 +189,27 @@ interface class AcquisitionService {
         '-c',
         'http.followRedirects=false',
       ];
+      final credential = request.bearerToken;
+      if (credential != null) {
+        final transport = _gitUri(uri);
+        if (transport.scheme == 'https' || transport.scheme == 'http') {
+          // The credential is scoped to the fetch origin only: git's URL
+          // match never forwards it to another host, and the hardened
+          // config still disables every other transport escape. It travels
+          // in the process environment through GIT_CONFIG_*, never in argv:
+          // command lines are world-readable via /proc on Linux while the
+          // environment is owner-only.
+          final port = transport.port == 443 || transport.port == 80
+              ? ''
+              : ':${transport.port}';
+          environment['GIT_CONFIG_COUNT'] = '1';
+          environment['GIT_CONFIG_KEY_0'] =
+              'http.${transport.scheme}://${transport.host}$port/'
+              '.extraHeader';
+          environment['GIT_CONFIG_VALUE_0'] =
+              'AUTHORIZATION: Bearer $credential';
+        }
+      }
       Future<String> git(List<String> arguments) => _runGit(
         <String>[...config, ...arguments],
         repository,
@@ -327,7 +229,10 @@ interface class AcquisitionService {
         'origin',
         request.ref ?? 'HEAD',
       ]);
-      final commit = (await git(<String>['rev-parse', 'FETCH_HEAD'])).trim();
+      // FETCH_HEAD^{commit} peels an annotated tag object to the commit it
+      // targets, so resolvedCommit is always a full commit id.
+      final commit = (await git(<String>['rev-parse', 'FETCH_HEAD^{commit}']))
+          .trim();
       await _runGitArchive(
         <String>[...config, 'archive', '--format=tar', commit],
         repository,
@@ -344,6 +249,7 @@ interface class AcquisitionService {
         request.deadline,
         omittedLinkPaths: omittedLinkPaths,
       );
+      final archiveBytes = File(archive).lengthSync();
       await File(archive).delete();
       await Directory(repository).delete(recursive: true);
       await _validateMaterializedTree(checkout, clock, request.deadline);
@@ -362,6 +268,7 @@ interface class AcquisitionService {
           durableLocalDirectory: false,
           requestedRef: request.ref,
           resolvedCommit: commit,
+          downloadBytes: archiveBytes,
         ),
         temporaryDirectory: temporary.path,
       );
@@ -391,16 +298,30 @@ interface class AcquisitionService {
           ? 'download'
           : uri.pathSegments.last;
       final downloaded = p.join(temporary.path, name);
-      final result = await _download(uri, downloaded, clock, request.deadline);
-      if (_isArchivePath(result.resolved.path)) {
+      final result = await _download(
+        uri,
+        downloaded,
+        clock,
+        request.deadline,
+        bearerToken: request.bearerToken,
+        allowedRedirectHosts: request.allowedRedirectHosts,
+      );
+      final treatAsArchive =
+          request.archive ?? _isArchivePath(result.resolved.path);
+      if (treatAsArchive) {
         final extracted = p.join(temporary.path, 'extracted');
         await Directory(extracted).create();
+        // An explicit archive hint means the operator-visible source name
+        // carries the format: a signed delivery URL may lose the archive
+        // extension on redirect, so the initial locator decides the
+        // decoder. Without the hint the resolved path keeps deciding, which
+        // preserves redirect-driven format detection.
         _extractArchive(
           downloaded,
           extracted,
           clock,
           request.deadline,
-          formatPath: result.resolved.path,
+          formatPath: request.archive == true ? uri.path : result.resolved.path,
         );
         await File(downloaded).delete();
         final selected = _selectRemoteRoot(extracted, request.subpath);
@@ -416,6 +337,7 @@ interface class AcquisitionService {
             directFile: false,
             durableLocalDirectory: false,
             downloadDigest: result.digest,
+            downloadBytes: result.size,
           ),
           temporaryDirectory: temporary.path,
         );
@@ -437,6 +359,7 @@ interface class AcquisitionService {
           directFile: true,
           durableLocalDirectory: false,
           downloadDigest: result.digest,
+          downloadBytes: result.size,
         ),
         temporaryDirectory: temporary.path,
       );
@@ -801,9 +724,10 @@ List<String> _validateArchiveName(String name) {
 }
 
 final class _DownloadResult {
-  const _DownloadResult(this.resolved, this.digest);
+  const _DownloadResult(this.resolved, this.digest, this.size);
   final Uri resolved;
   final String digest;
+  final int size;
 }
 
 final class _DigestCollector implements Sink<Digest> {
@@ -818,8 +742,10 @@ Future<_DownloadResult> _download(
   Uri initial,
   String destination,
   Stopwatch clock,
-  Duration deadline,
-) async {
+  Duration deadline, {
+  String? bearerToken,
+  Set<String>? allowedRedirectHosts,
+}) async {
   // HTTP content encoding is transport compression; the decoded resource bytes
   // are what must be validated and installed. The decompressed stream is still
   // counted against the bounded download limit below.
@@ -830,8 +756,13 @@ Future<_DownloadResult> _download(
     client.close(force: true);
   });
   var uri = initial;
-  var authorization = initial.scheme == 'https' && initial.userInfo.isNotEmpty
+  var authorization =
+      initial.scheme == 'https' &&
+          initial.userInfo.isNotEmpty &&
+          bearerToken == null
       ? 'Basic ${base64Encode(utf8.encode(initial.userInfo))}'
+      : bearerToken != null && initial.scheme == 'https'
+      ? 'Bearer $bearerToken'
       : null;
   try {
     for (var redirects = 0; ; redirects++) {
@@ -878,6 +809,14 @@ Future<_DownloadResult> _download(
           throw MambaException(
             'The download redirect must not introduce credentials.',
             exitCode: 4,
+          );
+        }
+        if (allowedRedirectHosts != null &&
+            !_hostAllowed(next.host, allowedRedirectHosts)) {
+          await response.drain<void>();
+          throw MambaException(
+            'The download redirect left the documented delivery hosts.',
+            exitCode: 3,
           );
         }
         if (next.host != uri.host || next.port != uri.port) {
@@ -930,7 +869,7 @@ Future<_DownloadResult> _download(
         await output.close();
         rethrow;
       }
-      return _DownloadResult(uri, collector.value!.toString());
+      return _DownloadResult(uri, collector.value!.toString(), size);
     }
   } on TimeoutException {
     throw MambaException('The acquisition deadline elapsed.', exitCode: 3);
@@ -953,6 +892,13 @@ Future<_DownloadResult> _download(
     deadlineTimer.cancel();
     client.close(force: true);
   }
+}
+
+bool _hostAllowed(String host, Set<String> suffixes) {
+  final normalized = host.toLowerCase();
+  return suffixes.any(
+    (suffix) => normalized == suffix || normalized.endsWith('.$suffix'),
+  );
 }
 
 bool _isRedirect(int status) =>

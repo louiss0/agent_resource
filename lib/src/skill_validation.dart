@@ -83,9 +83,16 @@ final class ValidationReport {
 
 /// Validates one explicitly selected skill directory without executing or
 /// inspecting anything outside its immediate SKILL.md marker.
+///
+/// When [allowLinkedMarker] is true a `SKILL.md` that is a link is read
+/// through instead of refused: the caller asserts the link was already
+/// proven to stay inside an allowed boundary (plugin package validation
+/// checks containment before calling). The default keeps the standalone
+/// skill contract, which never reads a linked marker.
 ValidationReport validateSkill(
   String skill, {
   String? expectedDirectoryName,
+  bool allowLinkedMarker = false,
   fslib.FileSystem fs = const local.LocalFileSystem(),
 }) {
   if (skill.trim().isEmpty) {
@@ -111,7 +118,7 @@ ValidationReport validateSkill(
     return _report(selectedPath, diagnostics);
   }
 
-  if (markerType == FileSystemEntityType.link) {
+  if (markerType == FileSystemEntityType.link && !allowLinkedMarker) {
     diagnostics.add(
       _diagnostic(
         code: 'SKILL_FILE_LINK',
@@ -123,7 +130,12 @@ ValidationReport validateSkill(
     return _report(selectedPath, diagnostics);
   }
 
-  if (markerType != FileSystemEntityType.file) {
+  // A contained package link is read through; anything that does not
+  // resolve to a regular file is still not a usable marker.
+  final effectiveMarkerType = markerType == FileSystemEntityType.link
+      ? skillEntityType(markerPath, followLinks: true, fs: fs)
+      : markerType;
+  if (effectiveMarkerType != FileSystemEntityType.file) {
     diagnostics.add(
       _diagnostic(
         code: 'SKILL_FILE_TYPE',

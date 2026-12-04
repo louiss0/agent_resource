@@ -6,7 +6,12 @@ import 'package:crypto/crypto.dart';
 import 'package:file/file.dart';
 import 'package:file/local.dart';
 
+import '../installation/acquisition_model.dart';
+import '../lifecycle/lifecycle_models.dart';
+import '../skill_files.dart';
 import '../shared/bounded_json.dart';
+import 'pack_configuration.dart';
+import 'pack_models.dart';
 
 const _maximumLockBytes = 8 * 1024 * 1024;
 
@@ -826,4 +831,264 @@ Map<String, Object?> _object(Object? value, String label) {
     throw FormatException('$label must be an object.');
   }
   return Map<String, Object?>.unmodifiable(value);
+}
+
+/// The JSON shape of one pack-operation context.
+///
+/// This serialization belongs with the pack state document because the shape
+/// is persisted in operation records and plan evidence rather than being
+/// request orchestration.
+Map<String, Object?> packContextJson({
+  required LifecycleScope scope,
+  required String? projectRoot,
+  required String? target,
+  required String configPath,
+}) => <String, Object?>{
+  'scope': scope.name,
+  'projectRoot': scope == LifecycleScope.project ? projectRoot : null,
+  'target': target,
+  'configPath': configPath,
+};
+
+/// The JSON shape of one acquired pack source persisted in pack state.
+Map<String, Object?> packSourceJson(
+  PackDefinition pack,
+  AcquisitionProvenance provenance,
+) => <String, Object?>{
+  'pack': pack.key,
+  ...provenance.toJson(),
+  'track': packTrackJson(pack.update.track),
+};
+
+/// The JSON shape of one pack update track persisted in pack state.
+Map<String, Object?> packTrackJson(PackTrack track) => switch (track) {
+  BranchTrack branch => {'kind': 'branch', 'name': branch.name},
+  TagTrack tag => {'kind': 'tag', 'name': tag.name},
+  CommitTrack commit => {'kind': 'commit', 'commit': commit.commit},
+  ReleaseTrack release => {
+    'kind': 'release',
+    'artifact': release.artifact.name,
+    if (release.attachment != null) 'attachment': release.attachment,
+  },
+  LocalTrack() => {'kind': 'local'},
+  DownloadTrack() => {'kind': 'download'},
+};
+
+/// The narrow candidate view needed to persist folder approvals.
+final class PackOperationApprovalCandidate {
+  const PackOperationApprovalCandidate({
+    required this.name,
+    required this.extraFolders,
+  });
+
+  final String name;
+  final Set<String> extraFolders;
+}
+
+/// Whether [records] contain a source-link installation for [name].
+bool packCandidateIsSourceLink(
+  Iterable<InstallationRecord> records,
+  String name,
+) => records.any(
+  (record) => record.name == name && record.kind == ArtifactKind.skillLink,
+);
+
+/// Snapshot and operation persistence above [PackState]'s document store.
+///
+/// The serializer owns only pack-state evidence shapes and artifact staging.
+/// Ownership selection, lifecycle orchestration and candidate construction
+/// remain with the pack facade.
+final class PackStateSerializer {
+  const PackStateSerializer({
+    required this.fileSystem,
+    required this.observeBaseline,
+  });
+
+  final FileSystem fileSystem;
+
+  /// Observes the current baseline of an edited managed artifact.
+  final ArtifactBaseline Function(InstallationRecord record) observeBaseline;
+
+  /// Records snapshots for already-selected live [records].
+  ///
+  /// The first ref is returned exactly as the facade historically returned
+  /// it: record order is the caller's selection order.
+  String? recordSnapshots({
+    required PackState state,
+    required List<InstallationRecord> records,
+  }) {
+    String? firstRef;
+    for (final record in records) {
+      final ref = recordSnapshot(state: state, record: record).ref;
+      firstRef ??= ref;
+    }
+    return firstRef;
+  }
+
+  /// The current snapshot ref of [record], or null when none is current.
+  String? currentSnapshotRef({
+    required PackState state,
+    required InstallationRecord record,
+  }) {
+    final current = state
+        .snapshots(installationId: record.installationId)
+        .where((snapshot) => snapshot.noncurrentAt == null)
+        .toList();
+    return current.isEmpty ? null : current.single.ref;
+  }
+
+  /// Records the locally edited state of [record].
+  RecordedSnapshot recordEditedSnapshot({
+    required PackState state,
+    required InstallationRecord record,
+  }) => _withSnapshotArtifact(record, (artifactPath) {
+    return state.recordLocalEdit(
+      installationId: record.installationId,
+      artifactPath: artifactPath,
+      baseline: observeBaseline(record).toJson(),
+      editedEvidence: <String, Object?>{
+        'status': 'localEdit',
+        'previousOrigin': record.origin,
+      },
+    );
+  });
+
+  /// Records the source state of [record].
+  RecordedSnapshot recordSnapshot({
+    required PackState state,
+    required InstallationRecord record,
+  }) => _withSnapshotArtifact(record, (artifactPath) {
+    return state.recordSnapshot(
+      installationId: record.installationId,
+      artifactPath: artifactPath,
+      baseline: record.baseline.toJson(),
+      sourceEvidence: <String, Object?>{
+        'source': record.origin,
+        'installation': record.toJson(),
+      },
+    );
+  });
+
+  T _withSnapshotArtifact<T>(
+    InstallationRecord record,
+    T Function(String path) body,
+  ) {
+    if (record.kind == ArtifactKind.skillCopy ||
+        record.kind == ArtifactKind.skillCanonical) {
+      return body(record.location);
+    }
+    final temporary = createStagingDirectorySync(
+      'agent-resource-snapshot-',
+      fs: fileSystem,
+    );
+    try {
+      if (record.kind == ArtifactKind.agentFile) {
+        fileSystem
+            .file(
+              fileSystem.path.join(
+                temporary.path,
+                fileSystem.path.basename(record.location),
+              ),
+            )
+            .writeAsBytesSync(
+              fileSystem.file(record.location).readAsBytesSync(),
+              flush: true,
+            );
+      } else {
+        fileSystem
+            .file(fileSystem.path.join(temporary.path, 'link.json'))
+            .writeAsStringSync(
+              jsonEncode(record.baseline.toJson()),
+              flush: true,
+            );
+      }
+      return body(temporary.path);
+    } finally {
+      if (temporary.existsSync()) temporary.deleteSync(recursive: true);
+    }
+  }
+
+  /// Persists one pack operation, its selections, and its folder approvals.
+  void persistPackOperation({
+    required PackState state,
+    required LifecycleScope scope,
+    required PackPlan plan,
+    required List<PackResourceResult> results,
+    required String outcome,
+    required String packKey,
+    required String resourceType,
+    AcquisitionProvenance? provenance,
+    required Iterable<InstallationRecord> liveRecords,
+    List<PackOperationApprovalCandidate> candidates =
+        const <PackOperationApprovalCandidate>[],
+    bool noSave = false,
+  }) {
+    final recorded = DateTime.now().toUtc().toIso8601String();
+    state.recordOperation(<String, Object?>{
+      'operationId': plan.planId,
+      'operation': plan.operation,
+      'outcome': outcome,
+      'scope': scope.name,
+      'packKey': packKey,
+      'context': plan.context,
+      'source': plan.source,
+      'resources': [for (final result in results) result.toJson()],
+      'warnings': [for (final warning in plan.warnings) warning.toJson()],
+      'recordedAt': recorded,
+    });
+    if (!noSave && outcome == 'completed') {
+      for (final result in results) {
+        state.recordSelections([
+          <String, Object?>{
+            'packKey': packKey,
+            'resourceType': resourceType,
+            'resourceName': result.name,
+            'scope': scope.name,
+            'selected': !const {
+              'removed',
+              'observed',
+              'notAttempted',
+              'failed',
+            }.contains(result.disposition.wireName),
+            'excluded': false,
+            'membership': switch (result.disposition.wireName) {
+              'removed' => 'removed',
+              'observed' => 'known',
+              _ => 'selected',
+            },
+            'reason': result.disposition.wireName,
+            'updatedAt': recorded,
+          },
+        ]);
+      }
+    }
+    for (final candidate in candidates) {
+      if (candidate.extraFolders.isEmpty) continue;
+      for (final record in liveRecords.where(
+        (record) => record.name == candidate.name,
+      )) {
+        for (final folder in candidate.extraFolders) {
+          state.recordApprovals([
+            <String, Object?>{
+              'packKey': packKey,
+              'resourceType': resourceType,
+              'resourceName': candidate.name,
+              'scope': scope.name,
+              'destination': record.nativeDestination,
+              'folder': folder,
+              'sourceRequested':
+                  provenance?.requestedLocator ??
+                  plan.source['requestedLocator'] ??
+                  packKey,
+              'sourceResolved':
+                  provenance?.resolvedLocator ??
+                  plan.source['resolvedLocator'] ??
+                  packKey,
+              'approvedAt': recorded,
+            },
+          ]);
+        }
+      }
+    }
+  }
 }

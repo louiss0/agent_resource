@@ -2,13 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
-import 'package:path/path.dart' as p;
 
-import '../agent_inspection.dart';
 import '../configuration/effective_configuration.dart';
 import 'prompt_inspection_service.dart';
 import 'configuration_workflow_service.dart';
@@ -18,197 +15,49 @@ import '../installation/installation_plan.dart';
 import '../installation/skill_target_detection.dart'
     show detectSkillInstallationTargets;
 import '../installation/installation_route.dart';
-import '../installation/resource_catalog.dart';
-import '../installation/skill_source_discovery.dart';
 import '../installation/skill_root_markdown_migration.dart';
 import '../mcp/mcp_native.dart' show mcpCanonicalDigest;
 import '../mcp/mcp_types.dart' show McpHarness;
 import '../pack/github_release_resolver.dart';
 import '../pack/pack_change_set.dart';
+import '../pack/pack_adhoc.dart';
+import '../pack/pack_acquisition.dart';
 import '../pack/pack_configuration.dart';
 import '../pack/pack_discovery.dart';
-import '../plugin/plugin_install_plan.dart';
-import '../plugin/plugin_lane_drivers.dart';
-import '../plugin/plugin_lane_matrix.dart' show PluginLaneStatus;
-import '../plugin/plugin_selection.dart';
-import '../plugin/portable_plugin_compatibility.dart' show PortablePluginLane;
-import '../plugin/plugin_candidate_discovery.dart';
-import '../plugin/plugin_catalog_source.dart';
 import '../pack/pack_mcp_admission.dart';
 import '../pack/pack_models.dart';
+import '../pack/pack_policy.dart';
+import '../pack/pack_requests.dart';
 import '../pack/pack_skill_migration_review.dart';
 import '../pack/pack_state.dart';
-import '../pack/release_policy.dart' as release_policy;
+import '../pack/pack_selection.dart';
+import '../pack/pack_validation.dart';
 import '../pack/skill_admission.dart';
-import '../plugin/plugin_boundary.dart';
 import '../skill_files.dart';
 import '../skill_validation.dart';
-import '../validation/validation_diagnostics.dart';
 import 'acquisition_service.dart';
 import 'agent_lifecycle_service.dart';
 import 'lifecycle_state_service.dart';
 import 'mcp_validation_service.dart';
 import 'pack_discovery_service.dart';
+import 'pack_installation_unit_factory.dart';
 import '../pack/pack_mcp_installer.dart';
 import 'pack_prompt_service.dart';
 import 'skill_lifecycle_service.dart';
 
+export '../pack/pack_models.dart'
+    show PackOperation, PackResourceType, packDefaultResourceTypes;
+
+export '../pack/pack_requests.dart'
+    show PackPrompts, PackLifecycleRequest, PackDiscoveryRequest;
+
 const _legacyRecoveryExitCode = 6;
-
-/// The resource kinds of a Pack.
-///
-/// MCP and Plugin are opt-in kinds: neither is ever part of
-/// [packDefaultResourceTypes] or of an untyped discovery.
-enum PackResourceType { skill, agent, prompt, mcp, plugin }
-
-/// The resource types an untyped pack operation selects.
-///
-/// An untyped installation retains the Skill and Agent native form defaults.
-/// It never opts into the Prompt, MCP or Plugin selections.
-const List<PackResourceType> packDefaultResourceTypes = <PackResourceType>[
-  PackResourceType.skill,
-  PackResourceType.agent,
-];
-
-enum PackOperation {
-  install,
-  update,
-  migrate,
-  sourceAssociate,
-  sourceChange,
-  remove,
-  rollback,
-  cleanup,
-  validate,
-  configValidate,
-}
-
-final class const PackPrompts({
-  final Future<bool> Function(String label)? confirmation,
-  final Future<String?> Function(String label, List<String> choices)? choice,
-  final Future<List<int>?> Function(
-    String label,
-    List<String> choices, [
-    List<int>? defaults,
-  ])?
-  multiChoice,
-});
-
-final class const PackLifecycleRequest({
-  required final PackOperation operation,
-  required final PackResourceType resourceType,
-  final List<PackResourceType> resourceTypes = const <PackResourceType>[],
-  final bool promptSelection = false,
-  final bool includeNew = false,
-  required final String processWorkingDirectory,
-  final Map<String, String> environment = const <String, String>{},
-  final String? pack,
-  final LifecycleScope? scope,
-  final bool? scopeExplicit,
-  final String? cwd,
-  final String? projectRoot,
-  final String? home,
-  final String? geminiDir,
-  final String? stateDir,
-  final String? configPath,
-  final String? target,
-  final List<String> targets = const <String>[],
-  final List<String> only = const <String>[],
-  final String? method,
-  final String? reviewedPlan,
-  final bool clientInstall = false,
-  final bool ackClientsStopped = false,
-  final bool ackSharedActivation = false,
-  final bool allowIncompatibleTargets = false,
-  final String? release,
-  final String? bump,
-  final bool includePrerelease = false,
-  final bool savePolicy = false,
-  final bool persistPolicy = true,
-  final bool noSave = false,
-  final bool skipNew = false,
-  final List<String> keepLocal = const <String>[],
-  final List<String> replaceLocal = const <String>[],
-  final List<String> approveRemoval = const <String>[],
-  final List<String> allowFolder = const <String>[],
-  final List<String> approveMcpCollision = const <String>[],
-  final String? to,
-  final String? snapshot,
-  final bool localEdits = false,
-  final bool resolve = false,
-  final bool dryRun = false,
-  final bool yes = false,
-  final bool interactive = false,
-  final List<String> promptTargets = const <String>[],
-  final bool dropPromptTargets = false,
-  final Future<bool> Function(PackPlan plan)? planReview,
-  final Future<bool> Function(PluginInstallPlan plan)? pluginReview,
-});
-
-/// The read-only discovery request of one configured pack.
-///
-/// The discovery reports the candidates of a pack source and their
-/// per-consumer Prompt views. It never writes management state, never
-/// enrolls a membership and never advances an inventory.
-final class PackDiscoveryRequest {
-  const PackDiscoveryRequest({
-    required this.pack,
-    this.types = const <PackResourceType>[],
-    this.target,
-    this.processWorkingDirectory = '.',
-    this.environment = const <String, String>{},
-    this.scope,
-    this.cwd,
-    this.projectRoot,
-    this.home,
-    this.geminiDir,
-    this.stateDir,
-    this.configPath,
-  });
-
-  /// The configured pack key.
-  final String pack;
-
-  /// The selected resource kinds. An empty selection reports every kind.
-  final List<PackResourceType> types;
-
-  /// The optional consuming harness of the discovery.
-  final String? target;
-
-  /// The working directory of the process.
-  final String processWorkingDirectory;
-
-  /// The environment of the process.
-  final Map<String, String> environment;
-
-  /// The configuration scope of the discovery.
-  final LifecycleScope? scope;
-
-  /// The explicit working directory.
-  final String? cwd;
-
-  /// The explicit project root.
-  final String? projectRoot;
-
-  /// The explicit home directory.
-  final String? home;
-
-  /// The explicit Antigravity user root.
-  final String? geminiDir;
-
-  /// The explicit state directory.
-  final String? stateDir;
-
-  /// The explicit configuration path.
-  final String? configPath;
-}
 
 interface class PackLifecycleService {
   PackLifecycleService({
     fslib.FileSystem fileSystem = const local.LocalFileSystem(),
     this._state,
     this._mcpValidation,
-    this._pluginDrivers = PluginLaneDriverRegistry.empty,
     this.prompts = const PackPrompts(),
   }) : _fileSystem = fileSystem,
        _acquisition = null,
@@ -225,7 +74,6 @@ interface class PackLifecycleService {
     this.prompts = const PackPrompts(),
     this.operatingSystem,
     this._mcpValidation,
-    this._pluginDrivers = PluginLaneDriverRegistry.empty,
   }) : _fileSystem = fileSystem,
        _acquisition = acquisition ?? AcquisitionService(fileSystem: fileSystem),
        _admission = admission ?? SkillAdmission(fileSystem: fileSystem);
@@ -239,15 +87,28 @@ interface class PackLifecycleService {
   final String? operatingSystem;
   final McpValidationService? _mcpValidation;
 
-  /// The registered harness lane drivers of Plugin installation.
-  final PluginLaneDriverRegistry _pluginDrivers;
-
   late final LifecycleStateService _lifecycleState =
       _state ?? LifecycleStateService(io: LifecycleIO(fs: _fileSystem));
   late final SkillLifecycleService _skills = SkillLifecycleService(
     state: _lifecycleState,
     fileSystem: _fileSystem,
   );
+  late final PackStateSerializer _packStateSerializer = PackStateSerializer(
+    fileSystem: _fileSystem,
+    observeBaseline: _lifecycleState.observeBaseline,
+  );
+  late final PackCatalogReader _catalogReader = PackCatalogReader(
+    fileSystem: _fileSystem,
+  );
+  late final PackValidationInspector _validationInspector =
+      PackValidationInspector(fileSystem: _fileSystem, admission: _admission);
+  late final PackInstallationUnitFactory _unitFactory =
+      PackInstallationUnitFactory(
+        fileSystem: _fileSystem,
+        skills: _skills,
+        agents: _agents,
+        operatingSystem: operatingSystem,
+      );
   late final AgentLifecycleService _agents = AgentLifecycleService(
     state: _lifecycleState,
     fileSystem: _fileSystem,
@@ -270,11 +131,16 @@ interface class PackLifecycleService {
   GithubReleaseResolver get _releases =>
       _releaseResolver ?? const GithubReleaseResolver();
 
+  late final PackAcquisitionCoordinator _packAcquisition =
+      PackAcquisitionCoordinator(
+        fileSystem: _fileSystem,
+        acquirer: _acquirer,
+        releases: _releases,
+        confirm: _promptYesNo,
+        choose: _promptChoice,
+      );
+
   Future<PackOperationResult> execute(PackLifecycleRequest request) async {
-    if (_requestResourceTypes(request).contains(PackResourceType.plugin)) {
-      _validateRequest(request);
-      return _executePluginRequest(request);
-    }
     var result = await _execute(request);
     result = await _registerAdHocPack(request, result);
     if (request.operation != PackOperation.install ||
@@ -500,9 +366,13 @@ interface class PackLifecycleService {
         exitCode: PackProcessStatus.invalidInput.code,
       );
     }
-    final acquired = await _acquire(pack, configuration, request: request);
+    final acquired = await _packAcquisition.acquire(
+      pack,
+      configuration,
+      request: request,
+    );
     try {
-      final catalog = _readSourceCatalog(
+      final catalog = _catalogReader.read(
         acquired.workspace,
         type: PackResourceType.mcp,
       );
@@ -515,11 +385,6 @@ interface class PackLifecycleService {
           sourceRoot: acquired.workspace.selectedRoot,
           stateRoot: context.stateRoot(LifecycleScope.user),
           reviewedResolutions: request.approveMcpCollision.toSet(),
-          declaredPluginRoots: [
-            for (final entry
-                in catalog?.plugins ?? const <PluginCatalogEntry>[])
-              entry.path,
-          ],
         ),
       );
       final source = _sourceJson(pack, acquired.workspace.provenance);
@@ -823,7 +688,15 @@ interface class PackLifecycleService {
         request.savePolicy &&
         !request.noSave) {
       await _publishPackMutation(request, context, pack, () async {
-        _savePolicy(configuration, pack, request);
+        if (pack.update.track is ReleaseTrack) {
+          savePackPolicy(
+            fileSystem: _fileSystem,
+            configPath: configuration.configPath,
+            packKey: pack.key,
+            bump: request.bump,
+            includePrerelease: request.includePrerelease,
+          );
+        }
       });
     }
 
@@ -875,7 +748,7 @@ interface class PackLifecycleService {
         for (final entry in completed) ...?entry.result.plan?.resources,
       ],
       warnings: warnings,
-      policy: _policyChange(request, pack),
+      policy: packPolicyChange(request, pack),
       cleanupRefs: [
         for (final entry in completed) ...?entry.result.plan?.cleanupRefs,
       ],
@@ -1005,7 +878,7 @@ interface class PackLifecycleService {
           source: plans.first.source,
           resources: [for (final plan in plans) ...plan.resources],
           warnings: [for (final plan in plans) ...plan.warnings],
-          policy: _policyChange(request, pack),
+          policy: packPolicyChange(request, pack),
           cleanupRefs: [for (final plan in plans) ...plan.cleanupRefs],
         );
         stdout.writeln(reviewPlan.renderText());
@@ -1082,7 +955,7 @@ interface class PackLifecycleService {
     }
 
     for (final type in types) {
-      final expectedKinds = _isSkillFamily(type)
+      final expectedKinds = isSkillFamilyResourceType(type)
           ? const {
               ArtifactKind.skillCopy,
               ArtifactKind.skillLink,
@@ -1109,7 +982,7 @@ interface class PackLifecycleService {
     }
 
     if (sourceRouting) {
-      final acquired = await _acquire(
+      final acquired = await _packAcquisition.acquire(
         pack,
         configuration,
         request: request,
@@ -1123,20 +996,20 @@ interface class PackLifecycleService {
             for (final candidate in await _discovery.scopeCandidates(
               acquired.workspace,
               pack,
-              _readSourceCatalog(acquired.workspace),
+              _catalogReader.read(acquired.workspace),
             )) {
               if (!candidate.promptCandidate) continue;
               match(type, candidate.name);
             }
             continue;
           }
-          for (final candidate in await _validationCandidates(
+          for (final candidate in await _validationInspector.candidates(
             acquired.workspace,
             pack,
             type,
             agentProfile: _targetAgentProfile(request.target),
           )) {
-            final inspected = _inspectPackResource(candidate, pack);
+            final inspected = _validationInspector.inspect(candidate, pack);
             final name = inspected.name;
             if (name != null) match(type, name);
           }
@@ -1232,7 +1105,11 @@ interface class PackLifecycleService {
     PackConfiguration configuration,
     PackDefinition pack,
   ) async {
-    final acquired = await _acquire(pack, configuration, request: request);
+    final acquired = await _packAcquisition.acquire(
+      pack,
+      configuration,
+      request: request,
+    );
     final workspace = acquired.workspace;
     try {
       final types = _requestResourceTypes(request);
@@ -1240,26 +1117,26 @@ interface class PackLifecycleService {
           ? await _discovery.scopeCandidates(
               workspace,
               pack,
-              _readSourceCatalog(workspace),
+              _catalogReader.read(workspace),
             )
           : const <PackScopeCandidate>[];
-      final inspected = <_InspectedPackResource>[];
+      final inspected = <InspectedPackResource>[];
       for (final type in types) {
         if (type == PackResourceType.prompt) continue;
-        for (final candidate in await _validationCandidates(
+        for (final candidate in await _validationInspector.candidates(
           workspace,
           pack,
           type,
           agentProfile: _targetAgentProfile(request.target),
         )) {
-          inspected.add(_inspectPackResource(candidate, pack));
+          inspected.add(_validationInspector.inspect(candidate, pack));
         }
       }
       for (final candidate in scope) {
         if (!candidate.promptCandidate) continue;
         inspected.add(
-          _InspectedPackResource(
-            candidate: _PackValidationCandidate(
+          InspectedPackResource(
+            candidate: PackValidationCandidate(
               type: PackResourceType.prompt,
               relativePath: candidate.id,
               path: candidate.path,
@@ -1271,9 +1148,13 @@ interface class PackLifecycleService {
           ),
         );
       }
-      inspected.sort(_compareInspectedResources);
-      _requireUniqueValidationNames(inspected, pack);
-      final selected = _selectValidatedResources(request, pack, inspected);
+      inspected.sort(compareInspectedResources);
+      _validationInspector.requireUniqueNames(inspected, pack);
+      final selected = _validationInspector.selectValidated(
+        only: request.only,
+        pack: pack,
+        resources: inspected,
+      );
       final failures = <String>[
         for (final resource in selected)
           ...resource.failures.map((failure) => '${resource.label}: $failure'),
@@ -1353,7 +1234,7 @@ interface class PackLifecycleService {
     PackLifecycleRequest request,
     PackDefinition pack,
     PackConfiguration configuration,
-    List<_InspectedPackResource> scope,
+    List<InspectedPackResource> scope,
   ) async {
     final requested = _requestedTargets(request, pack, configuration);
     final targets = requested.isEmpty
@@ -1387,7 +1268,7 @@ interface class PackLifecycleService {
     PackLifecycleRequest request,
     PackDefinition pack,
     PackConfiguration configuration,
-    List<_InspectedPackResource> scope,
+    List<InspectedPackResource> scope,
   ) async {
     late final List<String> targets;
     try {
@@ -1443,7 +1324,11 @@ interface class PackLifecycleService {
           }
           continue;
         }
-        final acquired = await _acquire(pack, configuration, request: request);
+        final acquired = await _packAcquisition.acquire(
+          pack,
+          configuration,
+          request: request,
+        );
         await acquired.workspace.close();
       }
     }
@@ -1521,21 +1406,18 @@ interface class PackLifecycleService {
       dryRun: true,
       yes: true,
     );
-    final acquired = await _acquire(
+    final acquired = await _packAcquisition.acquire(
       pack,
       configuration,
       request: lifecycleRequest,
     );
     try {
       final workspace = acquired.workspace;
-      final catalog = _readSourceCatalog(workspace, type: PackResourceType.mcp);
-      final discovered = _mcpAdmission.discoverNative(
-        workspace.selectedRoot,
-        declaredPluginRoots: [
-          for (final entry in catalog?.plugins ?? const <PluginCatalogEntry>[])
-            entry.path,
-        ],
+      final catalog = _catalogReader.read(
+        workspace,
+        type: PackResourceType.mcp,
       );
+      final discovered = _mcpAdmission.discoverNative(workspace.selectedRoot);
       final candidates = <PackDiscoveryCandidate>[];
       final seen = <String>{};
       for (final declaration in catalog?.mcp ?? const <PackMcpDeclaration>[]) {
@@ -1578,371 +1460,12 @@ interface class PackLifecycleService {
     }
   }
 
-  /// Inventories the Portable Plugin candidates of a pack source.
-  ///
-  /// Plugin discovery is an explicit opt-in that cannot be combined with
-  /// other kinds. It validates each candidate statically and never writes.
-  /// Installs explicitly selected intact Portable Plugins into explicitly
-  /// requested harness lanes.
-  ///
-  /// The whole Plugin × harness matrix is planned and preflighted before any
-  /// write, and every refusal of the approval contract happens before writes.
-  Future<PackOperationResult> _executePluginRequest(
-    PackLifecycleRequest request,
-  ) async {
-    if (request.operation != PackOperation.install) {
-      throw MambaException(
-        'Portable Plugin ${request.operation.name} is not yet available; '
-        'review Plugin candidates with `pack discover --type plugin`.',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-    final lanes = _validatePluginInstallRequest(request);
-    final context = _context(request);
-    final configuration = _loadPackConfiguration(
-      context: context,
-      environment: request.environment,
-      configPath: request.configPath,
-      scope: request.scope,
-    );
-    final pack = _resolvePack(request.pack!, configuration, context);
-    if (pack == null) {
-      throw MambaException(
-        'No configured pack or source matches ${request.pack} in ${configuration.configPath}.',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-    // Acquisition is read-only: only the registered lane drivers write. The
-    // release selection and interactive acquisition options still apply.
-    final acquired = await _acquire(
-      pack,
-      configuration,
-      request: PackLifecycleRequest(
-        operation: PackOperation.install,
-        resourceType: PackResourceType.plugin,
-        pack: request.pack,
-        processWorkingDirectory: request.processWorkingDirectory,
-        environment: request.environment,
-        scope: request.scope,
-        cwd: request.cwd,
-        projectRoot: request.projectRoot,
-        home: request.home,
-        geminiDir: request.geminiDir,
-        stateDir: request.stateDir,
-        configPath: request.configPath,
-        release: request.release,
-        bump: request.bump,
-        includePrerelease: request.includePrerelease,
-        interactive: request.interactive,
-        dryRun: true,
-        yes: request.yes,
-      ),
-    );
-    final workspace = acquired.workspace;
-    try {
-      final source = resolvePluginCandidateSource(
-        _readSourceCatalog(workspace, type: PackResourceType.plugin),
-        discoveryRoot: pack.discovery.pluginsDirectory,
-      );
-      final candidates = PluginCandidateDiscovery(fileSystem: _fileSystem)
-          .discover(
-            workspace.selectedRoot,
-            source,
-            omittedLinkPaths: _packRelativeOmittedLinks(workspace),
-          );
-      final selected = resolvePluginSelection(candidates, request.only);
-      final planner = PluginInstallPlanner(
-        fileSystem: _fileSystem,
-        registry: _pluginDrivers,
-      );
-      final sourceJson = _sourceJson(pack, workspace.provenance);
-      PluginInstallPlanRequest planRequest(bool activate) =>
-          PluginInstallPlanRequest(
-            pack: pack.key,
-            source: sourceJson,
-            plugins: selected,
-            lanes: lanes,
-            scope: context.scope,
-            activate: activate,
-            cwd: context.cwd,
-            projectRoot: context.projectRoot,
-            home: context.home,
-            environment: request.environment,
-          );
-      final plan = await planner.plan(planRequest(request.clientInstall));
-      final approval = PluginInstallApproval(
-        clientInstall: request.clientInstall,
-        yes: request.yes,
-        ackClientsStopped: request.ackClientsStopped,
-        ackSharedActivation: request.ackSharedActivation,
-        allowIncompatibleTargets: request.allowIncompatibleTargets,
-        reviewedPlan: request.reviewedPlan,
-      );
-      Future<String> activationCommand() async => pluginActivationCommand(
-        request.clientInstall ? plan : await planner.plan(planRequest(true)),
-        selectors: request.only,
-        pack: request.pack,
-        contextArguments: _pluginContextArguments(request),
-        allowIncompatibleTargets: request.allowIncompatibleTargets,
-      );
-      PackOperationResult result(PluginInstallReport report) =>
-          PackOperationResult(
-            operation: 'plugins.install',
-            outcome: report.outcome,
-            context: {
-              'scope': context.scope.name,
-              'targets': [
-                for (final lane in {...lanes}) lane.name,
-              ],
-            },
-            source: sourceJson,
-            resources: const <PackResourceResult>[],
-            dryRun: request.dryRun,
-            report: report,
-            exitCode: report.exitCode,
-          );
-      requireCurrentPluginPlan(plan, approval);
-      if (request.dryRun) {
-        return result(
-          PluginInstallReport(
-            plan: plan,
-            activationCommand: await activationCommand(),
-          ),
-        );
-      }
-      var allowIncompatible = request.allowIncompatibleTargets;
-      if (request.interactive && !request.yes) {
-        // The command line owns the one interactive review surface; the
-        // service never renders a second review of its own.
-        final review = request.pluginReview;
-        if (review == null) {
-          throw MambaException(
-            'Interactive Plugin installation requires the command-line review; '
-            'nothing was written. Review with --dry-run and approve with '
-            '--reviewed-plan and --yes.',
-            exitCode: PackProcessStatus.invalidInput.code,
-          );
-        }
-        if (!await review(plan)) {
-          throw MambaException(
-            'Plugin installation cancelled; nothing was written.',
-            exitCode: PackProcessStatus.cancelled.code,
-          );
-        }
-        // The interactive acknowledgement covers the disclosed incompatible
-        // lanes, clients being stopped and any shared activation.
-        allowIncompatible = true;
-      } else {
-        requireUnattendedPluginApproval(plan, approval);
-      }
-      final matrix = await plan.run(
-        allowIncompatibleTargets: allowIncompatible,
-      );
-      // Any lane left only available, declined or not, gets the exact
-      // reactivation command, planned against the state after publication.
-      final leftAvailable = matrix.lanes.any(
-        (lane) => lane.outcomes.any(
-          (outcome) => outcome.status == PluginLaneStatus.availabilityOnly,
-        ),
-      );
-      return result(
-        PluginInstallReport(
-          plan: plan,
-          result: matrix,
-          activated: request.clientInstall,
-          activationCommand: !request.clientInstall || leftAvailable
-              ? await activationCommand()
-              : null,
-        ),
-      );
-    } finally {
-      await workspace.close();
-    }
-  }
-
-  /// Validates the explicit selectors and harness lanes of a Plugin install.
-  List<PortablePluginLane> _validatePluginInstallRequest(
-    PackLifecycleRequest request,
-  ) {
-    Never refuse(String message) => throw MambaException(
-      message,
-      exitCode: PackProcessStatus.invalidInput.code,
-    );
-    if (_requestResourceTypes(request).length > 1) {
-      refuse('--type plugin cannot be combined with other resource types.');
-    }
-    if (request.pack == null) refuse('A pack is required.');
-    if (request.only.isEmpty) {
-      refuse(
-        '--type plugin requires explicit Plugin selectors: pass --only with '
-        'a Pack-relative Plugin root or a unique manifest name. There is no '
-        'implicit all-Plugins selection.',
-      );
-    }
-    final names = PortablePluginLane.values.map((lane) => lane.name).join(', ');
-    final requested = [
-      ...request.targets,
-      if (request.targets.isEmpty && request.target != null) request.target!,
-    ];
-    if (requested.isEmpty) {
-      refuse(
-        '--type plugin requires one or more explicit --target values from '
-        '$names; no harness is inferred and there is no default of all '
-        'harnesses.',
-      );
-    }
-    final lanes = <PortablePluginLane>[];
-    for (final target in requested) {
-      final lane = PortablePluginLane.values.asNameMap()[target.trim()];
-      if (lane == null) {
-        refuse(
-          'Unsupported Plugin --target '
-          '${ValidationDiagnostics.escape(target)}; choose from $names.',
-        );
-      }
-      if (lanes.contains(lane)) {
-        refuse('Duplicate Plugin --target ${lane.name}.');
-      }
-      lanes.add(lane);
-    }
-    // --ack-shared-activation also acknowledges a shared availability
-    // publication, so only --ack-clients-stopped needs an activation.
-    if (!request.clientInstall && request.ackClientsStopped) {
-      refuse(
-        '--ack-clients-stopped acknowledges an activation; it requires '
-        '--client-install.',
-      );
-    }
-    return lanes;
-  }
-
-  /// The context and release selection a Plugin rerun command repeats, so
-  /// the rerun resolves the same source into the same destination.
-  List<String> _pluginContextArguments(PackLifecycleRequest request) => [
-    if (request.release case final release?) ...['--release', release],
-    if (request.bump case final bump?) ...['--bump', bump],
-    if (request.includePrerelease) '--include-prerelease',
-    if (request.cwd case final cwd?) ...['--cwd', cwd],
-    if (request.projectRoot case final root?) ...['--project-root', root],
-    if (request.home case final home?) ...['--home', home],
-    if (request.geminiDir case final dir?) ...['--gemini-dir', dir],
-    if (request.stateDir case final dir?) ...['--state-dir', dir],
-    if (request.configPath case final config?) ...['--config', config],
-  ];
-
-  /// The omitted source links of [workspace] as Pack-relative paths. The
-  /// acquisition records them relative to the materialized tree, which is
-  /// the selected root unless a subpath selects a directory inside it.
-  List<String> _packRelativeOmittedLinks(AcquisitionWorkspace workspace) {
-    final subpath = workspace.provenance.subpath;
-    // The comparisons fold case like the catalog parser: on a
-    // case-insensitive filesystem a materialized path whose casing differs
-    // from the configured subpath still names the same directory.
-    final foldedSubpath = subpath?.toLowerCase();
-    return [
-      for (final omitted in workspace.omittedLinkPaths)
-        if (subpath == null)
-          omitted
-        else if (omitted.toLowerCase() == foldedSubpath)
-          '.'
-        else if (omitted.toLowerCase().startsWith('$foldedSubpath/'))
-          omitted.substring(subpath.length + 1),
-    ];
-  }
-
-  Future<PackDiscoveryReport> _discoverPlugins(
-    PackDiscoveryRequest request,
-  ) async {
-    if (request.types.length > 1) {
-      throw MambaException(
-        '--type plugin cannot be combined with other resource types.',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-    final context = _resolveContext(
-      processWorkingDirectory: request.processWorkingDirectory,
-      environment: request.environment,
-      scope: request.scope,
-      cwd: request.cwd,
-      projectRoot: request.projectRoot,
-      home: request.home,
-      geminiDir: request.geminiDir,
-      stateDir: request.stateDir,
-    );
-    final configuration = _loadPackConfiguration(
-      context: context,
-      environment: request.environment,
-      configPath: request.configPath,
-      scope: request.scope,
-    );
-    final pack = _resolvePack(request.pack, configuration, context);
-    if (pack == null) {
-      throw MambaException(
-        'No configured pack or source matches ${request.pack} in ${configuration.configPath}.',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-    final acquired = await _acquire(
-      pack,
-      configuration,
-      request: PackLifecycleRequest(
-        operation: PackOperation.install,
-        resourceType: PackResourceType.plugin,
-        pack: request.pack,
-        processWorkingDirectory: request.processWorkingDirectory,
-        environment: request.environment,
-        scope: request.scope,
-        cwd: request.cwd,
-        projectRoot: request.projectRoot,
-        home: request.home,
-        geminiDir: request.geminiDir,
-        stateDir: request.stateDir,
-        configPath: request.configPath,
-        dryRun: true,
-        yes: true,
-      ),
-    );
-    final workspace = acquired.workspace;
-    try {
-      final source = resolvePluginCandidateSource(
-        _readSourceCatalog(workspace, type: PackResourceType.plugin),
-        discoveryRoot: pack.discovery.pluginsDirectory,
-      );
-      final plugins = PluginCandidateDiscovery(fileSystem: _fileSystem)
-          .discover(
-            workspace.selectedRoot,
-            source,
-            omittedLinkPaths: _packRelativeOmittedLinks(workspace),
-          );
-      return PackDiscoveryReport(
-        pack: pack.key,
-        source: _sourceJson(pack, workspace.provenance),
-        candidates: [
-          for (final plugin in plugins)
-            PackDiscoveryCandidate(
-              id: plugin.root,
-              path: plugin.path,
-              kind: PackDiscoveryKind.plugin,
-              form: PackDiscoveryForm.portablePlugin,
-              plugin: plugin,
-            ),
-        ],
-        types: const <String>['plugin'],
-      );
-    } finally {
-      await workspace.close();
-    }
-  }
-
   /// Discovers the candidates of a pack source without changing any state.
   ///
   /// The discovery is a bounded read-only view. It reports every source once
   /// with its per-consumer Prompt views, and it never writes management
   /// state, enrolls a membership or advances an inventory.
   Future<PackDiscoveryReport> discover(PackDiscoveryRequest request) async {
-    if (request.types.contains(PackResourceType.plugin)) {
-      return _discoverPlugins(request);
-    }
     if (request.types.contains(PackResourceType.mcp)) {
       return _discoverMcp(request);
     }
@@ -1994,21 +1517,21 @@ interface class PackLifecycleService {
       dryRun: true,
       yes: true,
     );
-    final acquired = await _acquire(
+    final acquired = await _packAcquisition.acquire(
       pack,
       configuration,
       request: lifecycleRequest,
     );
     final workspace = acquired.workspace;
     try {
-      final catalog = _readSourceCatalog(workspace);
+      final catalog = _catalogReader.read(workspace);
       final scope = await _discovery.scopeCandidates(
         workspace,
         pack,
         catalog,
         target: request.target,
       );
-      final agents = await _validationCandidates(
+      final agents = await _validationInspector.candidates(
         workspace,
         pack,
         PackResourceType.agent,
@@ -2030,10 +1553,10 @@ interface class PackLifecycleService {
           target: request.target,
           scope: scope,
         ),
-      ]..sort(_compareDiscoveryCandidates);
+      ]..sort(comparePackDiscoveryCandidates);
       final reported = <PackDiscoveryCandidate>[];
       for (final candidate in discovered) {
-        if (!_discoveryIncludes(request, candidate)) continue;
+        if (!packDiscoveryIncludes(request, candidate)) continue;
         reported.add(
           candidate.kind == PackDiscoveryKind.skill
               ? candidate.withAdmission(
@@ -2046,7 +1569,7 @@ interface class PackLifecycleService {
         pack: pack.key,
         source: _sourceJson(pack, workspace.provenance),
         candidates: reported,
-        types: _discoveryTypes(request),
+        types: packDiscoveryTypeNames(request),
       );
     } finally {
       await workspace.close();
@@ -2054,48 +1577,8 @@ interface class PackLifecycleService {
   }
 
   /// The deterministic order of the discovered candidates.
-  int _compareDiscoveryCandidates(
-    PackDiscoveryCandidate left,
-    PackDiscoveryCandidate right,
-  ) {
-    final comparison = left.kind.index.compareTo(right.kind.index);
-    if (comparison != 0) return comparison;
-    return left.id.compareTo(right.id);
-  }
-
   /// Whether the selected kinds include one discovered candidate.
-  bool _discoveryIncludes(
-    PackDiscoveryRequest request,
-    PackDiscoveryCandidate candidate,
-  ) {
-    if (request.types.isEmpty) return true;
-    if (request.types.contains(PackResourceType.agent) &&
-        candidate.kind == PackDiscoveryKind.agent) {
-      return true;
-    }
-    if (request.types.contains(PackResourceType.prompt) &&
-        candidate.promptCandidate) {
-      return true;
-    }
-    if (request.types.contains(PackResourceType.skill) &&
-        candidate.kind == PackDiscoveryKind.skill) {
-      return true;
-    }
-    return false;
-  }
-
   /// The selected kinds of one discovery.
-  List<String> _discoveryTypes(PackDiscoveryRequest request) {
-    final types = request.types.isEmpty
-        ? const <PackResourceType>[
-            PackResourceType.skill,
-            PackResourceType.agent,
-            PackResourceType.prompt,
-          ]
-        : request.types;
-    return [for (final type in types) type.name];
-  }
-
   Future<PackOperationResult> _installOrUpdate(
     PackLifecycleRequest request,
     LifecycleContext context,
@@ -2107,7 +1590,7 @@ interface class PackLifecycleService {
       _packRecords(context, pack.key, request.resourceType),
     ).where((record) => record.lifecycle == 'live').toList();
     if (request.operation == PackOperation.update &&
-        _isSkillFamily(request.resourceType)) {
+        isSkillFamilyResourceType(request.resourceType)) {
       for (final record in existing) {
         if (record.installationRoute == null) {
           throw MambaException(
@@ -2127,7 +1610,7 @@ interface class PackLifecycleService {
       );
       if (replay != null) return replay;
     }
-    final acquired = await _acquire(
+    final acquired = await _packAcquisition.acquire(
       pack,
       configuration,
       request: request,
@@ -2136,7 +1619,7 @@ interface class PackLifecycleService {
     final workspace = acquired.workspace;
     final stagedSkills = <StagedSkill>[];
     try {
-      final catalog = _readSourceCatalog(workspace);
+      final catalog = _catalogReader.read(workspace);
       final reusableFolders = _reusableFolderApprovals(
         request,
         context,
@@ -2145,7 +1628,7 @@ interface class PackLifecycleService {
         pack,
         workspace.provenance,
       );
-      final warnings = _modeWarnings(request, pack);
+      final warnings = packModeWarnings(request, pack);
       final candidates = await _candidates(
         request,
         context,
@@ -2200,15 +1683,18 @@ interface class PackLifecycleService {
           ? detectSkillInstallationTargets(context, _fileSystem)
           : <InstallationTarget>{};
       var selected =
-          _selectCandidates(
-                request,
-                pack,
-                candidates,
-                existing,
-                selectionDecisions,
+          selectPackCandidates(
+                only: request.only,
+                operation: request.operation,
+                resourceType: request.resourceType,
+                pack: pack,
+                candidates: candidates,
+                existing: existing,
+                selectionDecisions: selectionDecisions,
               )
               .where(
-                (candidate) => !declinedGroups.contains(_groupKey(candidate)),
+                (candidate) =>
+                    !declinedGroups.contains(packCandidateGroupKey(candidate)),
               )
               .toList();
       if (request.operation == PackOperation.install &&
@@ -2233,8 +1719,9 @@ interface class PackLifecycleService {
         if (preferred.isNotEmpty) {
           selected = selected
               .where(
-                (candidate) =>
-                    preferred.contains(_harness(candidate.profile!).name),
+                (candidate) => preferred.contains(
+                  agentHarnessForProfile(candidate.profile!).name,
+                ),
               )
               .toList();
           if (selected.isEmpty) {
@@ -2245,7 +1732,7 @@ interface class PackLifecycleService {
           }
         }
       }
-      final declinedGroupCandidates = <_PackCandidate>[];
+      final declinedGroupCandidates = <PackCandidate>[];
       if (request.interactive && !request.yes && request.only.isEmpty) {
         final review = await _reviewCandidateGroups(selected);
         selected = review.selected;
@@ -2317,7 +1804,7 @@ interface class PackLifecycleService {
       final actions = <String, String>{};
       final installMethods = <String, SkillInstallMethod?>{};
       final installTargets = <String, List<String>>{};
-      final declinedCandidates = <_PackCandidate>[];
+      final declinedCandidates = <PackCandidate>[];
       final planResources = <PackResourcePlan>[];
       for (final candidate in selected) {
         final records = existing
@@ -2558,7 +2045,7 @@ interface class PackLifecycleService {
                   context.scope == LifecycleScope.project));
       if (offersDerived) {
         final perCandidate =
-            <_PackCandidate, Map<String, DerivedPromptAssessment>>{};
+            <PackCandidate, Map<String, DerivedPromptAssessment>>{};
         final eligible = <String>[];
         final ineligible = <String>[];
         for (final candidate in selected) {
@@ -2657,7 +2144,7 @@ interface class PackLifecycleService {
         source: _sourceJson(pack, workspace.provenance),
         resources: planResources,
         warnings: warnings,
-        policy: _policyChange(request, pack),
+        policy: packPolicyChange(request, pack),
       );
       await _confirmPlan(request, plan);
       return await _publishPackMutation(request, context, pack, () async {
@@ -2814,7 +2301,15 @@ interface class PackLifecycleService {
             request.savePolicy &&
             request.persistPolicy &&
             !request.noSave) {
-          _savePolicy(configuration, pack, request);
+          if (pack.update.track is ReleaseTrack) {
+            savePackPolicy(
+              fileSystem: _fileSystem,
+              configPath: configuration.configPath,
+              packKey: pack.key,
+              bump: request.bump,
+              includePrerelease: request.includePrerelease,
+            );
+          }
         }
         return PackOperationResult(
           operation: '${request.resourceType.name}s.${request.operation.name}',
@@ -2843,7 +2338,7 @@ interface class PackLifecycleService {
 
   void _preflightRecords(
     PackLifecycleRequest request,
-    List<_PackCandidate> selected,
+    List<PackCandidate> selected,
     List<InstallationRecord> existing,
   ) {
     final selectedNames = selected.map((candidate) => candidate.name).toSet();
@@ -3012,14 +2507,14 @@ interface class PackLifecycleService {
     PackLifecycleRequest request,
     LifecycleContext context,
     PackDefinition pack,
-    _PackCandidate candidate,
+    PackCandidate candidate,
     PackConfiguration configuration, {
     required List<String> targets,
     required SkillInstallMethod? method,
     Map<String, DerivedPromptAssessment>? derived,
   }) async {
     if (request.dryRun) return 'installed';
-    final unit = _installationUnit(
+    final unit = _unitFactory.installationUnit(
       context,
       candidate,
       method,
@@ -3032,7 +2527,7 @@ interface class PackLifecycleService {
           if (entry.value.content != null) entry.key: entry.value.content!,
       },
     );
-    final resource = _resourceFor(candidate, method, unit);
+    final resource = _unitFactory.resourceFor(candidate, method, unit);
     final outcome = await _lifecycleState.installResourceUnit(
       resource: resource,
       context: context,
@@ -3054,7 +2549,7 @@ interface class PackLifecycleService {
     PackLifecycleRequest request,
     LifecycleContext context,
     PackDefinition pack,
-    _PackCandidate candidate,
+    PackCandidate candidate,
     InstallationRecord record,
   ) async {
     final sameBytes = record.kind == ArtifactKind.skillLink
@@ -3085,7 +2580,11 @@ interface class PackLifecycleService {
           context: context,
           installationId: record.installationId,
           expectedOrigin: record.origin,
-          installationRoute: _routeForRecord(context, candidate, record),
+          installationRoute: _unitFactory.routeForRecord(
+            context,
+            candidate,
+            record,
+          ),
           origin: {
             ...candidate.origin,
             'targetObservation': {
@@ -3103,7 +2602,11 @@ interface class PackLifecycleService {
           context: context,
           installationId: record.installationId,
           expectedOrigin: record.origin,
-          installationRoute: _routeForRecord(context, candidate, record),
+          installationRoute: _unitFactory.routeForRecord(
+            context,
+            candidate,
+            record,
+          ),
           origin: candidate.origin,
         );
       }
@@ -3122,7 +2625,7 @@ interface class PackLifecycleService {
     if (modification != ModificationStatus.unchanged) {
       _recordEditedSnapshot(context, record);
     }
-    final resource = _resourceForRecord(candidate, record);
+    final resource = _unitFactory.resourceForRecord(candidate, record);
     await _replaceRecord(request, context, resource, record, candidate);
     return 'updated';
   }
@@ -3141,7 +2644,7 @@ interface class PackLifecycleService {
         exitCode: PackProcessStatus.invalidInput.code,
       );
     }
-    final acquired = await _acquire(
+    final acquired = await _packAcquisition.acquire(
       destination,
       configuration,
       request: request,
@@ -3149,7 +2652,7 @@ interface class PackLifecycleService {
     );
     final workspace = acquired.workspace;
     try {
-      final catalog = _readSourceCatalog(workspace);
+      final catalog = _catalogReader.read(workspace);
       if (catalog == null) {
         throw MambaException(
           'Source association requires an explicit publisher catalog with stable resource identities.',
@@ -3237,7 +2740,11 @@ interface class PackLifecycleService {
             context: context,
             installationId: record.installationId,
             expectedOrigin: record.origin,
-            installationRoute: _routeForRecord(context, candidate, record),
+            installationRoute: _unitFactory.routeForRecord(
+              context,
+              candidate,
+              record,
+            ),
             origin: candidate.origin,
           );
           results.add(_result(request, record.name, 'updated'));
@@ -3275,7 +2782,7 @@ interface class PackLifecycleService {
     PackDefinition pack,
     AcquisitionProvenance provenance,
     List<InstallationRecord> records,
-    _ReleaseEvidence? release,
+    PackReleaseEvidence? release,
   ) {
     for (final record in records) {
       final source = record.origin['source'];
@@ -3478,7 +2985,7 @@ interface class PackLifecycleService {
       }
       sourcePath = target;
     }
-    final candidate = _PackCandidate(
+    final candidate = PackCandidate(
       type: request.resourceType,
       name: record.name,
       path: sourcePath,
@@ -3497,7 +3004,7 @@ interface class PackLifecycleService {
         await _replaceRecord(
           request,
           context,
-          _resourceForRecord(candidate, record),
+          _unitFactory.resourceForRecord(candidate, record),
           record,
           candidate,
         );
@@ -3700,7 +3207,7 @@ interface class PackLifecycleService {
         exitCode: PackProcessStatus.invalidInput.code,
       );
     }
-    final acquired = await _acquire(
+    final acquired = await _packAcquisition.acquire(
       pack,
       configuration,
       request: request,
@@ -3708,7 +3215,7 @@ interface class PackLifecycleService {
     );
     final workspace = acquired.workspace;
     try {
-      final catalog = _readSourceCatalog(workspace);
+      final catalog = _catalogReader.read(workspace);
       final candidates = await _candidates(
         request,
         context,
@@ -3767,7 +3274,7 @@ interface class PackLifecycleService {
           }
         }
       }
-      final desired = _installationUnit(
+      final desired = _unitFactory.installationUnit(
         context,
         candidate,
         method,
@@ -3925,7 +3432,7 @@ interface class PackLifecycleService {
     LifecycleContext context,
     InstallationRecord record,
   ) async {
-    final resource = _resourceForExisting(record);
+    final resource = _unitFactory.resourceForExisting(record);
     if (record.kind == ArtifactKind.skillCanonical) {
       await _lifecycleState.removeCanonical(
         resource: resource,
@@ -3945,48 +3452,12 @@ interface class PackLifecycleService {
     }
   }
 
-  InstallationRoute? _routeForRecord(
-    LifecycleContext context,
-    _PackCandidate candidate,
-    InstallationRecord record,
-  ) {
-    if (candidate.type != PackResourceType.skill &&
-        candidate.type != PackResourceType.prompt) {
-      return null;
-    }
-    if (candidate.provenance == null) {
-      return candidate.historicalInstallation?.installationRoute;
-    }
-    final method = switch (record.kind) {
-      ArtifactKind.skillCanonical => SkillInstallMethod.canonical,
-      ArtifactKind.skillLink => SkillInstallMethod.sourceLink,
-      ArtifactKind.skillCopy => SkillInstallMethod.copy,
-      _ => throw StateError('Not a Skill record.'),
-    };
-    final targets =
-        record.installationRoute?.targets
-            .map((target) => target.name)
-            .toList() ??
-        (record.validatedProfiles.isNotEmpty
-            ? record.validatedProfiles
-            : [record.nativeDestination]);
-    return _installationUnit(
-      context,
-      candidate,
-      method,
-      targets,
-      PackResourceType.skill,
-      promptTargets:
-          record.installationRoute?.promptTargets ?? const <String>[],
-    ).installationRoute;
-  }
-
   Future<void> _replaceRecord(
     PackLifecycleRequest request,
     LifecycleContext context,
     LifecycleResource resource,
     InstallationRecord record,
-    _PackCandidate candidate,
+    PackCandidate candidate,
   ) async {
     final derivedWrites = <DerivedPromptWrite>[];
     final oldRoute = record.installationRoute;
@@ -4032,7 +3503,11 @@ interface class PackLifecycleService {
         installationId: record.installationId,
         source: candidate.path,
         origin: candidate.origin,
-        installationRoute: _routeForRecord(context, candidate, record),
+        installationRoute: _unitFactory.routeForRecord(
+          context,
+          candidate,
+          record,
+        ),
         exposures: candidate.historicalInstallation?.exposures,
         knownConsumers: candidate.historicalInstallation?.knownConsumers,
         validatedProfiles: candidate.historicalInstallation?.validatedProfiles,
@@ -4047,7 +3522,11 @@ interface class PackLifecycleService {
         installationId: record.installationId,
         source: candidate.path,
         origin: candidate.origin,
-        installationRoute: _routeForRecord(context, candidate, record),
+        installationRoute: _unitFactory.routeForRecord(
+          context,
+          candidate,
+          record,
+        ),
         allowModified:
             _lifecycleState.verify(record) != ModificationStatus.unchanged,
         derivedWrites: derivedWrites,
@@ -4066,654 +3545,25 @@ interface class PackLifecycleService {
     }
   }
 
-  InstallationUnitPlan _installationUnit(
-    LifecycleContext context,
-    _PackCandidate candidate,
-    SkillInstallMethod? method,
-    List<String> targets,
-    PackResourceType type, {
-    Map<String, String> derivedContents = const <String, String>{},
-    List<String> promptTargets = const <String>[],
-  }) {
-    if (type == PackResourceType.agent) {
-      final harness = _harness(candidate.profile!);
-      final root = _agents.installRoot(context, harness);
-      final location = _fileSystem.path.join(
-        root,
-        _agentSpec(harness).installationFileName(
-          candidate.path,
-          candidate.name,
-          _fileSystem.path,
-        ),
-      );
-      return InstallationUnitPlan(
-        resourceType: InstallationResourceType.agent,
-        resourceId: candidate.name,
-        nativeName: candidate.name,
-        profile: candidate.profile!.wireName,
-        method: InstallationMethod.copy,
-        status: InstallationUnitStatus.planned,
-        installationIds: const [],
-        entries: [
-          InstallationEntryPlan(
-            path: location,
-            kind: InstallationEntryKind.copy,
-            action: InstallationEntryAction.createCopy,
-            target: harness.name,
-            nativeRoot: root,
-            nativeDestination: 'native',
-            artifactKind: OwnedArtifactKind.agentFile,
-          ),
-        ],
-        sourcePath: candidate.path,
-        sourceDigest: candidate.digest,
-        origin: candidate.origin,
-      );
-    }
-
-    final selectedMethod = method!;
-    final entries = <InstallationEntryPlan>[];
-    if (selectedMethod == SkillInstallMethod.canonical) {
-      final root = _fileSystem.path.normalize(context.sharedSkillsRoot());
-      final canonical = _fileSystem.path.join(root, candidate.name);
-      entries.add(
-        InstallationEntryPlan(
-          path: canonical,
-          kind: InstallationEntryKind.content,
-          action: InstallationEntryAction.createContent,
-          target: targets
-              .where(
-                (target) =>
-                    target != 'shared' &&
-                    _fileSystem.path.equals(_skillRoot(context, target), root),
-              )
-              .firstOrNull,
-          nativeRoot: root,
-          nativeDestination: 'canonical',
-          artifactKind: OwnedArtifactKind.skillCanonical,
-        ),
-      );
-      for (final target in HarnessCatalog.instance.skillInstallationTargets.map(
-        (id) => id.wireName,
-      )) {
-        if (!targets.contains(target)) continue;
-        final exposureRoot = _skills.canonicalExposureRoot(context, target);
-        entries.add(
-          exposureRoot == null
-              ? InstallationEntryPlan(
-                  path: canonical,
-                  kind: InstallationEntryKind.consumer,
-                  action: InstallationEntryAction.recordConsumer,
-                  target: target,
-                )
-              : InstallationEntryPlan(
-                  path: _fileSystem.path.join(exposureRoot, candidate.name),
-                  kind: InstallationEntryKind.link,
-                  action: InstallationEntryAction.createLink,
-                  target: target,
-                  linkTarget: canonical,
-                  nativeLinkKind: _nativeDirectoryLinkKind,
-                  nativeRoot: exposureRoot,
-                  nativeDestination: target,
-                  artifactKind: OwnedArtifactKind.skillLink,
-                ),
-        );
-      }
-    } else {
-      for (final target in targets) {
-        final root = _fileSystem.path.normalize(_skillRoot(context, target));
-        entries.add(
-          InstallationEntryPlan(
-            path: _fileSystem.path.join(root, candidate.name),
-            kind: selectedMethod == SkillInstallMethod.copy
-                ? InstallationEntryKind.copy
-                : InstallationEntryKind.link,
-            action: selectedMethod == SkillInstallMethod.copy
-                ? InstallationEntryAction.createCopy
-                : InstallationEntryAction.createLink,
-            // Shared is a storage destination, not a compatibility profile.
-            target: target == 'shared' ? null : target,
-            linkTarget: selectedMethod == SkillInstallMethod.sourceLink
-                ? candidate.originalPath ?? candidate.path
-                : null,
-            nativeLinkKind: selectedMethod == SkillInstallMethod.sourceLink
-                ? _nativeDirectoryLinkKind
-                : null,
-            nativeRoot: root,
-            nativeDestination: target == 'shared'
-                ? 'shared'
-                : context.scope == LifecycleScope.user
-                ? HarnessCatalog.instance
-                      .requireSkillInstallation(HarnessId.fromWire(target))
-                      .userInstallationDestination!
-                : HarnessCatalog.instance
-                      .requireSkillInstallation(HarnessId.fromWire(target))
-                      .projectInstallationDestination!,
-            artifactKind: selectedMethod == SkillInstallMethod.copy
-                ? OwnedArtifactKind.skillCopy
-                : OwnedArtifactKind.skillLink,
-          ),
-        );
-      }
-    }
-    for (final derived in derivedContents.entries) {
-      final promptRoot = derivedPromptRoot(context, derived.key);
-      entries.add(
-        InstallationEntryPlan(
-          path: _fileSystem.path.join(promptRoot, '${candidate.name}.md'),
-          kind: InstallationEntryKind.template,
-          action: InstallationEntryAction.createContent,
-          nativeRoot: promptRoot,
-          nativeDestination: derived.key,
-          artifactKind: OwnedArtifactKind.promptTemplate,
-          content: derived.value,
-        ),
-      );
-    }
-    return InstallationUnitPlan(
-      resourceType: InstallationResourceType.skill,
-      resourceId: candidate.name,
-      nativeName: candidate.name,
-      profile: null,
-      method: switch (selectedMethod) {
-        SkillInstallMethod.canonical => InstallationMethod.canonical,
-        SkillInstallMethod.copy => InstallationMethod.copy,
-        SkillInstallMethod.sourceLink => InstallationMethod.sourceLink,
-      },
-      status: InstallationUnitStatus.planned,
-      installationIds: const [],
-      entries: entries,
-      sourcePath: selectedMethod == SkillInstallMethod.sourceLink
-          ? candidate.originalPath ?? candidate.path
-          : candidate.path,
-      sourceDigest: candidate.digest,
-      origin: candidate.origin,
-      installationRoute: candidate.provenance == null
-          ? null
-          : InstallationRoute(
-              source: candidate.provenance!,
-              sourceKind: AcquisitionSourceKind.collection,
-              sourceRelativePath: candidate.relativePath!,
-              packKey: candidate.origin['packKey'] as String,
-              scope: context.scope,
-              targets: [
-                for (final target in targets)
-                  InstallationRouteTarget.values.byName(target),
-              ],
-              method: switch (selectedMethod) {
-                SkillInstallMethod.canonical => InstallationMethod.canonical,
-                SkillInstallMethod.copy => InstallationMethod.copy,
-                SkillInstallMethod.sourceLink => InstallationMethod.sourceLink,
-              },
-              derivedArtifacts: candidate.derivedArtifacts,
-              promptTargets: derivedContents.isNotEmpty
-                  ? derivedContents.keys.toList()
-                  : promptTargets,
-            ),
-    );
-  }
-
-  LifecycleResource _resourceFor(
-    _PackCandidate candidate,
-    SkillInstallMethod? method,
-    InstallationUnitPlan unit,
-  ) {
-    if (candidate.type == PackResourceType.agent) {
-      return _agents.installationResource(_harness(candidate.profile!));
-    }
-    return _skills.installationResource(
-      targets: [
-        for (final entry in unit.entries)
-          if (entry.kind != InstallationEntryKind.template) ?entry.target,
-      ],
-      kind: switch (method!) {
-        SkillInstallMethod.canonical => ArtifactKind.skillCanonical,
-        SkillInstallMethod.copy => ArtifactKind.skillCopy,
-        SkillInstallMethod.sourceLink => ArtifactKind.skillLink,
-      },
-      allowedExtraFolders: candidate.extraFolders,
-    );
-  }
-
-  LifecycleResource _resourceForRecord(
-    _PackCandidate candidate,
-    InstallationRecord record,
-  ) {
-    if (record.kind == ArtifactKind.agentFile) {
-      return _agents.installationResource(
-        AgentHarness.values.firstWhere(
-          (value) => value.name == record.nativeProfile,
-        ),
-      );
-    }
-    return _skills.installationResource(
-      targets:
-          candidate.historicalInstallation?.validatedProfiles ??
-          record.validatedProfiles,
-      kind: record.kind,
-      allowedExtraFolders: candidate.extraFolders,
-    );
-  }
-
-  LifecycleResource _resourceForExisting(InstallationRecord record) {
-    if (record.kind == ArtifactKind.agentFile) {
-      return _agents.installationResource(
-        AgentHarness.values.firstWhere(
-          (value) => value.name == record.nativeProfile,
-        ),
-      );
-    }
-    return _skills.installationResource(
-      targets: record.validatedProfiles,
-      kind: record.kind,
-    );
-  }
-
-  Future<List<_PackValidationCandidate>> _validationCandidates(
-    AcquisitionWorkspace workspace,
-    PackDefinition pack,
-    PackResourceType type, {
-    NativeAgentProfile? agentProfile,
-  }) async {
-    final catalogPath = _fileSystem.path.join(
-      workspace.selectedRoot,
-      packConfigurationFileName,
-    );
-    final catalogType = skillEntityType(
-      catalogPath,
-      followLinks: false,
-      fs: _fileSystem,
-    );
-    if (catalogType == FileSystemEntityType.link) {
-      throw MambaException(
-        'The publisher catalog must not be a linked source alias.',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-    final catalog = catalogType == FileSystemEntityType.notFound
-        ? null
-        : _readSourceCatalog(workspace, type: type);
-    final paths = switch (type) {
-      PackResourceType.skill || PackResourceType.prompt => [
-        for (final entry in catalog?.skills ?? const <SkillCatalogEntry>[])
-          (entry.path, null),
-      ],
-      PackResourceType.agent => [
-        for (final entry in catalog?.agents ?? const <AgentCatalogEntry>[])
-          (entry.path, entry.profile),
-      ],
-      // MCP never reaches the native skill/agent validation pipeline; the
-      // MCP admission gate handles it before candidate discovery.
-      PackResourceType.mcp => throw StateError('MCP is handled by the gate.'),
-      // Plugins never reach the native skill/agent validation pipeline.
-      PackResourceType.plugin => throw StateError(
-        'Plugins are handled by Plugin discovery.',
-      ),
-    };
-    if (catalog?.declared == true) {
-      return [
-        for (final (relative, profile) in paths)
-          _PackValidationCandidate(
-            type: type,
-            relativePath: relative,
-            path: _validationSourcePath(workspace, relative),
-            profile: profile,
-          ),
-      ];
-    }
-    if (_isSkillFamily(type)) {
-      // A root-level discovery (`.`) also probes the conventional `skills/`
-      // directory when the source root itself yields no Skill.
-      final directories = pack.discovery.skillsDirectory == '.'
-          ? const <String>['.', 'skills']
-          : <String>[pack.discovery.skillsDirectory];
-      for (var index = 0; index < directories.length; index++) {
-        final relativeRoot = directories[index];
-        final root = _validationSourcePath(workspace, relativeRoot);
-        final rootType = skillEntityType(
-          root,
-          followLinks: false,
-          fs: _fileSystem,
-        );
-        if (rootType == FileSystemEntityType.notFound) continue;
-        if (rootType != FileSystemEntityType.directory) {
-          if (index == 0) {
-            throw MambaException(
-              'Pack discovery root must be a real directory: '
-              '${ValidationDiagnostics.escape(relativeRoot)}.',
-              exitCode: PackProcessStatus.invalidInput.code,
-            );
-          }
-          continue;
-        }
-        // A discovery root inside a Plugin boundary holds Plugin internals,
-        // never standalone Skills.
-        if (insidePluginBoundary(
-          sourceRoot: workspace.selectedRoot,
-          relativePath: relativeRoot,
-          fileSystem: _fileSystem,
-        )) {
-          continue;
-        }
-        final offerings = await discoverSkillSource(
-          root: root,
-          relativeRoot: relativeRoot,
-          refuseLinkedEntries: true,
-          subject: 'Pack',
-          budgetExitCode: PackProcessStatus.invalidInput.code,
-          linkExitCode: PackProcessStatus.invalidInput.code,
-          fileSystem: _fileSystem,
-        );
-        if (offerings.isEmpty) continue;
-        return [
-          for (final offering in offerings)
-            _PackValidationCandidate(
-              type: type,
-              relativePath: offering.path,
-              path: _validationSourcePath(workspace, offering.path),
-              profile: null,
-              discoveryRoot: offering.discoveryRoot,
-              discoveryGroup: offering.discoveryGroup,
-            ),
-        ];
-      }
-      return const [];
-    }
-    final relativeRoot = pack.discovery.agentsDirectory;
-    final root = _validationSourcePath(workspace, relativeRoot);
-    final rootType = skillEntityType(root, followLinks: false, fs: _fileSystem);
-    if (rootType == FileSystemEntityType.notFound) return const [];
-    if (rootType != FileSystemEntityType.directory) {
-      throw MambaException(
-        'Pack discovery root must be a real directory: '
-        '${ValidationDiagnostics.escape(relativeRoot)}.',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-    // An Agent discovery root inside a Plugin boundary holds Plugin
-    // internals, never standalone Agents.
-    if (insidePluginBoundary(
-      sourceRoot: workspace.selectedRoot,
-      relativePath: relativeRoot,
-      fileSystem: _fileSystem,
-    )) {
-      return const [];
-    }
-    final result = <_PackValidationCandidate>[];
-    var entries = 0;
-    Future<void> visit(
-      fslib.Directory directory,
-      String relative,
-      int depth,
-    ) async {
-      if (depth > 16) {
-        throw MambaException(
-          'Pack discovery exceeds its depth-16 budget.',
-          exitCode: PackProcessStatus.invalidInput.code,
-        );
-      }
-      final children = <fslib.FileSystemEntity>[];
-      await for (final child in directory.list(followLinks: false)) {
-        if (++entries > 20000) {
-          throw MambaException(
-            'Pack discovery exceeds its 20,000-entry budget.',
-            exitCode: PackProcessStatus.invalidInput.code,
-          );
-        }
-        children.add(child);
-      }
-      children.sort((left, right) => left.path.compareTo(right.path));
-      for (final child in children) {
-        final childRelative = p.posix.join(
-          relative,
-          _fileSystem.path.basename(child.path),
-        );
-        final childType = skillEntityType(
-          child.path,
-          followLinks: false,
-          fs: _fileSystem,
-        );
-        if (childType == FileSystemEntityType.link) {
-          throw MambaException(
-            'Pack discovery refuses linked source entries: '
-            '${ValidationDiagnostics.escape(childRelative)}.',
-            exitCode: PackProcessStatus.invalidInput.code,
-          );
-        }
-        if (childType == FileSystemEntityType.directory) {
-          // A Plugin marker is a package boundary: never descend into it.
-          if (hasPluginMarker(child.path, fileSystem: _fileSystem)) continue;
-          await visit(child as fslib.Directory, childRelative, depth + 1);
-        } else if (childType == FileSystemEntityType.file &&
-            const {
-              '.md',
-              '.toml',
-            }.contains(_fileSystem.path.extension(child.path))) {
-          result.add(
-            _PackValidationCandidate(
-              type: type,
-              relativePath: childRelative,
-              path: child.path,
-              profile: agentProfile,
-            ),
-          );
-          if (result.length > 1000) {
-            throw MambaException(
-              'Pack discovery exceeds its 1,000-resource budget.',
-              exitCode: PackProcessStatus.invalidInput.code,
-            );
-          }
-        }
-      }
-    }
-
-    await visit(_fileSystem.directory(root), relativeRoot, 0);
-    return result;
-  }
-
-  String _validationSourcePath(
-    AcquisitionWorkspace workspace,
-    String relative,
-  ) {
-    if (relative == '.') return workspace.selectedRoot;
-    final path = _catalogPath(workspace, relative);
-    var current = workspace.selectedRoot;
-    if (relative != '.') {
-      for (final segment in p.posix.split(relative)) {
-        current = _fileSystem.path.join(current, segment);
-        if (skillEntityType(current, followLinks: false, fs: _fileSystem) ==
-            FileSystemEntityType.link) {
-          throw MambaException(
-            'Pack source paths must not contain linked aliases: '
-            '${ValidationDiagnostics.escape(relative)}.',
-            exitCode: PackProcessStatus.invalidInput.code,
-          );
-        }
-      }
-    }
-    return path;
-  }
-
-  _InspectedPackResource _inspectPackResource(
-    _PackValidationCandidate candidate,
-    PackDefinition pack,
-  ) {
-    String? name;
-    final failures = <String>[];
-    final warnings = <String>[];
-    try {
-      if (_isSkillFamily(candidate.type)) {
-        name = readDeclaredSkillName(candidate.path, fs: _fileSystem);
-        final approvedExtraFolders = pack.resources.skills.overrides
-            .where((override) => override.name == name)
-            .expand((override) => override.extraFolders)
-            .toSet();
-        _admission.inspect(
-          candidate.path,
-          approvedExtraFolders: approvedExtraFolders,
-        );
-        final report = validateSkill(candidate.path, fs: _fileSystem);
-        for (final diagnostic in report.diagnostics) {
-          final label =
-              'native: ${_validationDiagnosticLabel(diagnostic.code, diagnostic.field)}';
-          if (diagnostic.severity == DiagnosticSeverity.error) {
-            failures.add(label);
-          } else {
-            warnings.add(label);
-          }
-        }
-      } else if (candidate.profile == null) {
-        failures.add(
-          'eligibility: NATIVE_PROFILE_REQUIRED: discovered Agents require an '
-          'explicit catalog profile (claude, codex, pi-common, or '
-          'antigravity); no profile was inferred',
-        );
-      } else {
-        final report = inspectNativeAgent(
-          AgentInspectionInput(
-            nativeFile: candidate.path,
-            harness: _harness(candidate.profile!),
-          ),
-          operation: AgentOperation.validate,
-          fileSystem: _fileSystem,
-        );
-        final identity = report.identity['name'];
-        if (identity is Map<String, Object?>) {
-          name = identity['resolved'] as String?;
-        }
-        if (name == null) {
-          failures.add('native: NATIVE_NAME_UNRESOLVED');
-        }
-        for (final diagnostic in report.diagnostics) {
-          final label =
-              'native: ${_validationDiagnosticLabel(diagnostic.code, diagnostic.field)}';
-          if (diagnostic.severity == AgentDiagnosticSeverity.error) {
-            failures.add(label);
-          } else {
-            warnings.add(label);
-          }
-        }
-      }
-    } on MambaException catch (error) {
-      failures.add(
-        _isSkillFamily(candidate.type)
-            ? 'eligibility: SKILL_SOURCE_REJECTED (source): the Skill root, '
-                  'marker, name, or tree was not admitted '
-                  '(status ${error.exitCode})'
-            : 'eligibility: NATIVE_INSPECTION_INCOMPLETE: validation could '
-                  'not complete safely (status ${error.exitCode})',
-      );
-    }
-    return _InspectedPackResource(
-      candidate: candidate,
-      name: name,
-      failures: failures,
-      warnings: warnings,
-    );
-  }
-
-  String _validationDiagnosticLabel(String code, String? field) => field == null
-      ? ValidationDiagnostics.escape(code)
-      : '${ValidationDiagnostics.escape(code)} '
-            '(${ValidationDiagnostics.escape(field)})';
-
-  void _requireUniqueValidationNames(
-    List<_InspectedPackResource> resources,
-    PackDefinition pack,
-  ) {
-    final names = <String, List<_InspectedPackResource>>{};
-    for (final resource in resources) {
-      if (resource.name != null) {
-        names.putIfAbsent(resource.name!, () => []).add(resource);
-      }
-    }
-    final duplicates = names.entries
-        .where(
-          (entry) =>
-              entry.value.length > 1 &&
-              entry.value
-                      .map((resource) => resource.candidate.type)
-                      .toSet()
-                      .length !=
-                  entry.value.length,
-        )
-        .map((entry) => entry.key)
-        .toList();
-    if (duplicates.isNotEmpty) {
-      throw MambaException(
-        'Duplicate native name(s) in pack ${pack.key}: '
-        '${duplicates.map(ValidationDiagnostics.escape).join(', ')}.',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-  }
-
-  List<_InspectedPackResource> _selectValidatedResources(
-    PackLifecycleRequest request,
-    PackDefinition pack,
-    List<_InspectedPackResource> resources,
-  ) {
-    if (request.only.isNotEmpty) {
-      final unknown = request.only
-          .where((name) => resources.every((resource) => resource.name != name))
-          .toList();
-      if (unknown.isNotEmpty) {
-        throw MambaException(
-          'Unknown native name(s) in pack ${pack.key}: '
-          '${unknown.map(ValidationDiagnostics.escape).join(', ')}.',
-          exitCode: PackProcessStatus.invalidInput.code,
-        );
-      }
-      final ambiguous = request.only.where((name) {
-        final matches = resources
-            .where((resource) => resource.name == name)
-            .toList();
-        return matches.length > 1;
-      }).toList();
-      if (ambiguous.isNotEmpty) {
-        throw MambaException(
-          'Ambiguous native name(s) across selected types: '
-          '${ambiguous.map(ValidationDiagnostics.escape).join(', ')}; '
-          'select one --type.',
-          exitCode: PackProcessStatus.invalidInput.code,
-        );
-      }
-      return resources
-          .where(
-            (resource) =>
-                resource.name == null || request.only.contains(resource.name),
-          )
-          .toList();
-    }
-    return resources.where((resource) {
-      final name = resource.name;
-      if (name == null) return true;
-      final rules = _isSkillFamily(resource.candidate.type)
-          ? pack.resources.skills
-          : pack.resources.agents;
-      return !rules.exclusions.contains(name);
-    }).toList();
-  }
-
-  Future<List<_PackCandidate>> _candidates(
+  Future<List<PackCandidate>> _candidates(
     PackLifecycleRequest request,
     LifecycleContext context,
     AcquisitionWorkspace workspace,
     SourceCatalog? catalog,
     PackDefinition pack,
-    _ReleaseEvidence? release, {
+    PackReleaseEvidence? release, {
     Map<String, Set<String>> reusableFolders = const <String, Set<String>>{},
     List<StagedSkill>? stagedSkills,
     List<PackWarning>? warnings,
   }) async {
     final discovered = catalog == null
-        ? await _validationCandidates(
+        ? await _validationInspector.candidates(
             workspace,
             pack,
             request.resourceType,
             agentProfile: _targetAgentProfile(request.target),
           )
-        : const <_PackValidationCandidate>[];
+        : const <PackValidationCandidate>[];
     final paths = request.promptSelection
         ? [
             for (final candidate in await _discovery.scopeCandidates(
@@ -4759,7 +3609,10 @@ interface class PackLifecycleService {
                 candidate.discoveryGroup,
               ),
           ];
-    final folderApprovals = _folderApprovals(request.allowFolder);
+    final folderApprovals = parseFolderApprovals(
+      request.allowFolder,
+      basename: _fileSystem.path.basename,
+    );
     final rules = request.resourceType == PackResourceType.skill
         ? pack.resources.skills
         : pack.resources.agents;
@@ -4767,10 +3620,10 @@ interface class PackLifecycleService {
       for (final override in rules.overrides)
         override.name: override.extraFolders.toSet(),
     };
-    final result = <_PackCandidate>[];
+    final result = <PackCandidate>[];
     final names = <String, String>{};
     for (final (relative, profile, discoveryRoot, discoveryGroup) in paths) {
-      final path = _catalogPath(workspace, relative);
+      final path = _catalogReader.path(workspace, relative);
       final String name;
       var extraFolders = <String>{};
       var candidatePath = path;
@@ -4842,7 +3695,9 @@ interface class PackLifecycleService {
             exitCode: PackProcessStatus.invalidInput.code,
           );
         }
-        final resource = _agents.installationResource(_harness(profile));
+        final resource = _agents.installationResource(
+          agentHarnessForProfile(profile),
+        );
         name = (await resource.inspect(path, context)).name;
       }
       final previous = names[name];
@@ -4875,7 +3730,7 @@ interface class PackLifecycleService {
         if (profile != null) 'profile': profile.wireName,
       };
       result.add(
-        _PackCandidate(
+        PackCandidate(
           type: request.resourceType,
           name: name,
           path: candidatePath,
@@ -4910,118 +3765,31 @@ interface class PackLifecycleService {
         ),
       );
     }
-    result.sort(_compareCandidates);
+    result.sort(comparePackCandidates);
     return result;
   }
 
-  List<_PackCandidate> _selectCandidates(
-    PackLifecycleRequest request,
-    PackDefinition pack,
-    List<_PackCandidate> candidates,
-    List<InstallationRecord> existing,
-    Map<String, bool> selectionDecisions,
-  ) {
-    final rules = request.resourceType == PackResourceType.skill
-        ? pack.resources.skills
-        : pack.resources.agents;
-    if (request.only.isNotEmpty) {
-      final known = <String>{
-        ...candidates.map((candidate) => candidate.name),
-        ...existing.map((record) => record.name),
-      };
-      final unknown = request.only
-          .where((name) => !known.contains(name))
-          .toList();
-      if (unknown.isNotEmpty) {
-        throw MambaException(
-          'Unknown native name(s) in pack ${pack.key}: ${unknown.join(', ')}.',
-          exitCode: PackProcessStatus.invalidInput.code,
-        );
-      }
-      return candidates
-          .where((candidate) => request.only.contains(candidate.name))
-          .toList();
-    }
-    return candidates.where((candidate) {
-      if (rules.exclusions.contains(candidate.name) ||
-          selectionDecisions[candidate.name] == false) {
-        return false;
-      }
-      if (selectionDecisions[candidate.name] == true) return true;
-      if (request.operation == PackOperation.update &&
-          existing.every((record) => record.name != candidate.name)) {
-        return true;
-      }
-      return true;
-    }).toList();
-  }
-
-  Map<String, Set<String>> _reusableFolderApprovals(
-    PackLifecycleRequest request,
-    LifecycleContext context,
-    PackConfiguration configuration,
-    List<InstallationRecord> records,
-    PackDefinition pack,
-    AcquisitionProvenance provenance,
-  ) {
-    final approvals =
-        PackState(
-          fileSystem: _fileSystem,
-          stateDirectory: context.stateRoot(),
-        ).read().approvals.where((approval) {
-          return approval['packKey'] == pack.key &&
-              approval['resourceType'] == request.resourceType.name &&
-              approval['scope'] == context.scope.name &&
-              approval['sourceRequested'] == provenance.requestedLocator &&
-              approval['sourceResolved'] == provenance.resolvedLocator;
-        }).toList();
-    final result = <String, Set<String>>{};
-    for (final approval in approvals) {
-      final name = approval['resourceName'];
-      final folder = approval['folder'];
-      if (name is! String || folder is! String) continue;
-      final matchingRecords = records
-          .where((record) => record.name == name)
-          .toList();
-      final requestedTargets = request.target != null
-          ? <String>{request.target!}
-          : pack.install.targets.isNotEmpty
-          ? pack.install.targets.toSet()
-          : configuration.cli.install.targets.toSet();
-      final destinationMatches = matchingRecords.isEmpty
-          ? requestedTargets.contains(approval['destination']) ||
-                (requestedTargets.contains('codex') &&
-                    const {
-                      'shared',
-                      'canonical',
-                    }.contains(approval['destination']))
-          : matchingRecords.any(
-              (record) => record.nativeDestination == approval['destination'],
-            );
-      if (!destinationMatches) continue;
-      result.putIfAbsent(name, () => <String>{}).add(folder);
-    }
-    return result;
-  }
-
-  Future<({List<_PackCandidate> selected, List<_PackCandidate> declined})>
-  _reviewCandidateGroups(List<_PackCandidate> candidates) async {
+  Future<({List<PackCandidate> selected, List<PackCandidate> declined})>
+  _reviewCandidateGroups(List<PackCandidate> candidates) async {
     final grouped = candidates.any(
       (candidate) => candidate.discoveryGroup != null,
     );
-    if (!grouped) return (selected: candidates, declined: <_PackCandidate>[]);
-    final groups = <String, List<_PackCandidate>>{};
+    if (!grouped) return (selected: candidates, declined: <PackCandidate>[]);
+    final groups = <String, List<PackCandidate>>{};
     for (final candidate in candidates) {
       if (candidate.discoveryGroup == null) continue;
       groups
-          .putIfAbsent(_groupKey(candidate), () => <_PackCandidate>[])
+          .putIfAbsent(
+            packCandidateGroupKey(candidate),
+            () => <PackCandidate>[],
+          )
           .add(candidate);
     }
-    final selected = <_PackCandidate>[
+    final selected = <PackCandidate>[
       for (final candidate in candidates)
         if (candidate.discoveryGroup == null) candidate,
     ];
-    final declined = <_PackCandidate>[];
+    final declined = <PackCandidate>[];
     for (final entry in groups.entries) {
       final offerings = entry.value;
       final group = offerings.first.discoveryGroup!;
@@ -5040,82 +3808,66 @@ interface class PackLifecycleService {
         selected.addAll([for (final index in indices) offerings[index]]);
       }
     }
-    selected.sort(_compareCandidates);
+    selected.sort(comparePackCandidates);
     return (selected: selected, declined: declined);
+  }
+
+  Map<String, Set<String>> _reusableFolderApprovals(
+    PackLifecycleRequest request,
+    LifecycleContext context,
+    PackConfiguration configuration,
+    List<InstallationRecord> records,
+    PackDefinition pack,
+    AcquisitionProvenance provenance,
+  ) {
+    final requestedTargets = request.target != null
+        ? <String>{request.target!}
+        : pack.install.targets.isNotEmpty
+        ? pack.install.targets.toSet()
+        : configuration.cli.install.targets.toSet();
+    return const PackSelectionStore().reusableFolderApprovals(
+      state: _packState(context),
+      packKey: pack.key,
+      resourceType: request.resourceType,
+      scope: context.scope,
+      provenance: provenance,
+      records: records,
+      requestedTargets: requestedTargets,
+    );
   }
 
   Set<String> _declinedGroups(
     LifecycleContext context,
     String packKey,
     PackResourceType type,
-  ) {
-    return {
-      for (final selection in PackState(
-        fileSystem: _fileSystem,
-        stateDirectory: context.stateRoot(),
-      ).read().selections)
-        if (selection['packKey'] == packKey &&
-            selection['resourceType'] == type.name &&
-            selection['scope'] == context.scope.name &&
-            selection['membership'] == 'group' &&
-            selection['selected'] == false &&
-            selection['resourceName'] is String)
-          selection['resourceName']! as String,
-    };
-  }
+  ) => const PackSelectionStore().declinedGroups(
+    state: _packState(context),
+    packKey: packKey,
+    type: type,
+    scope: context.scope,
+  );
 
   void _recordGroupDecline(
     LifecycleContext context,
     String packKey,
-    _PackCandidate candidate,
-  ) {
-    PackState(
-      fileSystem: _fileSystem,
-      stateDirectory: context.stateRoot(),
-    ).recordSelections([
-      {
-        'packKey': packKey,
-        'resourceType': candidate.type.name,
-        'resourceName': _groupKey(candidate),
-        'scope': context.scope.name,
-        'selected': false,
-        'reason': 'declined',
-        'excluded': true,
-        'membership': 'group',
-        'discoveryRoot': candidate.discoveryRoot,
-        'group': candidate.discoveryGroup,
-        'updatedAt': DateTime.now().toUtc().toIso8601String(),
-      },
-    ]);
-  }
+    PackCandidate candidate,
+  ) => const PackSelectionStore().recordGroupDecline(
+    state: _packState(context),
+    packKey: packKey,
+    candidate: candidate,
+    scope: context.scope,
+  );
 
   Map<String, bool> _selectionDecisions(
     LifecycleContext context,
     String packKey,
     PackResourceType type,
-  ) {
-    final result = <String, bool>{};
-    for (final selection in PackState(
-      fileSystem: _fileSystem,
-      stateDirectory: context.stateRoot(),
-    ).read().selections) {
-      if (selection['packKey'] != packKey ||
-          selection['resourceType'] != type.name ||
-          selection['scope'] != context.scope.name ||
-          selection['resourceName'] is! String) {
-        continue;
-      }
-      final name = selection['resourceName']! as String;
-      if (selection['excluded'] == true ||
-          (selection['reason'] == 'declined' &&
-              selection['selected'] == false)) {
-        result[name] = false;
-      } else if (selection['selected'] == true) {
-        result[name] = true;
-      }
-    }
-    return result;
-  }
+  ) => const PackSelectionStore().selectionDecisions(
+    state: _packState(context),
+    packKey: packKey,
+    type: type,
+    scope: context.scope,
+  );
 
   void _recordSelectionChoice(
     LifecycleContext context,
@@ -5124,23 +3876,15 @@ interface class PackLifecycleService {
     String name, {
     required bool selected,
     required String reason,
-  }) {
-    PackState(
-      fileSystem: _fileSystem,
-      stateDirectory: context.stateRoot(),
-    ).recordSelections([
-      {
-        'packKey': packKey,
-        'resourceType': type.name,
-        'resourceName': name,
-        'scope': context.scope.name,
-        'selected': selected,
-        'reason': reason,
-        'excluded': !selected,
-        'updatedAt': DateTime.now().toUtc().toIso8601String(),
-      },
-    ]);
-  }
+  }) => const PackSelectionStore().recordSelectionChoice(
+    state: _packState(context),
+    packKey: packKey,
+    type: type,
+    scope: context.scope,
+    name: name,
+    selected: selected,
+    reason: reason,
+  );
 
   List<InstallationRecord> _targetedRecords(
     PackLifecycleRequest request,
@@ -5177,14 +3921,14 @@ interface class PackLifecycleService {
   /// invalid Prompt.
   Future<void> _requirePromptViews(
     PackLifecycleRequest request,
-    List<_PackCandidate> selected,
+    List<PackCandidate> selected,
     PackDefinition pack,
     PackConfiguration configuration,
     List<InstallationRecord> existing,
   ) async {
     if (selected.isEmpty) return;
     final skillCandidates = selected
-        .where((candidate) => _isSkillFamily(candidate.type))
+        .where((candidate) => isSkillFamilyResourceType(candidate.type))
         .toList();
     if (skillCandidates.isEmpty) return;
     for (final candidate in skillCandidates) {
@@ -5293,133 +4037,6 @@ interface class PackLifecycleService {
   PackResourceType _recordTypeOf(PackResourceType type) =>
       type == PackResourceType.prompt ? PackResourceType.skill : type;
 
-  /// Whether the type is published through the native Skill pipeline.
-  bool _isSkillFamily(PackResourceType type) =>
-      type == PackResourceType.skill || type == PackResourceType.prompt;
-
-  Future<_AcquiredSource> _acquire(
-    PackDefinition pack,
-    PackConfiguration configuration, {
-    required PackLifecycleRequest request,
-    List<InstallationRecord> existing = const <InstallationRecord>[],
-  }) async {
-    final source = pack.source;
-    final track = pack.update.track;
-    var locator = switch (source) {
-      LocalPackSource local => local.path,
-      GitHubPackSource github => 'https://${github.host}/${github.repository}',
-      GitPackSource git => git.url,
-      DownloadPackSource download => download.url,
-    };
-    var ref = switch (track) {
-      BranchTrack branch => branch.name,
-      TagTrack tag => tag.name,
-      CommitTrack commit => commit.commit,
-      _ => null,
-    };
-    _ReleaseEvidence? release;
-    if (track is ReleaseTrack) {
-      if (source is! GitHubPackSource) {
-        throw MambaException(
-          'Release tracks require a GitHub repository source.',
-          exitCode: PackProcessStatus.invalidInput.code,
-        );
-      }
-      final current = existing.isEmpty
-          ? null
-          : switch (existing.first.origin['release']) {
-              final Map<String, Object?> value =>
-                release_policy.ReleaseCandidate(
-                  literalTag: value['literalTag']! as String,
-                  id: value['id']?.toString(),
-                  isDraft: value['draft'] == true,
-                  isPrerelease: value['prerelease'] == true,
-                ),
-              _ => null,
-            };
-      final requestedBump = request.bump ?? pack.update.bump?.name;
-      if (request.release == null && current != null && requestedBump == null) {
-        if (!request.interactive || request.yes) {
-          throw MambaException(
-            'A release update requires --bump or a saved update.bump policy; '
-            'no implicit latest or major bump is assumed.',
-            exitCode: PackProcessStatus.invalidInput.code,
-          );
-        }
-      }
-      final bump = requestedBump ?? await _promptReleaseBump(request);
-      try {
-        final resolution = await _releases.resolve(
-          source: source,
-          track: track,
-          policy: release_policy.ReleasePolicy(
-            bump: switch (bump) {
-              'patch' => release_policy.ReleaseBump.patch,
-              'minor' => release_policy.ReleaseBump.minor,
-              'major' => release_policy.ReleaseBump.major,
-              null => release_policy.ReleaseBump.major,
-              final value => throw MambaException(
-                'Unsupported release bump: $value.',
-                exitCode: PackProcessStatus.invalidInput.code,
-              ),
-            },
-            includePrerelease:
-                request.includePrerelease || pack.update.includePrerelease,
-          ),
-          current: current,
-          exactTag: request.release,
-        );
-        release = _ReleaseEvidence.fromResolution(resolution);
-        switch (resolution.acquisition) {
-          case GithubArchiveAcquisition archive:
-            locator = archive.repositoryUri.toString();
-            ref = archive.commit ?? archive.gitRef;
-          case GithubAttachmentAcquisition attachment:
-            locator = attachment.downloadUri.toString();
-            ref = null;
-            await _requireAttachmentIdentity(
-              request,
-              existing,
-              attachment,
-              resolution.release,
-            );
-        }
-      } on GithubReleaseResolverException catch (error) {
-        throw MambaException(
-          error.message,
-          exitCode: PackProcessStatus.invalidInput.code,
-        );
-      } on release_policy.ReleaseSelectionException catch (error) {
-        throw MambaException(
-          error.message,
-          exitCode: PackProcessStatus.invalidInput.code,
-        );
-      }
-    }
-    final workspace = await _acquirer.acquire(
-      AcquisitionRequest(
-        locator: locator,
-        cwd: _fileSystem.path.dirname(configuration.configPath),
-        resourceType: CatalogResourceType.skill,
-        sourceKind: AcquisitionSourceKind.collection,
-        ref: ref,
-        subpath: source.subpath,
-      ),
-    );
-    final expectedDigest = release?.attachmentDigest;
-    final actualDigest = workspace.provenance.downloadDigest;
-    if (expectedDigest != null &&
-        actualDigest != null &&
-        expectedDigest != 'sha256:$actualDigest') {
-      await workspace.close();
-      throw MambaException(
-        'Downloaded attachment bytes do not match the provider digest.',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-    return _AcquiredSource(workspace, release);
-  }
-
   static const _nativeSkillFolders = <String>{
     'references',
     'scripts',
@@ -5502,231 +4119,6 @@ interface class PackLifecycleService {
     return null;
   }
 
-  Future<String?> _promptReleaseBump(PackLifecycleRequest request) async {
-    if (request.operation == PackOperation.validate ||
-        !request.interactive ||
-        request.yes) {
-      return null;
-    }
-    final answer = await _promptChoice(
-      'Release bump [patch/minor/major]:',
-      const ['patch', 'minor', 'major'],
-    );
-    if (answer == null) {
-      throw MambaException(
-        'Release update cancelled; no implicit bump was selected.',
-        exitCode: PackProcessStatus.cancelled.code,
-      );
-    }
-    return answer;
-  }
-
-  Future<void> _requireAttachmentIdentity(
-    PackLifecycleRequest request,
-    List<InstallationRecord> existing,
-    GithubAttachmentAcquisition attachment,
-    GithubReleaseEvidence release,
-  ) async {
-    final previous = existing
-        .map((record) => record.origin['attachment'])
-        .whereType<Map<String, Object?>>()
-        .where((value) => value['name'] == attachment.name)
-        .toList();
-    if (previous.isEmpty) return;
-    final recorded = previous.first;
-    if (recorded['releaseId'] != release.id) return;
-    final same =
-        recorded['digest'] == attachment.digest &&
-        recorded['id'] == attachment.id;
-    if (same) return;
-    if (!request.interactive || request.yes) {
-      throw MambaException(
-        'Changed or unverified same-release attachment bytes require live interactive acceptance; unattended --yes cannot accept them.',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-    final accepted = await _promptYesNo(
-      'The same release attachment ${attachment.name} has changed or unverified bytes. Accept this exact candidate?',
-    );
-    if (!accepted) {
-      throw MambaException(
-        'Changed attachment review cancelled; no resource was published.',
-        exitCode: PackProcessStatus.cancelled.code,
-      );
-    }
-    GithubReleaseResolver.requireAcceptedAttachmentChange(
-      previous: GithubAttachmentEvidence(
-        releaseId: recorded['releaseId'] is int
-            ? recorded['releaseId']! as int
-            : -1,
-        attachmentId: recorded['id'] is int ? recorded['id']! as int : -1,
-        attachmentName: recorded['name'] is String
-            ? recorded['name']! as String
-            : attachment.name,
-        digest: recorded['digest'] is String
-            ? recorded['digest']! as String
-            : '',
-      ),
-      candidate: GithubReleaseResolution(
-        release: release,
-        acquisition: attachment,
-      ),
-      interactive: true,
-      accepted: true,
-    );
-  }
-
-  SourceCatalog? _readSourceCatalog(
-    AcquisitionWorkspace workspace, {
-    PackResourceType? type,
-  }) {
-    final path = _fileSystem.path.join(
-      workspace.selectedRoot,
-      packConfigurationFileName,
-    );
-    if (skillEntityType(path, followLinks: false, fs: _fileSystem) ==
-        FileSystemEntityType.notFound) {
-      return null;
-    }
-    if (skillEntityType(path, followLinks: false, fs: _fileSystem) !=
-        FileSystemEntityType.file) {
-      throw MambaException(
-        'The publisher catalog must be a regular file.',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-    final bytes = _fileSystem.file(path).readAsBytesSync();
-    if (bytes.length > 1024 * 1024) {
-      throw MambaException(
-        'The publisher catalog exceeds the 1 MiB budget.',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-    final SourceCatalog catalog;
-    try {
-      catalog = PackConfiguration.parse(
-        utf8.decode(bytes, allowMalformed: false),
-        configPath: path,
-        catalogScope: switch (type) {
-          PackResourceType.skill => PackCatalogSection.skills,
-          PackResourceType.prompt => PackCatalogSection.prompts,
-          PackResourceType.agent => PackCatalogSection.agents,
-          PackResourceType.mcp => PackCatalogSection.mcp,
-          PackResourceType.plugin || null => PackCatalogSection.all,
-        },
-      ).catalog;
-    } on PackConfigurationException catch (error) {
-      throw MambaException(
-        'Invalid publisher catalog ${error.configPath}: ${error.message}',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    } on FormatException catch (error) {
-      throw MambaException(
-        'Invalid publisher catalog: ${error.message}',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-    _refuseEncounteredPluginOwnership(workspace, catalog, path);
-    return catalog;
-  }
-
-  /// Refuses a declared standalone Skill, Agent or Prompt that lies within an
-  /// encountered Plugin boundary: a Plugin marker on the declared path or on
-  /// a directory above it. A Skill or Prompt directory is installed with its
-  /// whole tree, so one that contains a marked directory is refused too, like
-  /// one that contains a declared Plugin root. Declared Plugin roots are
-  /// already checked by the catalog parser. Only the marker is detected; the
-  /// Plugin is never parsed.
-  void _refuseEncounteredPluginOwnership(
-    AcquisitionWorkspace workspace,
-    SourceCatalog catalog,
-    String catalogPath,
-  ) {
-    if (!catalog.declared) return;
-    final declarations = [
-      for (final (index, entry) in catalog.skills.indexed)
-        ('catalog.skills[$index].path', entry.path, directory: true),
-      for (final (index, entry) in catalog.agents.indexed)
-        ('catalog.agents[$index].path', entry.path, directory: false),
-      for (final (index, entry) in catalog.prompts.indexed)
-        ('catalog.prompts[$index].path', entry.path, directory: true),
-    ];
-    final conflicts = <String>[];
-    for (final (issuePath, relative, :directory) in declarations) {
-      final root = enclosingPluginRoot(
-        sourceRoot: workspace.selectedRoot,
-        relativePath: relative,
-        fileSystem: _fileSystem,
-      );
-      if (root != null) {
-        conflicts.add(
-          '$issuePath: conflicts with the Plugin root ${jsonEncode(root)} '
-          'marked by its $pluginMarkerFileName: a Plugin owns every path '
-          'inside it, so it cannot also be declared as a standalone resource',
-        );
-        continue;
-      }
-      if (!directory) continue;
-      final contained = containedPluginRoot(
-        sourceRoot: workspace.selectedRoot,
-        relativePath: relative,
-        fileSystem: _fileSystem,
-      );
-      if (contained == null) continue;
-      conflicts.add(
-        '$issuePath: contains the Plugin root ${jsonEncode(contained)} '
-        'marked by its $pluginMarkerFileName: a Plugin owns every path '
-        'inside it, so it cannot also be installed as part of a standalone '
-        'resource',
-      );
-    }
-    if (conflicts.isEmpty) return;
-    throw MambaException(
-      'Invalid publisher catalog $catalogPath: ${conflicts.join('\n')}',
-      exitCode: PackProcessStatus.invalidInput.code,
-    );
-  }
-
-  String _catalogPath(AcquisitionWorkspace workspace, String relative) {
-    if (relative == '.') return workspace.selectedRoot;
-    if (relative.startsWith('../') ||
-        relative == '..' ||
-        p.posix.isAbsolute(relative)) {
-      throw MambaException(
-        'Catalog path escapes the package: $relative',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-    final path = _fileSystem.path.normalize(
-      _fileSystem.path.joinAll([
-        workspace.selectedRoot,
-        ...p.posix.split(relative),
-      ]),
-    );
-    if (!_fileSystem.path.isWithin(workspace.selectedRoot, path)) {
-      throw MambaException(
-        'Catalog path escapes the package: $relative',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-    if (skillEntityType(path, followLinks: false, fs: _fileSystem) ==
-        FileSystemEntityType.link) {
-      throw MambaException(
-        'Catalog entries must not be linked aliases: $relative',
-        exitCode: PackProcessStatus.invalidInput.code,
-      );
-    }
-    for (final omitted in workspace.omittedLinkPaths) {
-      if (omitted == relative || omitted.startsWith('$relative/')) {
-        throw MambaException(
-          'The selected resource contains an unsafe source link: $omitted',
-          exitCode: PackProcessStatus.invalidInput.code,
-        );
-      }
-    }
-    return path;
-  }
-
   /// Resolves the pack positional to a configured pack or an ad-hoc source.
   /// An ad-hoc source — a local directory, a GitHub repository, a Git URL,
   /// or an HTTPS download — is synthesized into a pack definition so
@@ -5740,142 +4132,15 @@ interface class PackLifecycleService {
   ) {
     final configured = configuration.findPack(key);
     if (configured != null) return configured;
-    final adHoc = _adHocPack(key, context);
+    final adHoc = adHocPack(key, cwd: context.cwd, fileSystem: _fileSystem);
     if (adHoc == null) return null;
     for (final pack in configuration.packs) {
-      if (_samePackSource(pack.source, adHoc.source)) return pack;
+      if (samePackSource(pack.source, adHoc.source, fileSystem: _fileSystem)) {
+        return pack;
+      }
     }
     return adHoc;
   }
-
-  /// Whether two pack sources name the same acquisition origin.
-  bool _samePackSource(PackSource first, PackSource second) =>
-      switch ((first, second)) {
-        (LocalPackSource a, LocalPackSource b) => _fileSystem.path.equals(
-          a.path,
-          b.path,
-        ),
-        (GitHubPackSource a, GitHubPackSource b) =>
-          a.host.toLowerCase() == b.host.toLowerCase() &&
-              a.repository.toLowerCase() == b.repository.toLowerCase(),
-        (GitPackSource a, GitPackSource b) => a.url == b.url,
-        (DownloadPackSource a, DownloadPackSource b) => a.url == b.url,
-        _ => false,
-      };
-
-  /// The synthesized definition of an ad-hoc pack source, or null when
-  /// [source] is neither an existing directory nor a supported remote
-  /// locator. Remote classification mirrors the acquisition provider: a
-  /// local directory wins over the `owner/repository` GitHub shorthand.
-  PackDefinition? _adHocPack(String source, LifecycleContext context) {
-    final packSource = _adHocSource(source, context);
-    if (packSource == null) return null;
-    return PackDefinition(
-      key: _adHocPackKey(packSource),
-      source: packSource,
-      install: const PackInstall(targets: <String>[]),
-      update: _adHocTrack(packSource),
-      resources: PackResources.empty,
-      discovery: const PackDiscovery(
-        skillsDirectory: '.',
-        agentsDirectory: 'agents',
-        promptsDirectory: 'prompts',
-      ),
-    );
-  }
-
-  /// The pack source an ad-hoc positional names, or null when it is not an
-  /// existing directory, GitHub repository, Git URL, or HTTPS download.
-  PackSource? _adHocSource(String source, LifecycleContext context) {
-    final candidate = _fileSystem.path.isAbsolute(source)
-        ? source
-        : _fileSystem.path.join(context.cwd, source);
-    final normalized = _fileSystem.path.normalize(candidate);
-    if (_fileSystem.typeSync(normalized) == FileSystemEntityType.directory) {
-      return LocalPackSource(path: normalized);
-    }
-    final shorthand = RegExp(
-      r'^[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*$',
-    ).hasMatch(source);
-    if (shorthand) {
-      return GitHubPackSource(host: 'github.com', repository: source);
-    }
-    if (RegExp(r'^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+:.+$').hasMatch(source)) {
-      return GitPackSource(url: source);
-    }
-    final uri = Uri.tryParse(source);
-    if (uri == null) return null;
-    if (uri.scheme == 'https' && uri.host.toLowerCase() == 'github.com') {
-      final segments = uri.pathSegments
-          .where((part) => part.isNotEmpty)
-          .toList();
-      if (segments.length == 2 &&
-          !uri.path.contains('//') &&
-          !uri.hasQuery &&
-          !uri.hasFragment) {
-        final repository =
-            '${segments[0]}/${segments[1].replaceAll(RegExp(r'\.git$'), '')}';
-        if (_validAdHocRepository(repository)) {
-          return GitHubPackSource(host: 'github.com', repository: repository);
-        }
-      }
-    }
-    if (uri.scheme == 'git' ||
-        uri.scheme == 'ssh' ||
-        uri.scheme == 'git+https' ||
-        (uri.scheme == 'https' && uri.path.endsWith('.git'))) {
-      return GitPackSource(
-        url: uri.scheme == 'git+https'
-            ? uri.replace(scheme: 'https').toString()
-            : source,
-      );
-    }
-    if (uri.scheme == 'http' || uri.scheme == 'https') {
-      return DownloadPackSource(url: source);
-    }
-    return null;
-  }
-
-  /// Whether [repository] has the `owner/repository` shape a GitHub source
-  /// declaration accepts.
-  static bool _validAdHocRepository(String repository) {
-    final parts = repository.split('/');
-    return parts.length == 2 &&
-        parts.every(
-          (part) =>
-              part.isNotEmpty &&
-              part != '.' &&
-              part != '..' &&
-              RegExp(r'^[A-Za-z0-9_.-]+$').hasMatch(part),
-        );
-  }
-
-  /// The update track an ad-hoc source tracks by default. Git sources follow
-  /// HEAD; downloads re-resolve the locator.
-  PackUpdate _adHocTrack(PackSource source) => switch (source) {
-    GitHubPackSource() ||
-    GitPackSource() => const PackUpdate(track: BranchTrack('HEAD')),
-    DownloadPackSource() => const PackUpdate(track: DownloadTrack()),
-    _ => const PackUpdate(track: LocalTrack()),
-  };
-
-  /// The deterministic pack key of an ad-hoc source. The same source always
-  /// resolves to the same key, so later pack operations on the same source
-  /// find the recorded installations. A GitHub repository keeps its
-  /// `owner/repository` identity because source declarations must match the
-  /// pack key; other sources hash their canonical locator.
-  static String _adHocPackKey(PackSource source) => switch (source) {
-    GitHubPackSource github =>
-      github.host.toLowerCase() == 'github.com'
-          ? github.repository.toLowerCase()
-          : '${github.host}/${github.repository}'.toLowerCase(),
-    LocalPackSource local => _adHocHash(local.path),
-    GitPackSource git => _adHocHash(git.url),
-    DownloadPackSource download => _adHocHash(download.url),
-  };
-
-  static String _adHocHash(String identity) =>
-      'adhoc-${sha256.convert(utf8.encode(identity)).toString().substring(0, 16)}';
 
   /// Registers a successfully installed ad-hoc pack in the scope's
   /// configuration so later pack operations can manage it. Registration is
@@ -5903,7 +4168,7 @@ interface class PackLifecycleService {
       final context = _context(request);
       final configuration = _loadConfiguration(request, context);
       if (configuration.findPack(key) != null) return result;
-      final pack = _adHocPack(key, context);
+      final pack = adHocPack(key, cwd: context.cwd, fileSystem: _fileSystem);
       if (pack == null || configuration.findPack(pack.key) != null) {
         return result;
       }
@@ -5911,54 +4176,18 @@ interface class PackLifecycleService {
       final configPath = configuration.configPath;
       final configDirectory = _fileSystem.path.dirname(configPath);
       for (final declared in configuration.packs) {
-        if (_samePackSource(declared.source, source)) return result;
+        if (samePackSource(declared.source, source, fileSystem: _fileSystem)) {
+          return result;
+        }
       }
-      final storedPath = source is LocalPackSource
-          ? _fileSystem.path.isWithin(configDirectory, source.path)
-                ? _fileSystem.path.relative(source.path, from: configDirectory)
-                : source.path
-          : null;
       final file = _fileSystem.file(configPath);
       final existing = file.existsSync() ? await file.readAsString() : '';
-      final header = existing.trim().isEmpty ? 'schema_version = 1\n\n' : '';
-      String table(String section) =>
-          '[packs.${jsonEncode(pack.key)}.$section]';
-      final block = StringBuffer()
-        ..writeln(existing.isNotEmpty && !existing.endsWith('\n') ? '\n' : '')
-        ..writeln(table('source'))
-        ..write(switch (source) {
-          LocalPackSource() =>
-            'kind = "local"\n'
-                'path = ${jsonEncode(storedPath)}\n',
-          GitHubPackSource github =>
-            'kind = "github"\n'
-                'host = ${jsonEncode(github.host)}\n'
-                'repository = ${jsonEncode(github.repository)}\n',
-          GitPackSource git =>
-            'kind = "git"\n'
-                'url = ${jsonEncode(git.url)}\n',
-          DownloadPackSource download =>
-            'kind = "download"\n'
-                'url = ${jsonEncode(download.url)}\n',
-        })
-        ..writeln()
-        ..writeln(table('discovery'))
-        ..writeln(
-          'skills_directory = ${jsonEncode(pack.discovery.skillsDirectory)}',
-        )
-        ..writeln(
-          'agents_directory = ${jsonEncode(pack.discovery.agentsDirectory)}',
-        )
-        ..writeln(
-          'prompts_directory = ${jsonEncode(pack.discovery.promptsDirectory)}',
-        );
-      if (source is GitHubPackSource || source is GitPackSource) {
-        block
-          ..writeln()
-          ..writeln(table('update'))
-          ..writeln('track = { kind = "branch", name = "HEAD" }');
-      }
-      final content = '$header$existing${block.toString()}';
+      final content = adHocRegistrationContent(
+        pack,
+        existing: existing,
+        configDirectory: configDirectory,
+        fileSystem: _fileSystem,
+      );
       // The generated block must keep the file a valid configuration before
       // it is written.
       PackConfiguration.parse(content, configPath: configPath);
@@ -6106,38 +4335,6 @@ interface class PackLifecycleService {
     _ => 'copy',
   };
 
-  PackPolicyChange? _policyChange(
-    PackLifecycleRequest request,
-    PackDefinition pack,
-  ) {
-    if (request.operation != PackOperation.update ||
-        !request.savePolicy ||
-        request.noSave ||
-        pack.update.track is! ReleaseTrack) {
-      return null;
-    }
-    if (request.bump == null && !request.includePrerelease) return null;
-    return PackPolicyChange(
-      bump: request.bump,
-      includePrerelease: request.includePrerelease,
-      save: true,
-    );
-  }
-
-  String _skillRoot(LifecycleContext context, String target) {
-    if (target == 'shared') return context.sharedSkillsRoot();
-    final spec = HarnessCatalog.instance.requireSkillInstallation(
-      HarnessId.fromWire(target),
-    );
-    return switch (spec.installationRoot!) {
-      SkillInstallationRoot.shared => context.sharedSkillsRoot(),
-      SkillInstallationRoot.harness => spec.root(
-        context,
-        userScope: context.scope == LifecycleScope.user,
-      ),
-    };
-  }
-
   Future<ConfigurationWorkflowResult> _effectiveInstall(
     PackLifecycleRequest request,
     LifecycleContext context,
@@ -6172,13 +4369,13 @@ interface class PackLifecycleService {
     PackLifecycleRequest request,
     PackDefinition pack,
     PackConfiguration configuration,
-    _PackCandidate candidate,
+    PackCandidate candidate,
     InstallationRecord? record,
     List<String> targets,
     Set<InstallationTarget> detectedTargets,
   ) async {
     if (candidate.type == PackResourceType.agent) {
-      final target = _harness(candidate.profile!).name;
+      final target = agentHarnessForProfile(candidate.profile!).name;
       if (request.target != null && request.target != target) {
         throw MambaException(
           'Agent target ${request.target} does not match native profile $target.',
@@ -6227,7 +4424,9 @@ interface class PackLifecycleService {
           (target) =>
               target != 'shared' &&
               _fileSystem.path.equals(
-                _fileSystem.path.normalize(_skillRoot(context, target)),
+                _fileSystem.path.normalize(
+                  _unitFactory.skillRoot(context, target),
+                ),
                 sharedRoot,
               ),
         );
@@ -6255,7 +4454,7 @@ interface class PackLifecycleService {
     PackLifecycleRequest request,
     PackDefinition pack,
     PackConfiguration configuration,
-    _PackCandidate candidate,
+    PackCandidate candidate,
     InstallationRecord? record,
     ConfigurationWorkflowResult effective,
   ) async {
@@ -6308,219 +4507,31 @@ interface class PackLifecycleService {
     return method;
   }
 
-  Map<String, Set<String>> _folderApprovals(List<String> values) {
-    final result = <String, Set<String>>{};
-    for (final value in values) {
-      final separator = value.indexOf(':');
-      if (separator <= 0 || separator == value.length - 1) {
-        throw MambaException(
-          '--allow-folder requires <skill-name>:<root-folder>: $value',
-          exitCode: PackProcessStatus.invalidInput.code,
-        );
-      }
-      final name = value.substring(0, separator);
-      final folder = value.substring(separator + 1);
-      if (_fileSystem.path.basename(folder) != folder ||
-          folder == '.' ||
-          folder == '..') {
-        throw MambaException(
-          '--allow-folder must name one root folder: $value',
-          exitCode: PackProcessStatus.invalidInput.code,
-        );
-      }
-      result.putIfAbsent(name, () => <String>{}).add(folder);
-    }
-    return result;
-  }
-
-  List<PackWarning> _modeWarnings(
-    PackLifecycleRequest request,
-    PackDefinition pack,
-  ) {
-    final warnings = <PackWarning>[
-      if (request.operation == PackOperation.install && request.savePolicy)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message: '--save-policy applies to updates and was ignored.',
-        ),
-      if (request.operation == PackOperation.update &&
-          pack.update.track is! ReleaseTrack &&
-          request.savePolicy)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message:
-              '--save-policy applies only to release tracks and was ignored.',
-        ),
-      if (request.operation != PackOperation.install && request.method != null)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message: '--method applies to install and was ignored.',
-        ),
-      if (request.operation != PackOperation.update && request.skipNew)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message: '--skip-new applies to update and was ignored.',
-        ),
-      if (request.operation != PackOperation.update &&
-          request.approveRemoval.isNotEmpty)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message: '--approve-removal applies to update and was ignored.',
-        ),
-      if (request.operation != PackOperation.sourceChange && request.to != null)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message: '--to applies to source change and was ignored.',
-        ),
-      if (request.operation != PackOperation.rollback &&
-          request.snapshot != null)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message: '--snapshot applies to rollback and was ignored.',
-        ),
-      if (request.operation != PackOperation.cleanup && request.localEdits)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message: '--local-edits applies to cleanup and was ignored.',
-        ),
-      if (request.operation != PackOperation.update &&
-          request.keepLocal.isNotEmpty)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message: '--keep-local applies to update and was ignored.',
-        ),
-      if (request.operation != PackOperation.update &&
-          request.replaceLocal.isNotEmpty)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message: '--replace-local applies to update and was ignored.',
-        ),
-      if (request.operation != PackOperation.install &&
-          request.operation != PackOperation.update &&
-          request.allowFolder.isNotEmpty)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message:
-              '--allow-folder applies to install and update and was ignored.',
-        ),
-    ];
-    if (pack.update.track is ReleaseTrack) return warnings;
-    return [
-      ...warnings,
-      if (request.bump != null)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message:
-              '--bump is inapplicable to this source track and was ignored.',
-        ),
-      if (request.release != null)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message:
-              '--release is inapplicable to this source track and was ignored.',
-        ),
-      if (request.includePrerelease)
-        const PackWarning(
-          id: 'inapplicable-option',
-          message: '--include-prerelease is inapplicable and was ignored.',
-        ),
-    ];
-  }
-
-  void _savePolicy(
-    PackConfiguration configuration,
-    PackDefinition pack,
-    PackLifecycleRequest request,
-  ) {
-    if (pack.update.track is! ReleaseTrack) return;
-    if (request.bump == null && !request.includePrerelease) return;
-    final file = _fileSystem.file(configuration.configPath);
-    final source = file.readAsStringSync();
-    final lines = source.split('\n');
-    final escaped = pack.key.replaceAll(r'\', r'\\').replaceAll('"', r'\"');
-    final headers = {'[packs."$escaped".update]', "[packs.'$escaped'.update]"};
-    final start = lines.indexWhere((line) => headers.contains(line.trim()));
-    if (start < 0) {
-      throw MambaException(
-        'Cannot safely save policy without a table-form update section for '
-        '${pack.key}; edit ${configuration.configPath} manually.',
-        exitCode: PackProcessStatus.failure.code,
-      );
-    }
-    var end = lines.length;
-    for (var index = start + 1; index < lines.length; index++) {
-      if (lines[index].trim().startsWith('[')) {
-        end = index;
-        break;
-      }
-    }
-    final section = lines.sublist(start + 1, end);
-    void setValue(String key, String value) {
-      final pattern = RegExp('^(\\s*)${RegExp.escape(key)}\\s*=');
-      final index = section.indexWhere((line) => pattern.hasMatch(line));
-      if (index >= 0) {
-        final indentation = pattern.firstMatch(section[index])!.group(1)!;
-        section[index] = '$indentation$key = $value';
-      } else {
-        section.add('$key = $value');
-      }
-    }
-
-    if (request.bump != null) setValue('bump', '"${request.bump}"');
-    if (request.includePrerelease) setValue('include_prerelease', 'true');
-    final updated = [
-      ...lines.sublist(0, start + 1),
-      ...section,
-      ...lines.sublist(end),
-    ];
-    final temporary = _fileSystem.file('${file.path}.policy.tmp');
-    try {
-      temporary.writeAsStringSync(updated.join('\n'), flush: true);
-      temporary.renameSync(file.path);
-    } finally {
-      if (temporary.existsSync()) temporary.deleteSync();
-    }
-  }
-
   Map<String, Object?> _contextJson(
     PackLifecycleRequest request,
     LifecycleContext context,
     PackConfiguration configuration,
-  ) => {
-    'scope': context.scope.name,
-    'projectRoot': context.scope == LifecycleScope.project
-        ? context.projectRoot
-        : null,
-    'target': request.target,
-    'configPath': configuration.configPath,
-  };
+  ) => packContextJson(
+    scope: context.scope,
+    projectRoot: context.projectRoot,
+    target: request.target,
+    configPath: configuration.configPath,
+  );
 
   Map<String, Object?> _sourceJson(
     PackDefinition pack,
     AcquisitionProvenance provenance,
-  ) => {
-    'pack': pack.key,
-    ...provenance.toJson(),
-    'track': _trackJson(pack.update.track),
-  };
+  ) => packSourceJson(pack, provenance);
 
-  Map<String, Object?> _trackJson(PackTrack track) => switch (track) {
-    BranchTrack branch => {'kind': 'branch', 'name': branch.name},
-    TagTrack tag => {'kind': 'tag', 'name': tag.name},
-    CommitTrack commit => {'kind': 'commit', 'commit': commit.commit},
-    ReleaseTrack release => {
-      'kind': 'release',
-      'artifact': release.artifact.name,
-      if (release.attachment != null) 'attachment': release.attachment,
-    },
-    LocalTrack() => {'kind': 'local'},
-    DownloadTrack() => {'kind': 'download'},
-  };
+  Map<String, Object?> _trackJson(PackTrack track) => packTrackJson(track);
+
+  PackState _packState(LifecycleContext context) =>
+      PackState(fileSystem: _fileSystem, stateDirectory: context.stateRoot());
 
   String? _recordSnapshots(
     LifecycleContext context,
     String packKey,
-    _PackCandidate candidate,
+    PackCandidate candidate,
   ) {
     final records = _packRecords(context, packKey, candidate.type)
         .where(
@@ -6528,112 +4539,43 @@ interface class PackLifecycleService {
               record.name == candidate.name && record.lifecycle == 'live',
         )
         .toList();
-    String? firstRef;
-    for (final record in records) {
-      final ref = _recordSnapshot(context, record).ref;
-      firstRef ??= ref;
-    }
-    return firstRef;
+    return _packStateSerializer.recordSnapshots(
+      state: _packState(context),
+      records: records,
+    );
   }
 
   String? _currentSnapshotRef(
     LifecycleContext context,
     InstallationRecord record,
-  ) {
-    final current =
-        PackState(fileSystem: _fileSystem, stateDirectory: context.stateRoot())
-            .snapshots(installationId: record.installationId)
-            .where((snapshot) => snapshot.noncurrentAt == null)
-            .toList();
-    return current.isEmpty ? null : current.single.ref;
-  }
+  ) => _packStateSerializer.currentSnapshotRef(
+    state: _packState(context),
+    record: record,
+  );
 
   RecordedSnapshot _recordEditedSnapshot(
     LifecycleContext context,
     InstallationRecord record,
-  ) {
-    return _withSnapshotArtifact(record, (artifactPath) {
-      return PackState(
-        fileSystem: _fileSystem,
-        stateDirectory: context.stateRoot(),
-      ).recordLocalEdit(
-        installationId: record.installationId,
-        artifactPath: artifactPath,
-        baseline: _lifecycleState.observeBaseline(record).toJson(),
-        editedEvidence: {
-          'status': 'localEdit',
-          'previousOrigin': record.origin,
-        },
-      );
-    });
-  }
+  ) => _packStateSerializer.recordEditedSnapshot(
+    state: _packState(context),
+    record: record,
+  );
 
   RecordedSnapshot _recordSnapshot(
     LifecycleContext context,
     InstallationRecord record,
-  ) {
-    return _withSnapshotArtifact(record, (artifactPath) {
-      return PackState(
-        fileSystem: _fileSystem,
-        stateDirectory: context.stateRoot(),
-      ).recordSnapshot(
-        installationId: record.installationId,
-        artifactPath: artifactPath,
-        baseline: record.baseline.toJson(),
-        sourceEvidence: {
-          'source': record.origin,
-          'installation': record.toJson(),
-        },
-      );
-    });
-  }
-
-  T _withSnapshotArtifact<T>(
-    InstallationRecord record,
-    T Function(String path) body,
-  ) {
-    if (record.kind == ArtifactKind.skillCopy ||
-        record.kind == ArtifactKind.skillCanonical) {
-      return body(record.location);
-    }
-    final temporary = createStagingDirectorySync(
-      'agent-resource-snapshot-',
-      fs: _fileSystem,
-    );
-    try {
-      if (record.kind == ArtifactKind.agentFile) {
-        _fileSystem
-            .file(
-              _fileSystem.path.join(
-                temporary.path,
-                _fileSystem.path.basename(record.location),
-              ),
-            )
-            .writeAsBytesSync(
-              _fileSystem.file(record.location).readAsBytesSync(),
-              flush: true,
-            );
-      } else {
-        _fileSystem
-            .file(_fileSystem.path.join(temporary.path, 'link.json'))
-            .writeAsStringSync(
-              jsonEncode(record.baseline.toJson()),
-              flush: true,
-            );
-      }
-      return body(temporary.path);
-    } finally {
-      if (temporary.existsSync()) temporary.deleteSync(recursive: true);
-    }
-  }
+  ) => _packStateSerializer.recordSnapshot(
+    state: _packState(context),
+    record: record,
+  );
 
   bool _isSourceLink(
     LifecycleContext context,
     String packKey,
-    _PackCandidate candidate,
-  ) => _packRecords(context, packKey, candidate.type).any(
-    (record) =>
-        record.name == candidate.name && record.kind == ArtifactKind.skillLink,
+    PackCandidate candidate,
+  ) => packCandidateIsSourceLink(
+    _packRecords(context, packKey, candidate.type),
+    candidate.name,
   );
 
   void _persistPackOperation({
@@ -6644,88 +4586,36 @@ interface class PackLifecycleService {
     required String packKey,
     required PackResourceType type,
     AcquisitionProvenance? provenance,
-    List<_PackCandidate> candidates = const <_PackCandidate>[],
+    List<PackCandidate> candidates = const <PackCandidate>[],
     bool noSave = false,
   }) {
-    final state = PackState(
-      fileSystem: _fileSystem,
-      stateDirectory: context.stateRoot(),
-    );
-    final recorded = DateTime.now().toUtc().toIso8601String();
-    state.recordOperation({
-      'operationId': plan.planId,
-      'operation': plan.operation,
-      'outcome': outcome,
-      'scope': context.scope.name,
-      'packKey': packKey,
-      'context': plan.context,
-      'source': plan.source,
-      'resources': [for (final result in results) result.toJson()],
-      'warnings': [for (final warning in plan.warnings) warning.toJson()],
-      'recordedAt': recorded,
-    });
-    if (!noSave && outcome == 'completed') {
-      for (final result in results) {
-        state.recordSelections([
-          {
-            'packKey': packKey,
-            'resourceType': type.name,
-            'resourceName': result.name,
-            'scope': context.scope.name,
-            'selected': !const {
-              'removed',
-              'observed',
-              'notAttempted',
-              'failed',
-            }.contains(result.disposition.wireName),
-            'excluded': false,
-            'membership': switch (result.disposition.wireName) {
-              'removed' => 'removed',
-              'observed' => 'known',
-              _ => 'selected',
-            },
-            'reason': result.disposition.wireName,
-            'updatedAt': recorded,
-          },
-        ]);
-      }
-    }
     final live = _packRecords(
       context,
       packKey,
       type,
     ).where((record) => record.lifecycle == 'live');
-    for (final candidate in candidates) {
-      if (candidate.extraFolders.isEmpty) continue;
-      for (final record in live.where(
-        (record) => record.name == candidate.name,
-      )) {
-        for (final folder in candidate.extraFolders) {
-          state.recordApprovals([
-            {
-              'packKey': packKey,
-              'resourceType': type.name,
-              'resourceName': candidate.name,
-              'scope': context.scope.name,
-              'destination': record.nativeDestination,
-              'folder': folder,
-              'sourceRequested':
-                  provenance?.requestedLocator ??
-                  plan.source['requestedLocator'] ??
-                  packKey,
-              'sourceResolved':
-                  provenance?.resolvedLocator ??
-                  plan.source['resolvedLocator'] ??
-                  packKey,
-              'approvedAt': recorded,
-            },
-          ]);
-        }
-      }
-    }
+    _packStateSerializer.persistPackOperation(
+      state: _packState(context),
+      scope: context.scope,
+      plan: plan,
+      results: results,
+      outcome: outcome,
+      packKey: packKey,
+      resourceType: type.name,
+      provenance: provenance,
+      liveRecords: live,
+      candidates: [
+        for (final candidate in candidates)
+          PackOperationApprovalCandidate(
+            name: candidate.name,
+            extraFolders: candidate.extraFolders,
+          ),
+      ],
+      noSave: noSave,
+    );
   }
 
-  ArtifactBaseline _candidateBaseline(_PackCandidate candidate) =>
+  ArtifactBaseline _candidateBaseline(PackCandidate candidate) =>
       _lifecycleState.baselineFor(
         candidate.path,
         candidate.type == PackResourceType.agent
@@ -6762,26 +4652,8 @@ interface class PackLifecycleService {
         _ => null,
       };
 
-  AgentHarness _harness(NativeAgentProfile profile) => switch (profile) {
-    NativeAgentProfile.claude => AgentHarness.claude,
-    NativeAgentProfile.codex => AgentHarness.codex,
-    NativeAgentProfile.piCommon => AgentHarness.pi,
-    NativeAgentProfile.antigravity => AgentHarness.antigravity,
-  };
-
-  AgentHarnessSpec _agentSpec(AgentHarness harness) =>
-      HarnessCatalog.instance.requireFacet(
-        HarnessId.of(harness),
-        HarnessFacet.agent,
-      ) as AgentHarnessSpec;
-
   String _methodName(String value) =>
       value == 'source-link' ? 'sourceLink' : value;
-
-  String get _nativeDirectoryLinkKind =>
-      (operatingSystem ?? Platform.operatingSystem) == 'windows'
-      ? 'windows-directory-symlink'
-      : 'posix-directory-symlink';
 
   void _validateModeConflicts(
     PackLifecycleRequest request,
@@ -6870,209 +4742,4 @@ interface class PackLifecycleService {
       request.resourceTypes.isEmpty
       ? [request.resourceType]
       : request.resourceTypes;
-}
-
-String _groupKey(_PackCandidate candidate) =>
-    '${candidate.discoveryRoot}\u0000${candidate.discoveryGroup}';
-
-int _compareCandidateIdentity(
-  String leftName,
-  String leftPath,
-  String? leftRoot,
-  String? leftGroup,
-  String rightName,
-  String rightPath,
-  String? rightRoot,
-  String? rightGroup,
-) {
-  final leftIsRoot = leftGroup == 'root';
-  final rightIsRoot = rightGroup == 'root';
-  if (leftIsRoot != rightIsRoot) return leftIsRoot ? -1 : 1;
-  var comparison = (leftGroup ?? '').compareTo(rightGroup ?? '');
-  if (comparison != 0) return comparison;
-  comparison = (leftRoot ?? '').compareTo(rightRoot ?? '');
-  if (comparison != 0) return comparison;
-  comparison = leftName.compareTo(rightName);
-  if (comparison != 0) return comparison;
-  return leftPath.compareTo(rightPath);
-}
-
-int _compareCandidates(_PackCandidate left, _PackCandidate right) =>
-    _compareCandidateIdentity(
-      left.name,
-      left.originalPath ?? left.path,
-      left.discoveryRoot,
-      left.discoveryGroup,
-      right.name,
-      right.originalPath ?? right.path,
-      right.discoveryRoot,
-      right.discoveryGroup,
-    );
-
-int _compareInspectedResources(
-  _InspectedPackResource left,
-  _InspectedPackResource right,
-) => _compareCandidateIdentity(
-  left.name ?? '',
-  left.candidate.relativePath,
-  left.candidate.discoveryRoot,
-  left.candidate.discoveryGroup,
-  right.name ?? '',
-  right.candidate.relativePath,
-  right.candidate.discoveryRoot,
-  right.candidate.discoveryGroup,
-);
-
-final class _PackValidationCandidate {
-  const _PackValidationCandidate({
-    required this.type,
-    required this.relativePath,
-    required this.path,
-    required this.profile,
-    this.discoveryRoot,
-    this.discoveryGroup,
-  });
-
-  final PackResourceType type;
-  final String relativePath;
-  final String path;
-  final NativeAgentProfile? profile;
-  final String? discoveryRoot;
-  final String? discoveryGroup;
-}
-
-final class _InspectedPackResource {
-  const _InspectedPackResource({
-    required this.candidate,
-    required this.name,
-    required this.failures,
-    required this.warnings,
-  });
-
-  final _PackValidationCandidate candidate;
-  final String? name;
-  final List<String> failures;
-  final List<String> warnings;
-
-  String get label =>
-      '${candidate.type.name} '
-      '${ValidationDiagnostics.escape(candidate.relativePath)}';
-}
-
-final class _AcquiredSource {
-  const _AcquiredSource(this.workspace, this.release);
-
-  final AcquisitionWorkspace workspace;
-  final _ReleaseEvidence? release;
-}
-
-final class _ReleaseEvidence {
-  const _ReleaseEvidence({
-    required this.repositoryHost,
-    required this.repositoryName,
-    required this.repositoryId,
-    required this.id,
-    required this.literalTag,
-    required this.draft,
-    required this.prerelease,
-    this.commit,
-    this.attachmentId,
-    this.attachmentName,
-    this.attachmentDigest,
-  });
-
-  factory _ReleaseEvidence.fromResolution(GithubReleaseResolution resolution) {
-    final release = resolution.release;
-    final acquisition = resolution.acquisition;
-    return _ReleaseEvidence(
-      repositoryHost: release.repository.host,
-      repositoryName: release.repository.repository,
-      repositoryId: release.repository.id,
-      id: release.id,
-      literalTag: release.literalTag,
-      draft: release.isDraft,
-      prerelease: release.isPrerelease,
-      commit: release.commit,
-      attachmentId: switch (acquisition) {
-        GithubAttachmentAcquisition attachment => attachment.id,
-        _ => null,
-      },
-      attachmentName: switch (acquisition) {
-        GithubAttachmentAcquisition attachment => attachment.name,
-        _ => null,
-      },
-      attachmentDigest: switch (acquisition) {
-        GithubAttachmentAcquisition attachment => attachment.digest,
-        _ => null,
-      },
-    );
-  }
-
-  final String repositoryHost;
-  final String repositoryName;
-  final int repositoryId;
-  final int id;
-  final String literalTag;
-  final bool draft;
-  final bool prerelease;
-  final String? commit;
-  final int? attachmentId;
-  final String? attachmentName;
-  final String? attachmentDigest;
-
-  Map<String, Object?> toEvidenceJson() => {
-    'provider': {'host': repositoryHost, 'repositoryId': repositoryId},
-    'release': {
-      'id': id,
-      'literalTag': literalTag,
-      'draft': draft,
-      'prerelease': prerelease,
-      'commit': commit,
-    },
-    if (attachmentId != null)
-      'attachment': {
-        'id': attachmentId,
-        'releaseId': id,
-        'name': attachmentName,
-        'digest': attachmentDigest,
-      },
-  };
-}
-
-final class _PackCandidate {
-  const _PackCandidate({
-    required this.type,
-    required this.name,
-    required this.path,
-    this.originalPath,
-    this.migrated = false,
-    this.provenance,
-    this.relativePath,
-    this.derivedArtifacts = const [],
-    required this.profile,
-    required this.digest,
-    required this.extraFolders,
-    required this.origin,
-    this.admissionError,
-    this.discoveryRoot,
-    this.discoveryGroup,
-    this.historicalInstallation,
-  });
-
-  final PackResourceType type;
-  final String name;
-  final String path;
-  final String? originalPath;
-  final bool migrated;
-  final AcquisitionProvenance? provenance;
-  final String? relativePath;
-  final List<ManagedDerivedArtifact> derivedArtifacts;
-  final NativeAgentProfile? profile;
-  final String digest;
-  final Set<String> extraFolders;
-  final Map<String, Object?> origin;
-  final String? admissionError;
-  final String? discoveryRoot;
-  final String? discoveryGroup;
-  final InstallationRecord? historicalInstallation;
 }

@@ -51,7 +51,7 @@ The earlier universal central-copy model is superseded. Each harness route owns 
 
 Owned publication units are fingerprinted. Unexpected drift in Agent Resource-owned state refuses mutation before writes. Agent Resource does not adopt, overwrite, silently repair, or rebaseline drift. Client-owned drift is disclosed when inspectable but does not block an explicit native install or uninstall handoff.
 
-Exact per-harness filesystem layouts and ledger identities remain implementation prerequisites listed on the planning map. Until they are specified, implementation must not invent additional ownership scope. The following behavioral constraints are already fixed:
+Exact per-harness filesystem layouts, ledger identities, ownership units, collision keys, backup units, and recovery selectors are specified by [portable-plugin-publication-layout.md](portable-plugin-publication-layout.md). Exact researched client command routes and release-input candidate versions are specified by [portable-plugin-client-command-routes.md](portable-plugin-client-command-routes.md). Those documents constrain implementation; they do not qualify real clients or claim runtime activation. The following behavioral constraints remain fixed:
 
 ### Codex
 
@@ -192,8 +192,7 @@ Required fixtures cover:
 
 These are blockers, not discretionary implementation choices:
 
-1. Exact per-harness filesystem layouts, ledger identities, and ownership units — tracked in [#167](https://github.com/louiss0/agent_resource/issues/167).
-2. Exact native install, uninstall, validation, and configuration-override spellings for each qualified client version — tracked in [#168](https://github.com/louiss0/agent_resource/issues/168).
-3. Exact real-client version/platform qualification matrix for Windows and Linux.
-4. Confirmation of relative versus absolute local marketplace source spelling for Claude repository sharing.
-5. Concrete recovery fixtures for every owned publication unit.
+1. Exact real-client version/platform qualification matrix for Windows and Linux — tracked in [#185](https://github.com/louiss0/agent_resource/issues/185).
+2. Concrete recovery fixtures for every owned publication unit.
+
+The layout and command-route questions are now specified in the linked documents. Claude repository sharing uses the relative `./.agent-resource/plugins/claude-marketplace` spelling from the repository root, while retaining the documented worktree-resolution risk for real-client qualification.

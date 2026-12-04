@@ -24,14 +24,10 @@ void main() {
           ..createSync(recursive: true)
           ..writeAsStringSync(content);
 
-    String? enclosing(
-      String relative, {
-      List<String> declared = const <String>[],
-    }) => enclosingPluginRoot(
+    String? enclosing(String relative) => enclosingPluginRoot(
       sourceRoot: source,
       relativePath: relative,
       fileSystem: fs,
-      declaredRoots: declared,
     );
 
     test('any plugin.json entry is a marker without being parsed', () {
@@ -73,24 +69,6 @@ void main() {
       marker('kit/inner');
 
       expect(enclosing('kit/inner/skill'), 'kit');
-    });
-
-    test('a declared root encloses its descendants without a marker', () {
-      expect(
-        enclosing('plugins/kit/skill', declared: ['plugins/kit']),
-        'plugins/kit',
-      );
-      expect(enclosing('plugins/kit-two', declared: ['plugins/kit']), isNull);
-      expect(enclosing('anything', declared: ['.']), '.');
-    });
-
-    test('a declared root encloses its descendants without regard to case', () {
-      expect(enclosing('.codex/config.toml', declared: ['.CODEX']), '.CODEX');
-      expect(
-        enclosing('plugins/kit/skill', declared: ['Plugins/Kit']),
-        'Plugins/Kit',
-      );
-      expect(enclosing('plugins/kit-two', declared: ['Plugins/Kit']), isNull);
     });
 
     test('the walk never traverses a link', () {
