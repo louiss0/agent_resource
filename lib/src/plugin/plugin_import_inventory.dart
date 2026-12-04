@@ -42,7 +42,9 @@ final class PluginImportInventoryEngine {
   ) async {
     return switch (source.form) {
       PluginImportSourceForm.skillDirectory ||
-      PluginImportSourceForm.packDirectory =>
+      PluginImportSourceForm.packDirectory ||
+      PluginImportSourceForm.remoteRepository ||
+      PluginImportSourceForm.remoteArtifact =>
         _inventoryDirectorySource(source),
       PluginImportSourceForm.mcpFile => _inventoryMcpSource(source),
     };
@@ -63,13 +65,18 @@ final class PluginImportInventoryEngine {
   }
 
   /// Returns the declared Pack catalog of [source], or null when the source
-  /// carries no `agent-resources.toml` (a Pack directory without a declared
-  /// catalog inventories exactly like a Skill directory).
+  /// carries no `agent-resources.toml` (a Pack directory or a remote
+  /// repository/artifact payload without a declared catalog inventories
+  /// exactly like a Skill directory).
   Future<_PackCatalog?> _packCatalog(
     PluginImportSource source,
     String root,
   ) async {
-    if (source.form != PluginImportSourceForm.packDirectory) return null;
+    if (source.form != PluginImportSourceForm.packDirectory &&
+        source.form != PluginImportSourceForm.remoteRepository &&
+        source.form != PluginImportSourceForm.remoteArtifact) {
+      return null;
+    }
     final catalogPath = fileSystem.path.join(root, sourceConfigFileName);
     if (fileSystem.typeSync(catalogPath, followLinks: false) ==
         FileSystemEntityType.notFound) {

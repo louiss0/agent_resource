@@ -6,6 +6,8 @@ import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
+import '../lifecycle/lifecycle_context.dart';
+import '../lifecycle/lifecycle_scope.dart';
 import '../mcp/mcp_types.dart';
 import '../plugin/plugin_import_inventory.dart';
 import '../plugin/plugin_import_mapping.dart';
@@ -15,7 +17,14 @@ import '../plugin/plugin_package_source.dart';
 import '../plugin/plugin_package_validator.dart';
 import '../plugin/plugin_scaffold_plan.dart';
 import '../plugin/plugin_target.dart';
+import '../plugin/remote_contract.dart';
+import '../plugin/remote_import_acquisition_service.dart';
+import '../plugin/remote_import_source.dart';
+import '../plugin/remote_provider_http.dart';
+import '../plugin/remote_provider_profile.dart';
 import '../plugin/remote_snapshot_document.dart';
+import '../plugin/remote_snapshot_store.dart';
+import '../plugin/remote_source_resolver.dart';
 import '../skill_validation.dart';
 import 'guided_authoring_service.dart';
 
@@ -125,7 +134,30 @@ interface class PluginScaffoldService {
     GuidedValueRequest? ask,
     GuidedConfirmationRequest? confirm,
     bool Function()? terminal,
-  }) => PluginScaffoldService._(fileSystem, emitter, ask, confirm, terminal);
+    RemoteImportAcquisitionService? remoteImports,
+    RemoteSnapshotStore? remoteSnapshots,
+    RemoteProviderHttpClient? remoteHttp,
+    Map<String, String>? environment,
+  }) {
+    final http = remoteHttp ?? const RemoteProviderHttp();
+    final env = environment ?? Platform.environment;
+    return PluginScaffoldService._(
+      fileSystem,
+      emitter,
+      ask,
+      confirm,
+      terminal,
+      remoteImports ??
+          RemoteImportAcquisitionService(
+            fileSystem: fileSystem,
+            http: http,
+            environment: env,
+          ),
+      remoteSnapshots ?? RemoteSnapshotStore(fileSystem: fileSystem),
+      http,
+      env,
+    );
+  }
 
   PluginScaffoldService._(
     this._fileSystem,
@@ -133,6 +165,10 @@ interface class PluginScaffoldService {
     this._ask,
     this._confirm,
     this._terminal,
+    this._remoteImports,
+    this._remoteSnapshots,
+    this._remoteHttp,
+    this._environment,
   );
 
   final fslib.FileSystem _fileSystem;
@@ -140,6 +176,11 @@ interface class PluginScaffoldService {
   final GuidedValueRequest? _ask;
   final GuidedConfirmationRequest? _confirm;
   final bool Function()? _terminal;
+  final RemoteImportAcquisitionService _remoteImports;
+  final RemoteSnapshotStore _remoteSnapshots;
+  final RemoteProviderHttpClient _remoteHttp;
+  final Map<String, String> _environment;
+  LifecycleContext? _remoteContext;
 
   /// The file system of the scaffold flow.
   fslib.FileSystem get fileSystem => _fileSystem;
@@ -539,105 +580,494 @@ interface class PluginScaffoldService {
     }
   }
 
-  /// Runs the local import flow: admit explicit sources, inventory them
-  /// without selecting, then map each explicitly selected Skill and MCP
-  /// entry through its mapping decisions.
+  /// Runs the import flow: admit explicit local and remote sources,
+  /// inventory them without selecting, then map each explicitly selected
+  /// Skill and MCP entry through its mapping decisions.
   ///
-  /// Every source is admitted by name — a Skill directory, a Pack
-  /// directory, or a native MCP file with its declared profile. Nothing is
-  /// scanned implicitly and no profile is guessed.
+  /// Local sources are admitted by name — a Skill directory, a Pack
+  /// directory, or a native MCP file with its declared profile. Remote
+  /// sources are admitted only after explicit acquisition authorization:
+  /// the operator chooses a qualified provider profile and an explicit
+  /// repository or artifact selector, supplies or confirms the expected
+  /// artifact digest before any payload download, and the acquired content
+  /// lands in the private expiring snapshot store before it is inventoried
+  /// through the same pipeline. Nothing is scanned implicitly and no
+  /// profile is guessed.
   Future<_ImportCollection> _collectImports(
     PluginTargetDescriptor descriptor,
   ) async {
     final engine = PluginImportInventoryEngine(fileSystem: _fileSystem);
-    final sources = <PluginImportSource>[];
-    final skills = <PluginSkill>[];
-    final servers = <PluginMcpServer>[];
-    final supporting = <PluginSupportingFile>[];
-    final components = <PluginImportComponentReport>[];
-    final observations = <PluginImportFileObservation>[];
-    final unsupported = <String>[];
-    var index = 0;
-    while (await _gate('Add a local import source?')) {
-      index++;
-      final form = await _importSourceForm();
-      final formLabel = switch (form) {
-        PluginImportSourceForm.skillDirectory => 'skill directory',
-        PluginImportSourceForm.packDirectory => 'pack directory',
-        PluginImportSourceForm.mcpFile => 'MCP file',
-      };
-      final rawPath = (await _question('Path to the $formLabel import source:'))
-          .trim();
-      if (rawPath.isEmpty) {
+    final draft = _ImportDraft(engine: engine, descriptor: descriptor);
+    String nextSourceId() => 'src${draft.nextIndex++}';
+    while (await _gate('Add an import source?')) {
+      final kind = await _importSourceKind();
+      switch (kind) {
+        case _ImportSourceKind.skillDirectory:
+        case _ImportSourceKind.packDirectory:
+        case _ImportSourceKind.mcpFile:
+          await _admitLocalSource(kind, nextSourceId(), draft);
+        case _ImportSourceKind.remoteRepository:
+        case _ImportSourceKind.remoteArtifact:
+          await _admitRemoteSource(kind, nextSourceId(), draft);
+      }
+    }
+    return draft.collection();
+  }
+
+  /// Admits one explicit local source and selects from its inventory.
+  Future<void> _admitLocalSource(
+    _ImportSourceKind kind,
+    String sourceId,
+    _ImportDraft draft,
+  ) async {
+    final form = switch (kind) {
+      _ImportSourceKind.skillDirectory => PluginImportSourceForm.skillDirectory,
+      _ImportSourceKind.packDirectory => PluginImportSourceForm.packDirectory,
+      _ImportSourceKind.mcpFile => PluginImportSourceForm.mcpFile,
+      _ => throw StateError('unreachable'),
+    };
+    final formLabel = switch (form) {
+      PluginImportSourceForm.skillDirectory => 'skill directory',
+      PluginImportSourceForm.packDirectory => 'pack directory',
+      PluginImportSourceForm.mcpFile => 'MCP file',
+      _ => throw StateError('unreachable'),
+    };
+    final rawPath = (await _question('Path to the $formLabel import source:'))
+        .trim();
+    if (rawPath.isEmpty) {
+      throw MambaException(
+        'The import source path must not be blank.',
+        exitCode: 2,
+      );
+    }
+    McpHarness? profile;
+    if (form == PluginImportSourceForm.mcpFile) {
+      profile = await _importSourceProfile();
+    }
+    final source = PluginImportSource(
+      id: sourceId,
+      form: form,
+      path: _fileSystem.path.normalize(_fileSystem.path.absolute(rawPath)),
+      profile: profile,
+    );
+    final inventory = await draft.engine.inventory(source);
+    draft.sources.add(source);
+    draft.unsupported.addAll(inventory.unsupported);
+    await _selectInventorySkills(inventory, source, draft);
+    await _selectInventoryMcp(inventory, source, draft);
+  }
+
+  /// Admits one explicit remote source: authorization, provider review into
+  /// the private snapshot store, then the same inventory/selection pipeline
+  /// over the verified staged payload.
+  Future<void> _admitRemoteSource(
+    _ImportSourceKind kind,
+    String sourceId,
+    _ImportDraft draft,
+  ) async {
+    final isRepository = kind == _ImportSourceKind.remoteRepository;
+    final profile = await _remoteProviderProfile();
+    final repository = await _remoteRepository(profile);
+    // The selector and digest questions come first so the credential
+    // question — the last thing before authorization — follows the full
+    // description of what will be fetched.
+    final RemoteRepositorySelector? selector;
+    final RemoteArtifactSelector? artifact;
+    final String? expected;
+    if (isRepository) {
+      selector = await _remoteRepositorySelector();
+      artifact = null;
+      expected = null;
+    } else {
+      selector = null;
+      artifact = await _remoteArtifactSelector(profile, repository);
+      expected = await _remoteExpectedDigest();
+    }
+    final credentialVariable = await _remoteCredentialVariable();
+    final RemoteImportSource source;
+    final String authorization;
+    if (isRepository) {
+      source = RemoteRepositorySource(
+        profile: profile,
+        repository: repository,
+        selector: selector!,
+        credentialVariable: credentialVariable,
+      );
+      authorization =
+          'the ${profile.deployment.name} repository "$repository" at '
+          '${_selectorLabel(selector)}';
+    } else {
+      source = RemoteArtifactSource(
+        profile: profile,
+        repository: repository,
+        artifact: artifact!,
+        expectedSha256: expected,
+        credentialVariable: credentialVariable,
+      );
+      authorization =
+          'the ${profile.deployment.name} artifact "${_artifactLabel(artifact)}" '
+          'of "$repository"';
+    }
+    // Explicit acquisition authorization precedes every network exchange:
+    // provider resolution, payload download and staging all happen inside
+    // the review below.
+    if (!await _gate(
+      'Authorize remote acquisition of $authorization? This downloads '
+      'content over the network and retains a private expiring snapshot.',
+    )) {
+      throw MambaException(
+        'Remote acquisition was not authorized.',
+        exitCode: 2,
+      );
+    }
+    var reviewed = source;
+    if (source is RemoteArtifactSource) {
+      // Establish the effective expected digest — operator-supplied or
+      // provider-documented — and confirm it before any payload download.
+      // The confirmed digest is then pinned as operator input so a changed
+      // provider evidence value conflicts inside the review instead of
+      // silently advancing.
+      final resolved = await RemoteSourceResolver(
+        http: _remoteHttp,
+        environment: _environment,
+      ).resolveArtifact(profile, source);
+      if (!await _gate(
+        'Confirm expected SHA-256 ${resolved.expectedSha256} for '
+        '${_artifactLabel(source.artifact)} of "$repository"? The payload '
+        'is refused when its digest differs.',
+      )) {
         throw MambaException(
-          'The import source path must not be blank.',
+          'The expected artifact digest was not confirmed.',
           exitCode: 2,
         );
       }
-      McpHarness? profile;
-      if (form == PluginImportSourceForm.mcpFile) {
-        profile = await _importSourceProfile();
-      }
-      final source = PluginImportSource(
-        id: 'src$index',
-        form: form,
-        path: _fileSystem.path.normalize(_fileSystem.path.absolute(rawPath)),
+      reviewed = RemoteArtifactSource(
         profile: profile,
-      );
-      final inventory = await engine.inventory(source);
-      sources.add(source);
-      unsupported.addAll(inventory.unsupported);
-      await _selectInventorySkills(
-        inventory,
-        source,
-        skills,
-        components,
-        observations,
-      );
-      await _selectInventoryMcp(
-        inventory,
-        source,
-        descriptor,
-        servers,
-        supporting,
-        components,
-        observations,
+        repository: repository,
+        artifact: source.artifact,
+        expectedSha256: resolved.expectedSha256,
+        credentialVariable: credentialVariable,
       );
     }
-    return _ImportCollection(
-      merge: PluginImportMergeInput(
-        skills: skills,
-        mcpServers: servers,
-        supportingFiles: supporting,
-      ),
-      report: PluginImportReport(
-        sources: sources,
-        components: components,
-        unsupported: unsupported,
-      ),
-      observations: observations,
-      // Remote sources contribute their reviewed snapshot manifests here
-      // once the remote import flow is wired.
-      remoteSnapshots: const <RemoteSnapshotDocument>[],
+    final context = _lifecycleContext();
+    final review = await _remoteImports.review(context, reviewed);
+    if (!review.persisted || review.snapshotId == null) {
+      throw MambaException(
+        'The remote review did not retain a snapshot.',
+        exitCode: 6,
+      );
+    }
+    // Read the snapshot back through the fail-closed store: expired,
+    // missing or changed staging is a refusal, never a partial inventory.
+    final snapshot = await _remoteSnapshots.read(context, review.snapshotId!);
+    draft.remoteSnapshots.add(snapshot.document);
+    await _admitSnapshotSources(
+      snapshot,
+      isRepository: isRepository,
+      sourceId: sourceId,
+      draft: draft,
     );
   }
 
-  /// Asks the admission form of one local import source.
-  Future<PluginImportSourceForm> _importSourceForm() async {
+  /// Admits the verified payload of one reviewed snapshot as import
+  /// sources and selects from their inventories.
+  ///
+  /// A tree payload becomes one directory source; a single-file payload is
+  /// an explicitly profiled MCP file. MCP configuration files inside a
+  /// tree are admitted only when the operator names them, each as its own
+  /// source bound to the same snapshot.
+  Future<void> _admitSnapshotSources(
+    RemoteSnapshotRead snapshot, {
+    required bool isRepository,
+    required String sourceId,
+    required _ImportDraft draft,
+  }) async {
+    final binding = PluginImportRemoteBinding(document: snapshot.document);
+    final content = snapshot.document.content;
+    if (content.directories.isEmpty && content.files.length == 1) {
+      final fileName = content.files.keys.single;
+      final profile = await _importSourceProfile();
+      final source = PluginImportSource(
+        id: sourceId,
+        form: PluginImportSourceForm.mcpFile,
+        path: _fileSystem.path.join(snapshot.payloadDirectory, fileName),
+        profile: profile,
+        remote: binding,
+      );
+      final inventory = await draft.engine.inventory(source);
+      draft.sources.add(source);
+      draft.unsupported.addAll(inventory.unsupported);
+      await _selectInventorySkills(inventory, source, draft);
+      await _selectInventoryMcp(inventory, source, draft);
+      return;
+    }
+    final source = PluginImportSource(
+      id: sourceId,
+      form: isRepository
+          ? PluginImportSourceForm.remoteRepository
+          : PluginImportSourceForm.remoteArtifact,
+      path: snapshot.payloadDirectory,
+      remote: binding,
+    );
+    final inventory = await draft.engine.inventory(source);
+    draft.sources.add(source);
+    draft.unsupported.addAll(inventory.unsupported);
+    await _selectInventorySkills(inventory, source, draft);
+    // MCP configurations inside a remote tree are never discovered: the
+    // operator names each file and declares its profile explicitly.
+    while (await _gate(
+      'Import an MCP configuration file from this remote source?',
+    )) {
+      final relative = (await _question(
+        'MCP configuration path relative to the remote source:',
+      )).trim();
+      final safe = _safeSnapshotRelativePath(relative);
+      if (safe == null) {
+        throw MambaException(
+          '"$relative" is not a safe path inside the remote source.',
+          exitCode: 2,
+        );
+      }
+      final profile = await _importSourceProfile();
+      final mcpSource = PluginImportSource(
+        id: 'src${draft.nextIndex++}',
+        form: PluginImportSourceForm.mcpFile,
+        path: _fileSystem.path.joinAll(<String>[
+          snapshot.payloadDirectory,
+          ...safe.split('/'),
+        ]),
+        profile: profile,
+        remote: binding,
+      );
+      final mcpInventory = await draft.engine.inventory(mcpSource);
+      draft.sources.add(mcpSource);
+      draft.unsupported.addAll(mcpInventory.unsupported);
+      await _selectInventoryMcp(mcpInventory, mcpSource, draft);
+    }
+  }
+
+  /// The lifecycle context remote reviews and snapshots resolve against:
+  /// project scope at the working directory, resolved lazily so purely
+  /// local runs never touch remote state.
+  LifecycleContext _lifecycleContext() {
+    return _remoteContext ??= LifecycleContext.resolve(
+      LifecycleOptions(
+        processWorkingDirectory: _fileSystem.currentDirectory.path,
+        environment: _environment,
+        scope: LifecycleScope.project,
+      ),
+      fileSystem: _fileSystem,
+    );
+  }
+
+  /// Whether [relative] is a safe `/`-separated path inside a snapshot
+  /// payload: no absolute form, no empty/dot/dot-dot segments.
+  static String? _safeSnapshotRelativePath(String relative) {
+    if (relative.isEmpty ||
+        relative.startsWith('/') ||
+        relative.contains('\\') ||
+        relative.contains(String.fromCharCode(0))) {
+      return null;
+    }
+    final segments = relative.split('/');
+    if (segments.any(
+      (segment) => segment.isEmpty || segment == '.' || segment == '..',
+    )) {
+      return null;
+    }
+    return segments.join('/');
+  }
+
+  // -------------------------------------------------------------------------
+  // Remote source questions (spec section 4.2)
+
+  /// Asks the admission kind of one import source.
+  Future<_ImportSourceKind> _importSourceKind() async {
     final answer = (await _question(
-      'Import source kind — skill directory, pack directory, or MCP file:',
+      'Import source kind — skill directory, pack directory, MCP file, '
+      'repository, or artifact:',
     )).trim().toLowerCase();
     return switch (answer) {
-      'skill' => PluginImportSourceForm.skillDirectory,
-      'pack' => PluginImportSourceForm.packDirectory,
-      'mcp' => PluginImportSourceForm.mcpFile,
+      'skill' => _ImportSourceKind.skillDirectory,
+      'pack' => _ImportSourceKind.packDirectory,
+      'mcp' => _ImportSourceKind.mcpFile,
+      'repository' || 'repo' => _ImportSourceKind.remoteRepository,
+      'artifact' => _ImportSourceKind.remoteArtifact,
       _ => throw MambaException(
-        'Unknown import source kind "$answer". Expected skill, pack or '
-        'mcp.',
+        'Unknown import source kind "$answer". Expected skill, pack, mcp, '
+        'repository or artifact.',
         exitCode: 2,
       ),
     };
   }
+
+  /// Asks the qualified provider profile of a remote source. Only the
+  /// shipped SaaS profiles resolve; custom hosts are never guessed.
+  Future<RemoteProviderProfile> _remoteProviderProfile() async {
+    final answer = (await _question(
+      'Remote provider profile (github-com, gitlab-com or bitbucket-cloud):',
+    )).trim();
+    final profile = remoteSaasProfileById(answer);
+    if (profile == null) {
+      throw MambaException(
+        'Unknown remote provider profile "$answer". Expected github-com, '
+        'gitlab-com or bitbucket-cloud.',
+        exitCode: 2,
+      );
+    }
+    return profile;
+  }
+
+  /// Asks the provider repository coordinate of a remote source.
+  Future<String> _remoteRepository(RemoteProviderProfile profile) async {
+    final repository = (await _question(
+      'Repository coordinate on ${profile.deployment.name} '
+      '(owner/name, or the provider project path):',
+    )).trim();
+    if (repository.isEmpty) {
+      throw MambaException(
+        'The remote repository coordinate must not be blank.',
+        exitCode: 2,
+      );
+    }
+    return repository;
+  }
+
+  /// Asks the explicit repository selector: commit, branch, tag or the
+  /// default branch. The default branch is the interactive convenience;
+  /// the resolved commit is pinned by the review regardless.
+  Future<RemoteRepositorySelector> _remoteRepositorySelector() async {
+    final kind = (await _question(
+      'Repository selector — commit, branch, tag, or default branch:',
+    )).trim().toLowerCase();
+    return switch (kind) {
+      'commit' => RemoteCommitSelector(await _remoteSelectorValue('commit id')),
+      'branch' => RemoteBranchSelector(await _remoteSelectorValue('branch')),
+      'tag' => RemoteTagSelector(await _remoteSelectorValue('tag')),
+      'default' => const RemoteDefaultBranchSelector(),
+      _ => throw MambaException(
+        'Unknown repository selector "$kind". Expected commit, branch, '
+        'tag or default.',
+        exitCode: 2,
+      ),
+    };
+  }
+
+  Future<String> _remoteSelectorValue(String label) async {
+    final value = (await _question('The $label to select:')).trim();
+    if (value.isEmpty) {
+      throw MambaException('The remote $label must not be blank.', exitCode: 2);
+    }
+    return value;
+  }
+
+  /// Asks the provider-specific artifact coordinate.
+  Future<RemoteArtifactSelector> _remoteArtifactSelector(
+    RemoteProviderProfile profile,
+    String repository,
+  ) async {
+    return switch (profile.provider) {
+      RemoteProvider.github => RemoteGithubReleaseAssetSelector(
+        releaseTag: await _remoteSelectorValue('release tag'),
+        assetName: await _remoteSelectorValue('asset name'),
+      ),
+      RemoteProvider.gitlab => await _gitlabArtifactSelector(),
+      RemoteProvider.bitbucket => RemoteBitbucketDownloadSelector(
+        fileName: await _remoteSelectorValue('download file name'),
+      ),
+    };
+  }
+
+  /// Asks the GitLab artifact coordinate: a Generic Package file or a
+  /// release link that resolves to an eligible package coordinate.
+  Future<RemoteArtifactSelector> _gitlabArtifactSelector() async {
+    final form = (await _question(
+      'GitLab artifact form — package file or release link:',
+    )).trim().toLowerCase();
+    return switch (form) {
+      'package' => RemoteGitlabPackageFileSelector(
+        packageName: await _remoteSelectorValue('package name'),
+        packageVersion: await _remoteSelectorValue('package version'),
+        fileName: await _remoteSelectorValue('file name'),
+      ),
+      'link' => RemoteGitlabReleaseLinkSelector(
+        releaseTag: await _remoteSelectorValue('release tag'),
+        linkName: await _gate('Restrict the release link to one named link?')
+            ? await _remoteSelectorValue('release link name')
+            : null,
+      ),
+      _ => throw MambaException(
+        'Unknown GitLab artifact form "$form". Expected package or link.',
+        exitCode: 2,
+      ),
+    };
+  }
+
+  /// Asks the operator-supplied expected SHA-256 of an artifact payload.
+  /// A blank answer defers to provider-documented digest evidence, which
+  /// the review still has to confirm before download.
+  Future<String?> _remoteExpectedDigest() async {
+    final answer = (await _question(
+      'Expected SHA-256 for the artifact payload (64 hex characters, or '
+      'blank to accept the provider-documented digest):',
+    )).trim();
+    if (answer.isEmpty) return null;
+    final digest = normalizeRemoteSha256(answer);
+    if (digest == null) {
+      throw MambaException(
+        '"$answer" is not a valid SHA-256 digest.',
+        exitCode: 2,
+      );
+    }
+    return digest;
+  }
+
+  /// Asks whether this source uses an explicitly named read-only
+  /// credential environment variable. The variable name is a reference
+  /// only; its value is never recorded.
+  Future<String?> _remoteCredentialVariable() async {
+    if (!await _gate(
+      'Use a read-only credential environment variable for this source?',
+    )) {
+      return null;
+    }
+    final name = (await _question('Credential environment variable name:'))
+        .trim();
+    if (!RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$').hasMatch(name)) {
+      throw MambaException(
+        '"$name" is not a valid environment variable name.',
+        exitCode: 2,
+      );
+    }
+    return name;
+  }
+
+  /// A value-free label for one repository selector.
+  static String _selectorLabel(RemoteRepositorySelector selector) =>
+      switch (selector) {
+        RemoteCommitSelector(:final commit) => 'commit $commit',
+        RemoteBranchSelector(:final branch) => 'branch $branch',
+        RemoteTagSelector(:final tag) => 'tag $tag',
+        RemoteDefaultBranchSelector() => 'the default branch',
+      };
+
+  /// A value-free label for one artifact selector.
+  static String _artifactLabel(RemoteArtifactSelector selector) =>
+      switch (selector) {
+        RemoteGithubReleaseAssetSelector(:final releaseTag, :final assetName) =>
+          'release asset "$assetName" of tag "$releaseTag"',
+        RemoteGitlabPackageFileSelector(
+          :final packageName,
+          :final packageVersion,
+          :final fileName,
+        ) =>
+          'package file "$fileName" of $packageName $packageVersion',
+        RemoteGitlabReleaseLinkSelector(:final releaseTag, :final linkName) =>
+          'release link of tag "$releaseTag"'
+              '${linkName == null ? '' : ' ($linkName)'}',
+        RemoteBitbucketDownloadSelector(:final fileName) =>
+          'download "$fileName"',
+      };
 
   /// Asks the explicitly declared native profile of an MCP import source.
   /// The profile is never guessed from the file's shape or location.
@@ -660,9 +1090,7 @@ interface class PluginScaffoldService {
   Future<void> _selectInventorySkills(
     PluginImportInventory inventory,
     PluginImportSource source,
-    List<PluginSkill> skills,
-    List<PluginImportComponentReport> components,
-    List<PluginImportFileObservation> observations,
+    _ImportDraft draft,
   ) async {
     if (inventory.skills.isEmpty) return;
     final candidates = inventory.skills
@@ -712,10 +1140,10 @@ interface class PluginScaffoldService {
         fileSystem: _fileSystem,
         confirm: _gate,
       );
-      components.add(result.report);
-      observations.addAll(result.fileObservations);
+      draft.components.add(result.report);
+      draft.observations.addAll(result.fileObservations);
       final skill = result.skill;
-      if (skill != null) skills.add(skill);
+      if (skill != null) draft.skills.add(skill);
     }
   }
 
@@ -724,11 +1152,7 @@ interface class PluginScaffoldService {
   Future<void> _selectInventoryMcp(
     PluginImportInventory inventory,
     PluginImportSource source,
-    PluginTargetDescriptor descriptor,
-    List<PluginMcpServer> servers,
-    List<PluginSupportingFile> supporting,
-    List<PluginImportComponentReport> components,
-    List<PluginImportFileObservation> observations,
+    _ImportDraft draft,
   ) async {
     if (inventory.mcpEntries.isEmpty) return;
     final candidates = inventory.mcpEntries
@@ -768,15 +1192,15 @@ interface class PluginScaffoldService {
       final result = await mapPluginMcpImport(
         entry: entry,
         source: source,
-        target: descriptor.target,
+        target: draft.descriptor.target,
         fileSystem: _fileSystem,
         confirm: _gate,
       );
-      components.add(result.report);
-      observations.addAll(result.fileObservations);
+      draft.components.add(result.report);
+      draft.observations.addAll(result.fileObservations);
       final server = result.server;
-      if (server != null) servers.add(server);
-      supporting.addAll(result.supportingFiles);
+      if (server != null) draft.servers.add(server);
+      draft.supporting.addAll(result.supportingFiles);
     }
   }
 
@@ -1133,6 +1557,7 @@ interface class PluginScaffoldService {
           'files: ${plan.files.length}',
           'skills: ${source.skills.isEmpty ? 'none' : source.skills.map((PluginSkill skill) => skill.name).join(', ')}',
           'mcpServers: ${source.mcpServers.isEmpty ? 'none' : source.mcpServers.map((PluginMcpServer server) => server.name).join(', ')}',
+          ..._remoteReviewLines(report),
         ],
         'deferred': deferred,
       },
@@ -1148,6 +1573,36 @@ interface class PluginScaffoldService {
     );
   }
 
+  /// One value-free review line per remote source: deployment, repository,
+  /// requested selector, resolved commit or artifact digest and snapshot
+  /// identity — the resolved pin is shown and bound in the plan.
+  List<String> _remoteReviewLines(PluginImportReport? report) {
+    if (report == null) return const <String>[];
+    final lines = <String>[];
+    for (final source in report.sources) {
+      final binding = source.remote;
+      if (binding == null) continue;
+      final evidence = binding.document.source;
+      final repository = evidence['repository'];
+      final repositoryLabel = repository is Map
+          ? (repository['path'] ?? repository['id'])
+          : null;
+      final resolved =
+          evidence['resolvedCommit'] ??
+          (evidence['artifact'] is Map
+              ? (evidence['artifact']! as Map)['expectedSha256']
+              : null);
+      lines.add(
+        'remote ${source.id}: ${evidence['deployment']} '
+        '${repositoryLabel ?? 'repository'} '
+        'selector ${jsonEncode(evidence['selector'])} '
+        'resolved ${resolved ?? 'artifact'} '
+        'snapshot ${binding.snapshotId}',
+      );
+    }
+    return lines;
+  }
+
   /// The deferred-capability notes reported with every plan (spec sections
   /// 3 and 4.5): harness-exclusive manifest fields, component types beyond
   /// Skills and MCP, and imports are explained, never offered.
@@ -1159,10 +1614,20 @@ interface class PluginScaffoldService {
           '${descriptor.harnessExclusiveFields.join(', ')}.',
     'Component types beyond Skills and MCP servers — commands, agents, '
         'hooks, rules and other harness-native components — are deferred.',
-    'Plugin imports from remote sources are deferred to a later update; '
-        'local sources are admitted explicitly.',
+    'Remote imports require explicit acquisition authorization and bind to '
+        'a private expiring snapshot; reviewed snapshots never publish on '
+        'their own.',
     'Hooks output is deferred in every form.',
   ];
+}
+
+/// The admission kinds the import-source question offers.
+enum _ImportSourceKind {
+  skillDirectory,
+  packDirectory,
+  mcpFile,
+  remoteRepository,
+  remoteArtifact,
 }
 
 /// Path characters that are unsafe or uncreatable on a supported platform,
@@ -1208,7 +1673,47 @@ final class _CollectedComponents {
   }
 }
 
-/// The accumulated result of the local import flow.
+/// The accumulating state of one import collection round: admitted
+/// sources, mapped components, file observations and the next source id.
+final class _ImportDraft {
+  _ImportDraft({required this.engine, required this.descriptor});
+
+  /// The inventory engine admissions run through.
+  final PluginImportInventoryEngine engine;
+
+  /// The selected target descriptor mapping decisions need.
+  final PluginTargetDescriptor descriptor;
+
+  /// The next session-scoped source index.
+  var nextIndex = 1;
+
+  final sources = <PluginImportSource>[];
+  final skills = <PluginSkill>[];
+  final servers = <PluginMcpServer>[];
+  final supporting = <PluginSupportingFile>[];
+  final components = <PluginImportComponentReport>[];
+  final observations = <PluginImportFileObservation>[];
+  final unsupported = <String>[];
+  final remoteSnapshots = <RemoteSnapshotDocument>[];
+
+  /// The collection handed to the merge and the plan.
+  _ImportCollection collection() => _ImportCollection(
+    merge: PluginImportMergeInput(
+      skills: skills,
+      mcpServers: servers,
+      supportingFiles: supporting,
+    ),
+    report: PluginImportReport(
+      sources: sources,
+      components: components,
+      unsupported: unsupported,
+    ),
+    observations: observations,
+    remoteSnapshots: remoteSnapshots,
+  );
+}
+
+/// The accumulated result of the import flow.
 final class _ImportCollection {
   const _ImportCollection({
     required this.merge,
