@@ -1664,8 +1664,14 @@ interface class PluginScaffoldService {
     if (!isSafePluginPackagePath(path)) {
       return '"$path" is not a safe package-relative path.';
     }
-    if (files.containsKey(path)) {
-      return 'The file "$path" is already declared.';
+    for (final existing in files.keys) {
+      if (existing == path) {
+        return 'The file "$path" is already declared.';
+      }
+      if (path.startsWith('$existing/') || existing.startsWith('$path/')) {
+        return '"$path" conflicts with the declared file "$existing": a '
+            'package path cannot be both a file and a directory.';
+      }
     }
     return null;
   }

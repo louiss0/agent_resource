@@ -195,15 +195,19 @@ interface class AcquisitionService {
         if (transport.scheme == 'https' || transport.scheme == 'http') {
           // The credential is scoped to the fetch origin only: git's URL
           // match never forwards it to another host, and the hardened
-          // config still disables every other transport escape.
+          // config still disables every other transport escape. It travels
+          // in the process environment through GIT_CONFIG_*, never in argv:
+          // command lines are world-readable via /proc on Linux while the
+          // environment is owner-only.
           final port = transport.port == 443 || transport.port == 80
               ? ''
               : ':${transport.port}';
-          config.addAll(<String>[
-            '-c',
-            'http.${transport.scheme}://${transport.host}$port/'
-                '.extraHeader=AUTHORIZATION: Bearer $credential',
-          ]);
+          environment['GIT_CONFIG_COUNT'] = '1';
+          environment['GIT_CONFIG_KEY_0'] =
+              'http.${transport.scheme}://${transport.host}$port/'
+              '.extraHeader';
+          environment['GIT_CONFIG_VALUE_0'] =
+              'AUTHORIZATION: Bearer $credential';
         }
       }
       Future<String> git(List<String> arguments) => _runGit(

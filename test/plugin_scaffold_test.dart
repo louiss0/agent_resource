@@ -784,6 +784,55 @@ void main() {
       expect(result.output, contains('redacted'));
     });
 
+    test('rejects a Skill file path below the mandatory SKILL.md file', () async {
+      answers.addAll(<String?>[
+        'portable',
+        'demo-plugin',
+        'fresh',
+        // Skill name, SKILL.md, then a path beneath the SKILL.md file.
+        'reviewer',
+        '# Reviewer skill',
+        'SKILL.md/extra.md',
+      ]);
+      confirmAnswers.addAll(<bool>[
+        true, // use the cwd parent default
+        true, // add a Skill
+        true, // add a file to the Skill
+      ]);
+
+      final result = await executor.execute(['plugin', 'scaffold']);
+
+      final failure = expectFailure(result, exitCode: 2);
+      expect(failure.message, contains('conflicts'));
+      expect(failure.message, contains('SKILL.md'));
+    });
+
+    test('rejects a Skill file path above a declared file', () async {
+      answers.addAll(<String?>[
+        'portable',
+        'demo-plugin',
+        'fresh',
+        // Skill name, SKILL.md, a nested file, then its parent as a file.
+        'reviewer',
+        '# Reviewer skill',
+        'references/guide.md',
+        '# Guide',
+        'references',
+      ]);
+      confirmAnswers.addAll(<bool>[
+        true, // use the cwd parent default
+        true, // add a Skill
+        true, // add a file to the Skill
+        true, // add another file to the Skill
+      ]);
+
+      final result = await executor.execute(['plugin', 'scaffold']);
+
+      final failure = expectFailure(result, exitCode: 2);
+      expect(failure.message, contains('conflicts'));
+      expect(failure.message, contains('references/guide.md'));
+    });
+
     test('imports and both run the local import flow', () async {
       // 'imports' with no admitted sources plans a manifest-only package;
       // 'both' layers declined fresh sections on top of the same flow.
