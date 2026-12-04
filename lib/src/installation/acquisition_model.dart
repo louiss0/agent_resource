@@ -20,6 +20,9 @@ final class AcquisitionRequest {
     this.ref,
     this.subpath,
     this.deadline = acquisitionDeadline,
+    this.archive,
+    this.bearerToken,
+    this.allowedRedirectHosts,
   });
 
   final String locator;
@@ -29,6 +32,23 @@ final class AcquisitionRequest {
   final String? ref;
   final String? subpath;
   final Duration deadline;
+
+  /// When non-null, forces how an HTTP payload is staged: `true` extracts
+  /// it as an archive, `false` stages it as one direct file. When null the
+  /// resolved payload path decides, which is the historical behavior.
+  final bool? archive;
+
+  /// A read-only bearer credential for the source's own HTTPS origin. It
+  /// is sent only while the request stays on the initial origin and is
+  /// never forwarded to a redirect target on another origin, and it is
+  /// never recorded in provenance.
+  final String? bearerToken;
+
+  /// Optional lowercase host suffixes a payload redirect may target. When
+  /// null every HTTPS redirect target is permitted under the transport
+  /// rules; when set, a redirect leaving the documented delivery hosts is
+  /// refused.
+  final Set<String>? allowedRedirectHosts;
 }
 
 final class AcquisitionProvenance {
@@ -43,6 +63,7 @@ final class AcquisitionProvenance {
     this.requestedRef,
     this.resolvedCommit,
     this.downloadDigest,
+    this.downloadBytes,
     this.configDigest,
   });
 
@@ -77,6 +98,11 @@ final class AcquisitionProvenance {
             value['packageBoundary'] != 'single-file')) {
       throw const FormatException('Invalid acquisition provenance.');
     }
+    final downloadBytes = value['downloadBytes'];
+    if (downloadBytes != null &&
+        (downloadBytes is! int || downloadBytes < 0)) {
+      throw const FormatException('Invalid provenance downloadBytes.');
+    }
     return AcquisitionProvenance(
       kind: kind.single,
       requestedLocator: requiredText('requestedLocator'),
@@ -88,6 +114,7 @@ final class AcquisitionProvenance {
       requestedRef: optionalText('requestedRef'),
       resolvedCommit: optionalText('resolvedCommit'),
       downloadDigest: optionalText('downloadDigest'),
+      downloadBytes: downloadBytes as int?,
       configDigest: optionalText('configDigest'),
     );
   }
@@ -102,6 +129,11 @@ final class AcquisitionProvenance {
   final String? requestedRef;
   final String? resolvedCommit;
   final String? downloadDigest;
+
+  /// The byte length of the fetched payload when the acquisition measured
+  /// one: the downloaded file for HTTP sources, the materialized archive
+  /// stream for Git sources. Local sources carry none.
+  final int? downloadBytes;
   final String? configDigest;
 
   AcquisitionProvenance withConfigDigest(String digest) =>
@@ -116,6 +148,7 @@ final class AcquisitionProvenance {
         requestedRef: requestedRef,
         resolvedCommit: resolvedCommit,
         downloadDigest: downloadDigest,
+        downloadBytes: downloadBytes,
         configDigest: digest,
       );
 
@@ -129,6 +162,7 @@ final class AcquisitionProvenance {
     if (requestedRef != null) 'requestedRef': requestedRef,
     if (resolvedCommit != null) 'resolvedCommit': resolvedCommit,
     if (downloadDigest != null) 'downloadDigest': downloadDigest,
+    if (downloadBytes != null) 'downloadBytes': downloadBytes,
     if (configDigest != null) 'configDigest': configDigest,
   };
 }
