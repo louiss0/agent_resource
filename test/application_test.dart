@@ -106,6 +106,7 @@ void main() {
       expect(_containsCommandEntry(output, 'agent'), isTrue);
       expect(_containsCommandEntry(output, 'mcp'), isTrue);
       expect(_containsCommandEntry(output, 'context'), isTrue);
+      expect(_containsCommandEntry(output, 'plugin'), isTrue);
       for (final command in [
         'discover',
         'inspect',
@@ -231,6 +232,22 @@ void main() {
           isNotEmpty,
         );
         for (final command in ['list', 'inspect']) {
+          expect(
+            _containsCommandEntry(result.output!, command),
+            isTrue,
+            reason: command,
+          );
+        }
+      });
+    });
+
+    group('plugin', () {
+      test('help lists scaffold and validate children', () async {
+        final result = _expectSuccess(
+          await createExecutor().fake().execute(['plugin', '--help']),
+          isNotEmpty,
+        );
+        for (final command in ['scaffold', 'validate']) {
           expect(
             _containsCommandEntry(result.output!, command),
             isTrue,

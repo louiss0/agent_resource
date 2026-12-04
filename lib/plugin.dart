@@ -4,6 +4,7 @@ import 'package:mamba/mamba.dart';
 
 import 'interactive_prompts.dart';
 import 'plugin_scaffold.dart';
+import 'plugin_validate.dart';
 import 'src/services/plugin_scaffold_service.dart';
 
 /// The `plugin` command group: interactive scaffolding and package
@@ -22,6 +23,7 @@ final class PluginCommand extends GroupCommand {
                    confirm: interactiveGuidedConfirmation,
                  ),
            ),
+           PluginValidateCommand(fileSystem: fileSystem),
          ],
          longDescription: '''
 Create and validate plugin packages.
