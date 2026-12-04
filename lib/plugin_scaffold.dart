@@ -99,13 +99,19 @@ the exact proposed bytes with credential-bearing values redacted.
 
 --apply publishes a reviewed plan and requires --plan-id; either flag alone
 is a usage error. The apply invocation replans through the same guided
-flow, compares the supplied identity with the recomputed plan — a stale
-token is refused with the current identity, never repaired — then
-revalidates the staged package against the target shape before reaching
-publication. Publication itself arrives with a later update, so a fully
-reviewed apply currently refuses at the publication boundary. --yes skips
-only the final publication confirmation. JSON output conflicts with the
-interactive flow.''',
+flow — remote sources bind only the reviewed private snapshots, never a
+re-fetch — compares the supplied identity with the recomputed plan (a
+stale token is refused with the current identity, never repaired), and
+rechecks every reviewed snapshot offline before placement. Publication
+stages the exact reviewed bytes beside the destination, revalidates them
+against the target shape, refuses an occupied or unsafe destination
+without replacing or merging, and moves the complete directory through a
+verified no-replace primitive; when that guarantee cannot be established
+the invocation refuses. A verified placement writes the authoring receipt
+and cleans the consumed snapshots; an uncertain placement is reported as
+a recovery-required failure, never a success; every pre-placement failure
+leaves the filesystem as found. --yes skips only the final publication
+confirmation. JSON output conflicts with the interactive flow.''',
       );
 
   final PluginScaffoldService _service;
@@ -162,7 +168,7 @@ interactive flow.''',
       data: outcome.data,
       diagnostics: outcome.diagnostics,
     );
-    return switch (format) {
+    final rendered = switch (format) {
       LifecycleOutputFormat.json => jsonEncode(<String, Object?>{
         ...result.envelope(),
         'data': <String, Object?>{
@@ -172,6 +178,12 @@ interactive flow.''',
       }),
       LifecycleOutputFormat.text => _renderText(result, outcome),
     };
+    if (outcome.outcome == 'recovery-required') {
+      // An uncertain placement is a recovery-required report, never a
+      // success: the rendered report travels on stderr with status 1.
+      throw MambaException(rendered, exitCode: 1);
+    }
+    return rendered;
   }
 
   String _renderText(LifecycleResult result, PluginScaffoldOutcome outcome) {

@@ -383,6 +383,37 @@ interface class RemoteSnapshotStore {
     return List<String>.unmodifiable(ids);
   }
 
+  /// Removes one snapshot whose content was consumed.
+  ///
+  /// The removal is fail-closed like [read]: the identifier must be
+  /// well-formed, the path must be a real private directory, and its
+  /// manifest must decode and bind the identity before anything is deleted
+  /// — an entry that cannot prove it is the named snapshot is retained.
+  /// A missing snapshot is a no-op because it is already cleaned.
+  Future<void> remove(LifecycleContext context, String snapshotId) async {
+    if (!isRemoteSnapshotId(snapshotId)) {
+      throw MambaException(
+        'Invalid remote snapshot identifier.',
+        exitCode: 4,
+      );
+    }
+    final root = snapshotsDirectory(context);
+    final directory = _fileSystem.path.join(root, snapshotId);
+    _requireUnlinkedAncestors(directory);
+    final type = _io.type(directory, followLinks: false);
+    if (type == FileSystemEntityType.notFound) return;
+    if (type != FileSystemEntityType.directory) {
+      throw MambaException(
+        'The remote snapshot path is not a directory; a substituted '
+        'snapshot is refused: $directory',
+        exitCode: 6,
+      );
+    }
+    _verifier(directory);
+    _readManifest(directory, snapshotId);
+    _io.delete(directory);
+  }
+
   /// Removes every snapshot whose manifest proves its retention window
   /// ended.
   ///

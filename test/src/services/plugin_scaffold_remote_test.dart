@@ -932,6 +932,10 @@ final class _TamperingSnapshotStore implements RemoteSnapshotStore {
   Future<List<String>> list(LifecycleContext context) => inner.list(context);
 
   @override
+  Future<void> remove(LifecycleContext context, String snapshotId) =>
+      inner.remove(context, snapshotId);
+
+  @override
   Future<RemoteSnapshotCleanupReport> cleanupExpired(
     LifecycleContext context, {
     DateTime? now,
