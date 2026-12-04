@@ -1,8 +1,12 @@
 import 'package:agent_resource/agent_resource.dart';
+import 'package:agent_resource/src/lifecycle/management_documents.dart';
+import 'package:agent_resource/src/plugin/plugin_publication_service.dart';
 import 'package:agent_resource/src/services/plugin_scaffold_service.dart';
 import 'package:file/memory.dart';
 import 'package:mamba/executor.dart';
 import 'package:test/test.dart';
+
+import 'support/memory_no_replace_move.dart';
 
 void main() {
   late MemoryFileSystem fs;
@@ -11,6 +15,7 @@ void main() {
   late List<String?> answers;
   late List<bool> confirmAnswers;
   late bool terminal;
+  late MemoryNoReplaceMove move;
   late MambaExecutor<MambaExecutionResult> executor;
 
   setUp(() {
@@ -22,6 +27,7 @@ void main() {
     answers = <String?>[];
     confirmAnswers = <bool>[];
     terminal = true;
+    move = MemoryNoReplaceMove(fs);
     executor = createExecutor(
       fileSystem: fs,
       pluginScaffold: PluginScaffoldService(
@@ -35,6 +41,11 @@ void main() {
           confirmations.add(summary);
           return confirmAnswers.isEmpty ? false : confirmAnswers.removeAt(0);
         },
+        publication: PluginPublicationService(
+          fileSystem: fs,
+          io: LifecycleIO(fs: fs),
+          move: move,
+        ),
       ),
     ).fake();
   });
@@ -367,32 +378,31 @@ void main() {
       );
     });
 
-    test(
-      'review then --apply --plan-id reaches the publication boundary',
-      () async {
-        // First invocation: plan and review, publication declined.
-        scriptMinimalSession();
-        final planned = expectSuccess(
-          await executor.execute([
-            'plugin',
-            'scaffold',
-            '--target',
-            'portable',
-            '--name',
-            'demo-plugin',
-            '--parent',
-            '/sandbox/project',
-          ]),
-        );
-        final planId = planIdOf(planned.output!)!;
-        expect(planned.output, contains('publication: declined'));
+    test('review then --apply --plan-id publishes the reviewed plan', () async {
+      // First invocation: plan and review, publication declined.
+      scriptMinimalSession();
+      final planned = expectSuccess(
+        await executor.execute([
+          'plugin',
+          'scaffold',
+          '--target',
+          'portable',
+          '--name',
+          'demo-plugin',
+          '--parent',
+          '/sandbox/project',
+        ]),
+      );
+      final planId = planIdOf(planned.output!)!;
+      expect(planned.output, contains('publication: declined'));
 
-        // Later invocation: the same guided answers replan to the reviewed
-        // identity; --yes skips only the final confirmation.
-        questions.clear();
-        confirmations.clear();
-        scriptMinimalSession();
-        final applied = await executor.execute([
+      // Later invocation: the same guided answers replan to the reviewed
+      // identity; --yes skips only the final confirmation.
+      questions.clear();
+      confirmations.clear();
+      scriptMinimalSession();
+      final applied = expectSuccess(
+        await executor.execute([
           'plugin',
           'scaffold',
           '--target',
@@ -405,23 +415,22 @@ void main() {
           '--plan-id',
           planId,
           '--yes',
-        ]);
+        ]),
+      );
 
-        final failure = expectFailure(applied, exitCode: 4);
-        expect(failure.message, contains('not yet available'));
-        expect(failure.message, contains(planId));
-        // --yes skipped the publication review but every content gate ran.
-        expect(confirmations, hasLength(3));
-        expect(
-          confirmations.every((label) => !label.contains('Publish')),
-          isTrue,
-        );
-        expect(
-          fs.directory('/sandbox/project/demo-plugin').existsSync(),
-          isFalse,
-        );
-      },
-    );
+      expect(applied.output, contains('plugin scaffold: published'));
+      expect(applied.output, contains('receiptId:'));
+      expect(
+        fs.file('/sandbox/project/demo-plugin/plugin.json').existsSync(),
+        isTrue,
+      );
+      // --yes skipped the publication review but every content gate ran.
+      expect(confirmations, hasLength(3));
+      expect(
+        confirmations.every((label) => !label.contains('Publish')),
+        isTrue,
+      );
+    });
 
     test('a stale --plan-id is refused with the current identity', () async {
       scriptMinimalSession();
@@ -462,7 +471,58 @@ void main() {
       expect(failure.message, contains(planId));
     });
 
-    test('confirming the review reaches the publication boundary', () async {
+    test('confirming the review publishes the package', () async {
+      scriptMinimalSession(publish: true);
+
+      final result = expectSuccess(
+        await executor.execute([
+          'plugin',
+          'scaffold',
+          '--target',
+          'portable',
+          '--name',
+          'demo-plugin',
+          '--parent',
+          '/sandbox/project',
+        ]),
+      );
+
+      expect(result.output, contains('plugin scaffold: published'));
+      expect(result.output, contains('receiptId:'));
+      expect(
+        fs.file('/sandbox/project/demo-plugin/plugin.json').existsSync(),
+        isTrue,
+      );
+    });
+
+    test('--yes on a plan run confirms publication and publishes', () async {
+      scriptMinimalSession();
+
+      final result = expectSuccess(
+        await executor.execute([
+          'plugin',
+          'scaffold',
+          '--target',
+          'portable',
+          '--name',
+          'demo-plugin',
+          '--parent',
+          '/sandbox/project',
+          '--yes',
+        ]),
+      );
+
+      // --yes skipped the review confirmation, so the run published
+      // without ever showing the publication review.
+      expect(result.output, contains('plugin scaffold: published'));
+      expect(
+        confirmations.every((label) => !label.contains('Publish')),
+        isTrue,
+      );
+    });
+
+    test('an uncertain placement is a recovery-required failure', () async {
+      move.behavior = MemoryMoveBehavior.moveThenThrow;
       scriptMinimalSession(publish: true);
 
       final result = await executor.execute([
@@ -476,35 +536,13 @@ void main() {
         '/sandbox/project',
       ]);
 
-      final failure = expectFailure(result, exitCode: 4);
-      expect(failure.message, contains('not yet available'));
+      final failure = expectFailure(result, exitCode: 1);
+      expect(failure.message, contains('recovery-required'));
+      expect(failure.message, contains('uncertain'));
+      // The placed tree is preserved for reviewed recovery and no
+      // success is claimed.
       expect(
-        fs.directory('/sandbox/project/demo-plugin').existsSync(),
-        isFalse,
-      );
-    });
-
-    test('--yes on a plan run confirms publication and refuses', () async {
-      scriptMinimalSession();
-
-      final result = await executor.execute([
-        'plugin',
-        'scaffold',
-        '--target',
-        'portable',
-        '--name',
-        'demo-plugin',
-        '--parent',
-        '/sandbox/project',
-        '--yes',
-      ]);
-
-      // --yes skipped the review confirmation, so the run went straight
-      // to the publication boundary instead of reporting a plan.
-      final failure = expectFailure(result, exitCode: 4);
-      expect(failure.message, contains('not yet available'));
-      expect(
-        confirmations.every((label) => !label.contains('Publish')),
+        fs.file('/sandbox/project/demo-plugin/plugin.json').existsSync(),
         isTrue,
       );
     });

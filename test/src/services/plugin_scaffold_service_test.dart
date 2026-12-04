@@ -1,14 +1,19 @@
+import 'package:agent_resource/src/lifecycle/management_documents.dart';
+import 'package:agent_resource/src/plugin/plugin_publication_service.dart';
 import 'package:agent_resource/src/plugin/plugin_target.dart';
 import 'package:agent_resource/src/services/plugin_scaffold_service.dart';
 import 'package:file/memory.dart';
 import 'package:mamba/mamba.dart';
 import 'package:test/test.dart';
 
+import '../../support/memory_no_replace_move.dart';
+
 void main() {
   late MemoryFileSystem fs;
   late List<String?> answers;
   late List<String> confirmations;
   late List<bool> confirmAnswers;
+  late MemoryNoReplaceMove move;
   late PluginScaffoldService service;
 
   setUp(() {
@@ -18,6 +23,7 @@ void main() {
     answers = <String?>[];
     confirmations = <String>[];
     confirmAnswers = <bool>[];
+    move = MemoryNoReplaceMove(fs);
     service = PluginScaffoldService(
       fileSystem: fs,
       terminal: () => true,
@@ -26,6 +32,11 @@ void main() {
         confirmations.add(summary);
         return confirmAnswers.isEmpty ? false : confirmAnswers.removeAt(0);
       },
+      publication: PluginPublicationService(
+        fileSystem: fs,
+        io: LifecycleIO(fs: fs),
+        move: move,
+      ),
     );
   });
 
@@ -287,25 +298,27 @@ void main() {
       expect(offer, isNot(contains('plugin.schema.json')));
     });
 
-    test('confirming publication reaches the boundary refusal', () async {
-      try {
-        await service.scaffold(minimalRequest(publish: true));
-        fail('expected the publication boundary refusal');
-      } on MambaException catch (error) {
-        expect(error.exitCode, 4);
-        expect(error.message, contains('not yet available'));
-      }
+    test('confirming publication publishes the verified package', () async {
+      final outcome = await service.scaffold(minimalRequest(publish: true));
+
+      expect(outcome.outcome, 'published');
+      expect(outcome.data['writes'], isTrue);
+      expect(
+        fs.file('/sandbox/project/demo-plugin/plugin.json').existsSync(),
+        isTrue,
+      );
+      expect(move.calls, 1);
+      final publication = outcome.data['publication']! as Map<String, Object?>;
+      expect(publication['status'], 'published');
+      expect(publication['receiptId'], isA<String>());
+      expect(publication['recordingPending'], isFalse);
       expect(publicationOffer(), isNotNull);
     });
 
     test('--yes skips only the publication confirmation', () async {
-      try {
-        await service.scaffold(minimalRequest(yes: true));
-        fail('expected the publication boundary refusal');
-      } on MambaException catch (error) {
-        expect(error.exitCode, 4);
-        expect(error.message, contains('not yet available'));
-      }
+      final outcome = await service.scaffold(minimalRequest(yes: true));
+
+      expect(outcome.outcome, 'published');
       // Every content gate was still asked; only the final confirmation
       // was skipped.
       expect(confirmations, hasLength(3));
@@ -362,18 +375,18 @@ void main() {
       },
     );
 
-    test('a current --plan-id reaches the publication boundary', () async {
+    test('a current --plan-id publishes the reviewed plan', () async {
       final reviewed = await service.scaffold(minimalRequest());
 
-      try {
-        await service.scaffold(
-          minimalRequest(apply: true, planId: reviewed.plan.planId, yes: true),
-        );
-        fail('expected the publication boundary refusal');
-      } on MambaException catch (error) {
-        expect(error.exitCode, 4);
-        expect(error.message, contains('not yet available'));
-      }
+      final applied = await service.scaffold(
+        minimalRequest(apply: true, planId: reviewed.plan.planId, yes: true),
+      );
+
+      expect(applied.outcome, 'published');
+      expect(
+        fs.file('/sandbox/project/demo-plugin/plugin.json').existsSync(),
+        isTrue,
+      );
     });
 
     test('declining the apply confirmation cancels with status 7', () async {
@@ -454,18 +467,17 @@ void main() {
       fs.file('/sandbox/unrelated/junk.txt').writeAsStringSync('noise');
       fs.file('/sandbox/project/notes.txt').writeAsStringSync('noise');
 
-      try {
-        await service.scaffold(
-          importRequest(apply: true, planId: reviewed.plan.planId, yes: true),
-        );
-        fail('expected the publication boundary refusal');
-      } on MambaException catch (error) {
-        // The replan reproduced the reviewed identity, so the run
-        // passed the drift check and stopped at the publication
-        // boundary instead of a stale-plan refusal.
-        expect(error.exitCode, 4);
-        expect(error.message, contains('not yet available'));
-      }
+      final applied = await service.scaffold(
+        importRequest(apply: true, planId: reviewed.plan.planId, yes: true),
+      );
+
+      // The replan reproduced the reviewed identity, so the run passed
+      // the drift check and published the reviewed package.
+      expect(applied.outcome, 'published');
+      expect(
+        fs.file('/sandbox/project/demo-plugin/plugin.json').existsSync(),
+        isTrue,
+      );
     });
 
     test(

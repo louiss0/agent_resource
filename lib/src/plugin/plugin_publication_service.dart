@@ -1,0 +1,585 @@
+import 'package:crypto/crypto.dart';
+import 'package:file/file.dart';
+import 'package:file/local.dart' as local;
+import 'package:mamba/mamba.dart';
+
+import '../lifecycle/management_documents.dart';
+import 'no_replace_directory_move.dart';
+import 'plugin_package_emitter.dart';
+import 'plugin_scaffold_plan.dart';
+
+/// The outcome of one publication attempt.
+enum PluginPublicationStatus {
+  /// The verified no-replace move placed the exact reviewed tree.
+  published,
+
+  /// The placement cannot be confirmed; reviewed recovery is required and
+  /// the destination was never deleted or repaired by this service.
+  uncertain,
+}
+
+/// The result of one publication attempt.
+///
+/// Refusals and pre-placement failures are reported by throwing
+/// [MambaException]; this result only carries the post-attempt states that
+/// cannot be expressed as a clean refusal.
+final class PluginPublicationResult {
+  const PluginPublicationResult._({
+    required this.status,
+    this.detail,
+    this.stagedPath,
+  });
+
+  /// A verified placement of the reviewed bytes.
+  factory PluginPublicationResult.published() =>
+      const PluginPublicationResult._(
+        status: PluginPublicationStatus.published,
+      );
+
+  /// An uncertain placement requiring reviewed recovery. [stagedPath] names
+  /// the surviving private staging directory when one remains as evidence.
+  factory PluginPublicationResult.uncertain({
+    required String detail,
+    String? stagedPath,
+  }) => PluginPublicationResult._(
+    status: PluginPublicationStatus.uncertain,
+    detail: detail,
+    stagedPath: stagedPath,
+  );
+
+  /// Whether the reviewed tree was verifiably placed.
+  final PluginPublicationStatus status;
+
+  /// The human-readable reason an uncertain outcome needs recovery.
+  final String? detail;
+
+  /// A surviving private staging directory, when one remains as evidence.
+  final String? stagedPath;
+}
+
+/// Everything one publication attempt needs: the exact destination, the
+/// planned package bytes and the reviewed file observations they must
+/// reproduce, plus an optional hook that revalidates the staged tree before
+/// the move.
+final class PluginPublicationRequest {
+  const PluginPublicationRequest({
+    required this.destination,
+    required this.package,
+    required this.expected,
+    this.validateStaged,
+  });
+
+  /// The absolute, normalized destination directory for the package.
+  final String destination;
+
+  /// The planned package bytes.
+  final PluginEmittedPackage package;
+
+  /// The reviewed per-file observations the staged and published trees must
+  /// reproduce exactly.
+  final List<PluginScaffoldFileObservation> expected;
+
+  /// An optional hook run against the populated staging directory after its
+  /// bytes are verified and before the destination is re-checked and moved.
+  /// It may throw to refuse publication; the staging tree is then removed.
+  final Future<void> Function(String stagedRoot)? validateStaged;
+}
+
+/// Publishes one reviewed plugin package through a verified no-replace
+/// directory move.
+///
+/// The service never replaces an existing destination, never falls back to
+/// a cross-filesystem copy, and never claims success for an unverified
+/// placement. It stages the complete package in a private sibling directory,
+/// verifies every staged byte against the reviewed observations, re-checks
+/// occupancy, performs the atomic no-replace move, and verifies the placed
+/// tree. Pre-placement failures clean the staging tree and are reported as
+/// [MambaException]s; post-attempt uncertainty is reported as
+/// [PluginPublicationStatus.uncertain] and always preserves the destination
+/// for reviewed recovery.
+interface class PluginPublicationService {
+  factory PluginPublicationService({
+    FileSystem fileSystem = const local.LocalFileSystem(),
+    LifecycleIO? io,
+    ManagementDocuments? documents,
+    NoReplaceDirectoryMove? move,
+  }) {
+    final resolvedIo = io ?? LifecycleIO(fs: fileSystem);
+    return PluginPublicationService._(
+      resolvedIo,
+      documents ?? ManagementDocuments(resolvedIo),
+      move ?? const NativeNoReplaceDirectoryMove(),
+    );
+  }
+
+  PluginPublicationService._(this._io, this._documents, this._move);
+
+  final LifecycleIO _io;
+  final ManagementDocuments _documents;
+  final NoReplaceDirectoryMove _move;
+
+  /// Publishes [request] or refuses.
+  ///
+  /// Throws [MambaException] for every pre-placement refusal or failure —
+  /// the message states that nothing was published and appends a cleanup
+  /// note when the private staging tree could not be removed. Returns a
+  /// [PluginPublicationResult] for verified placements and for uncertain
+  /// post-attempt states.
+  Future<PluginPublicationResult> publish(
+    PluginPublicationRequest request,
+  ) async {
+    _requireSafeDestination(request.destination);
+    final expected = _expectedMap(request.expected);
+    _requireSafePackage(request.package, expected);
+    _requireDestinationAbsent(request.destination);
+    _requireNoCaseVariant(request.destination);
+
+    final staged = _stagingPath(request.destination);
+    _documents.requireAbsent(staged);
+
+    try {
+      _io.createDirectory(staged);
+      for (final file in request.package.files) {
+        final target = _io.fs.path.joinAll(<String>[
+          staged,
+          ...file.path.split('/'),
+        ]);
+        _io.createDirectory(_io.fs.path.dirname(target));
+        _io.write(target, file.bytes);
+      }
+      _requireTreeMatches(staged, expected);
+      await request.validateStaged?.call(staged);
+      // Narrow the race window; the no-replace primitive remains the
+      // authoritative guarantee.
+      _requireDestinationAbsent(request.destination);
+    } on Object catch (error) {
+      throw _unpublished(error, staged);
+    }
+
+    try {
+      _move.move(staged, request.destination);
+    } on Object catch (moveFailure) {
+      return _moveFailure(request.destination, staged, expected, moveFailure);
+    }
+    return _placement(request.destination, staged, expected);
+  }
+
+  // -------------------------------------------------------------------------
+  // Preflight
+
+  /// Refuses destinations that are not absolute, normalized, nameable, or
+  /// reachable through unlinked real parent directories.
+  void _requireSafeDestination(String destination) {
+    final path = _io.fs.path;
+    if (!path.isAbsolute(destination)) {
+      throw MambaException(
+        'The publication destination must be an absolute path: $destination',
+        exitCode: 4,
+      );
+    }
+    if (path.normalize(destination) != destination) {
+      throw MambaException(
+        'The publication destination is not a normalized path: $destination',
+        exitCode: 4,
+      );
+    }
+    final name = path.basename(destination);
+    if (name.isEmpty ||
+        name == '.' ||
+        name == '..' ||
+        name.contains('/') ||
+        _unsafePathCharacters.hasMatch(name)) {
+      throw MambaException(
+        'The publication destination has no safe directory name: $destination',
+        exitCode: 4,
+      );
+    }
+    final parent = path.dirname(destination);
+    if (_io.type(parent, followLinks: false) == FileSystemEntityType.link) {
+      throw MambaException(
+        'The publication destination parent is a link: $parent',
+        exitCode: 4,
+      );
+    }
+    if (_io.type(parent, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      throw MambaException(
+        'The publication destination parent is not an existing directory: '
+        '$parent',
+        exitCode: 4,
+      );
+    }
+    // Refuse linked ancestors: publishing through a link would place the
+    // package outside the reviewed location.
+    var directory = parent;
+    while (true) {
+      if (_io.type(directory, followLinks: false) ==
+          FileSystemEntityType.link) {
+        throw MambaException(
+          'The publication destination path contains a link: $directory',
+          exitCode: 4,
+        );
+      }
+      final up = path.dirname(directory);
+      if (up == directory) break;
+      directory = up;
+    }
+  }
+
+  /// Refuses when a sibling entry differs from the destination name only by
+  /// case — on a case-insensitive filesystem the two names are one entry.
+  void _requireNoCaseVariant(String destination) {
+    final path = _io.fs.path;
+    final folded = path.basename(destination).toLowerCase();
+    for (final entity in _io.list(path.dirname(destination))) {
+      if (path.basename(entity.path).toLowerCase() == folded) {
+        throw MambaException(
+          'A case-variant of the publication destination already exists: '
+          '${entity.path}',
+          exitCode: 4,
+        );
+      }
+    }
+  }
+
+  /// Re-validates every package path and confirms the planned bytes match
+  /// the reviewed observations exactly.
+  void _requireSafePackage(
+    PluginEmittedPackage package,
+    Map<String, PluginScaffoldFileObservation> expected,
+  ) {
+    final seen = <String>{};
+    final folded = <String>{};
+    for (final file in package.files) {
+      _requirePackagePath(file.path);
+      if (!seen.add(file.path)) {
+        throw MambaException(
+          'The package path "${file.path}" is emitted twice.',
+          exitCode: 2,
+        );
+      }
+      if (!folded.add(file.path.toLowerCase())) {
+        throw MambaException(
+          'The package paths collide under case folding.',
+          exitCode: 2,
+        );
+      }
+    }
+    if (expected.length != package.files.length) {
+      throw MambaException(
+        'The reviewed observations do not cover the planned package.',
+        exitCode: 1,
+      );
+    }
+    for (final file in package.files) {
+      final observation = expected[file.path];
+      if (observation == null ||
+          observation.byteLength != file.bytes.length ||
+          observation.sha256 != sha256.convert(file.bytes).toString()) {
+        throw MambaException(
+          'The planned package bytes do not match the reviewed '
+          'observations.',
+          exitCode: 1,
+        );
+      }
+    }
+  }
+
+  /// Rejects [path] unless every `/`-separated segment is a safe, creatable
+  /// package path component that cannot escape the package root. Mirrors
+  /// the emitter's rule so a tampered plan cannot smuggle traversal.
+  void _requirePackagePath(String path) {
+    if (path.isEmpty || _unsafePathCharacters.hasMatch(path)) {
+      throw _unsafePackagePath(path);
+    }
+    for (final segment in path.split('/')) {
+      if (segment.isEmpty || segment == '.' || segment == '..') {
+        throw _unsafePackagePath(path);
+      }
+    }
+  }
+
+  MambaException _unsafePackagePath(String path) => MambaException(
+    'The package path "$path" is not a safe package path.',
+    exitCode: 2,
+  );
+
+  void _requireDestinationAbsent(String destination) {
+    if (_io.type(destination, followLinks: false) !=
+        FileSystemEntityType.notFound) {
+      throw MambaException(
+        'The publication destination is occupied: $destination',
+        exitCode: 4,
+      );
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Staging
+
+  String _stagingPath(String destination) {
+    final path = _io.fs.path;
+    return path.join(
+      path.dirname(destination),
+      '.${path.basename(destination)}.plugin-scaffold-'
+      '${ManagementDocuments.newId('pst')}',
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Tree verification
+
+  Map<String, PluginScaffoldFileObservation> _expectedMap(
+    List<PluginScaffoldFileObservation> expected,
+  ) => <String, PluginScaffoldFileObservation>{
+    for (final observation in expected) observation.path: observation,
+  };
+
+  /// The set of every proper ancestor directory of the expected file paths.
+  Set<String> _expectedDirectories(Iterable<String> filePaths) {
+    final directories = <String>{};
+    for (final filePath in filePaths) {
+      final segments = filePath.split('/');
+      for (var index = 1; index < segments.length; index++) {
+        directories.add(segments.sublist(0, index).join('/'));
+      }
+    }
+    return directories;
+  }
+
+  /// Scans [root] into package-relative file paths and directory paths.
+  /// Throws when the tree contains links or other non-file entries.
+  ({Map<String, String> files, Set<String> directories}) _scanTree(
+    String root,
+  ) {
+    final files = <String, String>{};
+    final directories = <String>{};
+    void walk(String directory, String relative) {
+      for (final entity in _io.list(directory)) {
+        final name = _io.fs.path.basename(entity.path);
+        final child = relative.isEmpty ? name : '$relative/$name';
+        switch (_io.type(entity.path, followLinks: false)) {
+          case FileSystemEntityType.file:
+            files[child] = entity.path;
+          case FileSystemEntityType.directory:
+            directories.add(child);
+            walk(entity.path, child);
+          default:
+            throw MambaException(
+              'The tree contains a non-regular entry: $child',
+              exitCode: 1,
+            );
+        }
+      }
+    }
+
+    walk(root, '');
+    return (files: files, directories: directories);
+  }
+
+  /// Whether the tree at [root] reproduces [expected] exactly: the same
+  /// file set with identical bytes, and no extra or missing directories.
+  bool _treeMatches(
+    String root,
+    Map<String, PluginScaffoldFileObservation> expected,
+  ) {
+    final scan = _scanTree(root);
+    if (scan.files.length != expected.length ||
+        scan.directories.length != _expectedDirectories(expected.keys).length ||
+        !scan.directories.containsAll(_expectedDirectories(expected.keys))) {
+      return false;
+    }
+    for (final entry in expected.entries) {
+      final actual = scan.files[entry.key];
+      if (actual == null) return false;
+      final observation = entry.value;
+      final bytes = _io.read(actual, observation.byteLength);
+      if (bytes.length != observation.byteLength ||
+          sha256.convert(bytes).toString() != observation.sha256) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  void _requireTreeMatches(
+    String root,
+    Map<String, PluginScaffoldFileObservation> expected,
+  ) {
+    if (!_treeMatches(root, expected)) {
+      throw MambaException(
+        'The staged package does not match the reviewed plan bytes.',
+        exitCode: 1,
+      );
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Move outcomes
+
+  /// What a post-failure destination probe found.
+  _PublicationProbe _probeDestination(
+    String destination,
+    Map<String, PluginScaffoldFileObservation> expected,
+  ) {
+    final type = _io.type(destination, followLinks: false);
+    if (type == FileSystemEntityType.notFound) {
+      return _PublicationProbe.absent;
+    }
+    // Only a real directory can carry the reviewed tree; a file, link or
+    // special entry is foreign occupancy.
+    if (type != FileSystemEntityType.directory) {
+      return _PublicationProbe.other;
+    }
+    try {
+      return _treeMatches(destination, expected)
+          ? _PublicationProbe.ours
+          : _PublicationProbe.other;
+    } on Object {
+      return _PublicationProbe.unknown;
+    }
+  }
+
+  /// Converts a move failure into either an unpublished refusal or an
+  /// uncertain result by probing the destination state.
+  PluginPublicationResult _moveFailure(
+    String destination,
+    String staged,
+    Map<String, PluginScaffoldFileObservation> expected,
+    Object moveFailure,
+  ) {
+    final stagedExists =
+        _io.type(staged, followLinks: false) != FileSystemEntityType.notFound;
+    final probe = _probeDestination(destination, expected);
+    if (!stagedExists && probe == _PublicationProbe.absent) {
+      return PluginPublicationResult.uncertain(
+        detail:
+            'the staging directory vanished and the destination is absent; '
+            'the package may be lost and reviewed recovery is required',
+      );
+    }
+    switch (probe) {
+      case _PublicationProbe.absent:
+        throw _unpublished(_moveFailureError(destination, moveFailure), staged);
+      case _PublicationProbe.other:
+        throw _unpublished(
+          MambaException(
+            'The publication destination is occupied: $destination. The '
+            'occupant was left untouched.',
+            exitCode: 4,
+          ),
+          staged,
+        );
+      case _PublicationProbe.ours:
+        return PluginPublicationResult.uncertain(
+          detail:
+              'the move reported failure yet the destination carries the '
+              'reviewed bytes; reviewed recovery is required',
+          stagedPath: stagedExists ? staged : null,
+        );
+      case _PublicationProbe.unknown:
+        return PluginPublicationResult.uncertain(
+          detail:
+              'the destination state could not be determined after the move '
+              'failure; reviewed recovery is required',
+          stagedPath: stagedExists ? staged : null,
+        );
+    }
+  }
+
+  /// Removes the staging tree after a pre-placement failure and returns the
+  /// exception to throw, appending a cleanup note when removal fails.
+  MambaException _unpublished(Object error, String staged) {
+    final note = _cleanupNote(staged);
+    if (error is MambaException) {
+      return MambaException('${error.message}$note', exitCode: error.exitCode);
+    }
+    return MambaException(
+      'Publication failed before placement: $error.$note',
+      exitCode: 1,
+    );
+  }
+
+  MambaException _moveFailureError(String destination, Object error) {
+    if (error is NoReplaceMoveException) {
+      final exitCode = switch (error.refusal) {
+        NoReplaceMoveRefusal.occupied ||
+        NoReplaceMoveRefusal.crossFilesystem ||
+        NoReplaceMoveRefusal.unsupported => 4,
+        NoReplaceMoveRefusal.failed => 1,
+      };
+      return MambaException(
+        'Publication refused: ${error.message}',
+        exitCode: exitCode,
+      );
+    }
+    return MambaException(
+      'Publication failed during the directory move to $destination: $error',
+      exitCode: 1,
+    );
+  }
+
+  /// Verifies the tree after a successful move report.
+  PluginPublicationResult _placement(
+    String destination,
+    String staged,
+    Map<String, PluginScaffoldFileObservation> expected,
+  ) {
+    if (_io.type(staged, followLinks: false) != FileSystemEntityType.notFound) {
+      return PluginPublicationResult.uncertain(
+        detail:
+            'the move reported success but the staging directory remains at '
+            '$staged; reviewed recovery is required',
+        stagedPath: staged,
+      );
+    }
+    switch (_probeDestination(destination, expected)) {
+      case _PublicationProbe.ours:
+        return PluginPublicationResult.published();
+      case _PublicationProbe.other:
+        return PluginPublicationResult.uncertain(
+          detail:
+              'the published tree does not match the reviewed bytes; the '
+              'destination was preserved for reviewed recovery',
+        );
+      case _PublicationProbe.absent:
+        return PluginPublicationResult.uncertain(
+          detail:
+              'the move reported success but the destination is absent; '
+              'reviewed recovery is required',
+        );
+      case _PublicationProbe.unknown:
+        return PluginPublicationResult.uncertain(
+          detail:
+              'the published tree could not be verified; the destination '
+              'was preserved for reviewed recovery',
+        );
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Cleanup and failure reporting
+
+  /// Deletes [staged] when present; returns a diagnostic suffix describing a
+  /// cleanup failure, or the empty string.
+  String _cleanupNote(String staged) {
+    try {
+      if (_io.type(staged, followLinks: false) !=
+          FileSystemEntityType.notFound) {
+        _io.delete(staged);
+      }
+      return '';
+    } on Object catch (cleanupError) {
+      return ' The private staging cleanup also failed '
+          '($cleanupError); $staged may remain.';
+    }
+  }
+}
+
+/// What a post-failure or post-placement destination probe found.
+enum _PublicationProbe { absent, ours, other, unknown }
+
+/// Path characters that are unsafe or uncreatable on a supported platform:
+/// separators handled separately, Windows-reserved characters, and control
+/// characters.
+final _unsafePathCharacters = RegExp(r'[<>:"|?*\\\x00-\x1f\x7f]');
