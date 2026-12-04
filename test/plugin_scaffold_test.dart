@@ -89,11 +89,12 @@ void main() {
   }
 
   /// Answers the minimal fresh-authoring session: every optional section
-  /// declined.
-  void scriptMinimalSession() {
+  /// declined, and the publication offer declined so the run stays a
+  /// reviewed plan.
+  void scriptMinimalSession({bool publish = false}) {
     // Component decision plus every opt-in gate declined.
     answers.addAll(<String?>['fresh']);
-    confirmAnswers.addAll(<bool>[false, false, false]);
+    confirmAnswers.addAll(<bool>[false, false, false, publish]);
   }
 
   group('plugin scaffold', () {
@@ -155,11 +156,14 @@ void main() {
       expect(questions[2], contains('imports'));
       expect(questions[2], contains('both'));
 
-      expect(confirmations, hasLength(4));
+      expect(confirmations, hasLength(5));
       expect(confirmations[0], contains('/sandbox/project'));
       expect(confirmations[1], contains('Skill'));
       expect(confirmations[2], contains('MCP'));
       expect(confirmations[3], contains('metadata'));
+      // The final confirmation is the value-free publication review.
+      expect(confirmations[4], contains('Publish'));
+      expect(confirmations[4], contains(planIdOf(result.output!)!));
     });
 
     test('pre-answer flags skip their questions only', () async {
@@ -183,12 +187,17 @@ void main() {
       // Only the component decision remains a free-text question.
       expect(questions, hasLength(1));
       expect(questions.single, contains('fresh'));
-      // The parent confirmation is skipped by --parent as well.
-      expect(confirmations, hasLength(3));
+      // The parent confirmation is skipped by --parent as well; the
+      // remaining gates plus the publication review are confirmed.
+      expect(confirmations, hasLength(4));
       expect(
-        confirmations.every((label) => !label.contains('/sandbox/project')),
+        confirmations
+            .take(3)
+            .every((label) => !label.contains('/sandbox/project')),
         isTrue,
       );
+      expect(confirmations.last, contains('Publish'));
+      expect(confirmations.last, contains('/sandbox/project/demo-plugin'));
     });
 
     test(
@@ -356,18 +365,147 @@ void main() {
         ]),
         exitCode: 4,
       );
+    });
 
-      // A paired apply is refused until publication lands.
-      expectFailure(
+    test(
+      'review then --apply --plan-id reaches the publication boundary',
+      () async {
+        // First invocation: plan and review, publication declined.
+        scriptMinimalSession();
+        final planned = expectSuccess(
+          await executor.execute([
+            'plugin',
+            'scaffold',
+            '--target',
+            'portable',
+            '--name',
+            'demo-plugin',
+            '--parent',
+            '/sandbox/project',
+          ]),
+        );
+        final planId = planIdOf(planned.output!)!;
+        expect(planned.output, contains('publication: declined'));
+
+        // Later invocation: the same guided answers replan to the reviewed
+        // identity; --yes skips only the final confirmation.
+        questions.clear();
+        confirmations.clear();
+        scriptMinimalSession();
+        final applied = await executor.execute([
+          'plugin',
+          'scaffold',
+          '--target',
+          'portable',
+          '--name',
+          'demo-plugin',
+          '--parent',
+          '/sandbox/project',
+          '--apply',
+          '--plan-id',
+          planId,
+          '--yes',
+        ]);
+
+        final failure = expectFailure(applied, exitCode: 4);
+        expect(failure.message, contains('not yet available'));
+        expect(failure.message, contains(planId));
+        // --yes skipped the publication review but every content gate ran.
+        expect(confirmations, hasLength(3));
+        expect(
+          confirmations.every((label) => !label.contains('Publish')),
+          isTrue,
+        );
+        expect(
+          fs.directory('/sandbox/project/demo-plugin').existsSync(),
+          isFalse,
+        );
+      },
+    );
+
+    test('a stale --plan-id is refused with the current identity', () async {
+      scriptMinimalSession();
+      final planned = expectSuccess(
         await executor.execute([
           'plugin',
           'scaffold',
-          '--apply',
-          '--plan-id',
-          'plugin-scaffold-abc',
+          '--target',
+          'portable',
+          '--name',
+          'demo-plugin',
+          '--parent',
+          '/sandbox/project',
         ]),
-        exitCode: 4,
-        message: 'not yet available',
+      );
+      final planId = planIdOf(planned.output!)!;
+
+      questions.clear();
+      confirmations.clear();
+      scriptMinimalSession();
+      final applied = await executor.execute([
+        'plugin',
+        'scaffold',
+        '--target',
+        'portable',
+        '--name',
+        'demo-plugin',
+        '--parent',
+        '/sandbox/project',
+        '--apply',
+        '--plan-id',
+        'plugin-scaffold-${'0' * 64}',
+        '--yes',
+      ]);
+
+      final failure = expectFailure(applied, exitCode: 4);
+      expect(failure.message, contains('stale'));
+      expect(failure.message, contains(planId));
+    });
+
+    test('confirming the review reaches the publication boundary', () async {
+      scriptMinimalSession(publish: true);
+
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        '--target',
+        'portable',
+        '--name',
+        'demo-plugin',
+        '--parent',
+        '/sandbox/project',
+      ]);
+
+      final failure = expectFailure(result, exitCode: 4);
+      expect(failure.message, contains('not yet available'));
+      expect(
+        fs.directory('/sandbox/project/demo-plugin').existsSync(),
+        isFalse,
+      );
+    });
+
+    test('--yes on a plan run confirms publication and refuses', () async {
+      scriptMinimalSession();
+
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        '--target',
+        'portable',
+        '--name',
+        'demo-plugin',
+        '--parent',
+        '/sandbox/project',
+        '--yes',
+      ]);
+
+      // --yes skipped the review confirmation, so the run went straight
+      // to the publication boundary instead of reporting a plan.
+      final failure = expectFailure(result, exitCode: 4);
+      expect(failure.message, contains('not yet available'));
+      expect(
+        confirmations.every((label) => !label.contains('Publish')),
+        isTrue,
       );
     });
 
@@ -507,7 +645,9 @@ void main() {
                 ],
         );
 
-        final result = expectSuccess(await executor.execute(['plugin', 'scaffold']));
+        final result = expectSuccess(
+          await executor.execute(['plugin', 'scaffold']),
+        );
 
         expect(result.output, contains('plugin scaffold: planned'));
       }

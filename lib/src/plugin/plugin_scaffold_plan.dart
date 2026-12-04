@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 
 import 'plugin_package_emitter.dart';
 import 'plugin_target.dart';
+import 'remote_snapshot_document.dart';
 
 /// The redaction marker shown in place of credential-bearing values.
 const pluginContentRedaction = '<redacted>';
@@ -35,15 +36,53 @@ final class PluginScaffoldFileObservation {
   };
 }
 
+/// One remote snapshot observation of a planned package: the snapshot
+/// identity, the digest of its reviewed manifest, and the pinned source
+/// evidence the manifest carries.
+///
+/// The observation is value-free: the manifest digest binds the exact
+/// staged bytes and the pinned provider evidence, and the source block
+/// never carries credential values, environment values, download locators
+/// or signed URLs. Apply consumes remote content only from this reviewed
+/// snapshot, so the observation — not a re-fetch — is what the plan
+/// identity binds.
+final class PluginScaffoldRemoteObservation {
+  const PluginScaffoldRemoteObservation({
+    required this.snapshotId,
+    required this.digest,
+    required this.source,
+  });
+
+  /// The snapshot identity (`prs_<32 hex>`).
+  final String snapshotId;
+
+  /// The SHA-256 digest of the reviewed snapshot manifest.
+  final String digest;
+
+  /// The pinned source evidence of the snapshot manifest: provider,
+  /// profile, deployment, repository, selector and the resolved commit or
+  /// artifact identity.
+  final Map<String, Object?> source;
+
+  /// The JSON observation shape carried by plan data.
+  Map<String, Object?> toJson() => <String, Object?>{
+    'snapshotId': snapshotId,
+    'digest': digest,
+    'source': source,
+  };
+}
+
 /// The read-only plan of one `plugin scaffold` invocation.
 ///
 /// The plan carries the exact destination, the selected target, the emitted
 /// package tree as private in-memory bytes, and the content identity of every
 /// file. [planId] is a stable digest recomputed from the destination, the
-/// target and the planned bytes — the same inputs always produce the same
-/// identity, so a later `--apply --plan-id` invocation can detect drift by
-/// recomputing rather than consulting a plan store. Nothing in the plan is
-/// ever written to the filesystem.
+/// target, the planned bytes and every observation of the reviewed inputs —
+/// local file digests, the import report and the remote snapshot manifests.
+/// The same inputs always produce the same identity, so a later
+/// `--apply --plan-id` invocation can detect drift by recomputing rather
+/// than consulting a plan store. Nothing in the plan is ever written to the
+/// filesystem.
 final class PluginScaffoldPlan {
   PluginScaffoldPlan._({
     required this.planId,
@@ -52,19 +91,25 @@ final class PluginScaffoldPlan {
     required this.package,
     required this.files,
     this.imports,
+    this.remote = const <PluginScaffoldRemoteObservation>[],
   });
 
   /// Builds the plan for [package] published at [destination] for [target].
   ///
   /// [imports] is the value-free import observation of the run — admitted
   /// sources, selection identities, field accounts, approvals, refusals and
-  /// exact local file digests. It folds into the plan identity so a later
-  /// `--apply --plan-id` detects any drift in the reviewed import inputs.
+  /// exact local file digests. [remoteSnapshots] are the reviewed remote
+  /// snapshot manifests the run consumed; each contributes its snapshot
+  /// identity, manifest digest and pinned source evidence. Both fold into
+  /// the plan identity so a later `--apply --plan-id` detects any drift in
+  /// the reviewed inputs.
   factory PluginScaffoldPlan.build({
     required String destination,
     required PluginTarget target,
     required PluginEmittedPackage package,
     Map<String, Object?>? imports,
+    List<RemoteSnapshotDocument> remoteSnapshots =
+        const <RemoteSnapshotDocument>[],
   }) {
     final files = <PluginScaffoldFileObservation>[
       for (final file in package.files)
@@ -74,11 +119,22 @@ final class PluginScaffoldPlan {
           sha256: sha256.convert(file.bytes).toString(),
         ),
     ];
+    final remote = <PluginScaffoldRemoteObservation>[
+      for (final snapshot in remoteSnapshots)
+        PluginScaffoldRemoteObservation(
+          snapshotId: snapshot.snapshotId,
+          digest: snapshot.digest,
+          source: Map<String, Object?>.unmodifiable(
+            Map<String, Object?>.of(snapshot.source),
+          ),
+        ),
+    ];
     final identity = <String, Object?>{
       'destination': destination,
       'target': target.name,
       'files': <Object?>[for (final file in files) file.toJson()],
       'imports': ?imports,
+      'remote': <Object?>[for (final entry in remote) entry.toJson()],
     };
     final digest = sha256
         .convert(utf8.encode(jsonEncode(_canonicalJson(identity))))
@@ -90,6 +146,7 @@ final class PluginScaffoldPlan {
       package: package,
       files: List<PluginScaffoldFileObservation>.unmodifiable(files),
       imports: imports,
+      remote: List<PluginScaffoldRemoteObservation>.unmodifiable(remote),
     );
   }
 
@@ -112,6 +169,10 @@ final class PluginScaffoldPlan {
   /// The value-free import observation of the run, or null for a pure
   /// fresh-authoring plan.
   final Map<String, Object?>? imports;
+
+  /// The remote snapshot observations of the run, in admission order. Empty
+  /// for a plan with no remote imports.
+  final List<PluginScaffoldRemoteObservation> remote;
 
   /// The proposed file contents for `--show-content` display, keyed by
   /// package-relative path.
