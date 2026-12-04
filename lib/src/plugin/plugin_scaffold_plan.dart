@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 
+import '../shared/canonical_json.dart';
 import 'plugin_package_emitter.dart';
 import 'plugin_target.dart';
 import 'remote_snapshot_document.dart';
@@ -137,7 +138,7 @@ final class PluginScaffoldPlan {
       'remote': <Object?>[for (final entry in remote) entry.toJson()],
     };
     final digest = sha256
-        .convert(utf8.encode(jsonEncode(_canonicalJson(identity))))
+        .convert(utf8.encode(jsonEncode(canonicalJsonValue(identity))))
         .toString();
     return PluginScaffoldPlan._(
       planId: 'plugin-scaffold-$digest',
@@ -232,17 +233,3 @@ final class PluginScaffoldPlan {
   }
 }
 
-/// Recursively key-sorts JSON-compatible values so the plan identity is
-/// stable across semantically equivalent map insertion orders.
-Object? _canonicalJson(Object? value) {
-  if (value is Map) {
-    final keys = value.keys.cast<String>().toList()..sort();
-    return <String, Object?>{
-      for (final key in keys) key: _canonicalJson(value[key]),
-    };
-  }
-  if (value is List) {
-    return <Object?>[for (final entry in value) _canonicalJson(entry)];
-  }
-  return value;
-}

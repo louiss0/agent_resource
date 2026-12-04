@@ -284,50 +284,7 @@ interface class RemoteSnapshotStore {
     }
     _verifier(directory);
     final manifestPath = _fileSystem.path.join(directory, 'snapshot.json');
-    final manifestType = _io.type(manifestPath, followLinks: false);
-    if (manifestType == FileSystemEntityType.notFound) {
-      throw MambaException(
-        'The remote snapshot $snapshotId has no manifest.',
-        exitCode: 6,
-      );
-    }
-    if (manifestType != FileSystemEntityType.file) {
-      throw MambaException(
-        'The remote snapshot manifest is not a regular file: $manifestPath',
-        exitCode: 6,
-      );
-    }
-    final bytes = _io.read(manifestPath, maxRemoteSnapshotDocumentBytes);
-    if (bytes.length > maxRemoteSnapshotDocumentBytes) {
-      throw MambaException(
-        'The remote snapshot manifest exceeds its byte limit.',
-        exitCode: 6,
-      );
-    }
-    final String encoded;
-    try {
-      encoded = utf8.decode(bytes, allowMalformed: false);
-    } on FormatException {
-      throw MambaException(
-        'The remote snapshot manifest is not valid UTF-8.',
-        exitCode: 6,
-      );
-    }
-    final RemoteSnapshotDocument document;
-    try {
-      document = RemoteSnapshotDocument.decode(encoded);
-    } on FormatException catch (error) {
-      throw MambaException(
-        'The remote snapshot manifest is not readable: ${error.message}',
-        exitCode: 6,
-      );
-    }
-    if (document.snapshotId != snapshotId) {
-      throw MambaException(
-        'The remote snapshot manifest binds a different identity.',
-        exitCode: 6,
-      );
-    }
+    final document = _readManifestDocument(manifestPath, snapshotId);
     if (!document.isEligibleAt(now ?? _clock())) {
       throw MambaException(
         'The remote snapshot $snapshotId has expired.',
@@ -690,12 +647,29 @@ interface class RemoteSnapshotStore {
   }
 
   /// Reads and validates one snapshot manifest for cleanup decisions.
-  RemoteSnapshotDocument _readManifest(String directory, String snapshotId) {
-    final manifestPath = _fileSystem.path.join(directory, 'snapshot.json');
-    if (_io.type(manifestPath, followLinks: false) !=
-        FileSystemEntityType.file) {
+  RemoteSnapshotDocument _readManifest(String directory, String snapshotId) =>
+      _readManifestDocument(
+        _fileSystem.path.join(directory, 'snapshot.json'),
+        snapshotId,
+      );
+
+  /// Reads, decodes, and identity-checks one snapshot manifest: it must be
+  /// a regular file within the byte limit, valid UTF-8 JSON, and bound to
+  /// [snapshotId].
+  RemoteSnapshotDocument _readManifestDocument(
+    String manifestPath,
+    String snapshotId,
+  ) {
+    final manifestType = _io.type(manifestPath, followLinks: false);
+    if (manifestType == FileSystemEntityType.notFound) {
       throw MambaException(
-        'The remote snapshot has no readable manifest.',
+        'The remote snapshot $snapshotId has no manifest.',
+        exitCode: 6,
+      );
+    }
+    if (manifestType != FileSystemEntityType.file) {
+      throw MambaException(
+        'The remote snapshot manifest is not a regular file: $manifestPath',
         exitCode: 6,
       );
     }
@@ -706,25 +680,31 @@ interface class RemoteSnapshotStore {
         exitCode: 6,
       );
     }
+    final String encoded;
     try {
-      final document = RemoteSnapshotDocument.decode(
-        utf8.decode(bytes, allowMalformed: false),
+      encoded = utf8.decode(bytes, allowMalformed: false);
+    } on FormatException {
+      throw MambaException(
+        'The remote snapshot manifest is not valid UTF-8.',
+        exitCode: 6,
       );
-      if (document.snapshotId != snapshotId) {
-        throw const FormatException('Snapshot identity mismatch.');
-      }
-      return document;
+    }
+    final RemoteSnapshotDocument document;
+    try {
+      document = RemoteSnapshotDocument.decode(encoded);
     } on FormatException catch (error) {
       throw MambaException(
         'The remote snapshot manifest is not readable: ${error.message}',
         exitCode: 6,
       );
-    } on Object {
+    }
+    if (document.snapshotId != snapshotId) {
       throw MambaException(
-        'The remote snapshot manifest is not readable.',
+        'The remote snapshot manifest binds a different identity.',
         exitCode: 6,
       );
     }
+    return document;
   }
 
   // ---------------------------------------------------------------------

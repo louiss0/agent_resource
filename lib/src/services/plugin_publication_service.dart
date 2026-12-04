@@ -4,9 +4,10 @@ import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
 import '../lifecycle/management_documents.dart';
-import 'no_replace_directory_move.dart';
-import 'plugin_package_emitter.dart';
-import 'plugin_scaffold_plan.dart';
+import '../plugin/no_replace_directory_move.dart';
+import '../plugin/plugin_package_emitter.dart';
+import '../plugin/plugin_package_paths.dart';
+import '../plugin/plugin_scaffold_plan.dart';
 
 /// The outcome of one publication attempt.
 enum PluginPublicationStatus {
@@ -184,11 +185,7 @@ interface class PluginPublicationService {
       );
     }
     final name = path.basename(destination);
-    if (name.isEmpty ||
-        name == '.' ||
-        name == '..' ||
-        name.contains('/') ||
-        _unsafePathCharacters.hasMatch(name)) {
+    if (!isSafePluginPackagePathSegment(name)) {
       throw MambaException(
         'The publication destination has no safe directory name: $destination',
         exitCode: 4,
@@ -289,13 +286,8 @@ interface class PluginPublicationService {
   /// package path component that cannot escape the package root. Mirrors
   /// the emitter's rule so a tampered plan cannot smuggle traversal.
   void _requirePackagePath(String path) {
-    if (path.isEmpty || _unsafePathCharacters.hasMatch(path)) {
+    if (!isSafePluginPackagePath(path)) {
       throw _unsafePackagePath(path);
-    }
-    for (final segment in path.split('/')) {
-      if (segment.isEmpty || segment == '.' || segment == '..') {
-        throw _unsafePackagePath(path);
-      }
     }
   }
 
@@ -578,8 +570,3 @@ interface class PluginPublicationService {
 
 /// What a post-failure or post-placement destination probe found.
 enum _PublicationProbe { absent, ours, other, unknown }
-
-/// Path characters that are unsafe or uncreatable on a supported platform:
-/// separators handled separately, Windows-reserved characters, and control
-/// characters.
-final _unsafePathCharacters = RegExp(r'[<>:"|?*\\\x00-\x1f\x7f]');

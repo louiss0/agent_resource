@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io' show FileSystemEntityType, FileSystemException;
 
 import 'package:file/file.dart' as fslib;
+import 'package:mamba/mamba.dart';
 
 import '../shared/bounded_json.dart';
 import '../skill_validation.dart';
@@ -40,6 +41,8 @@ final class PluginPackageValidation {
   /// Runs the shared root lifecycle: existence and type checks, link
   /// resolution, and the whole-tree containment walk. Returns false when
   /// the root itself is unusable; the diagnostic is already recorded.
+  /// Operational failures such as an unlistable directory are thrown as
+  /// [MambaException] (status 1), never reported as package diagnostics.
   bool prepare() {
     final rootType = fs.typeSync(root);
     if (rootType == FileSystemEntityType.notFound) {
@@ -95,12 +98,10 @@ final class PluginPackageValidation {
         children = fs.directory(directory).listSync(followLinks: false)
           ..sort((left, right) => left.path.compareTo(right.path));
       } on FileSystemException catch (exception) {
-        error(
-          'PLUGIN_PATH_UNREADABLE',
-          relativePath(directory),
-          'The package directory could not be listed: ${exception.message}',
+        throw MambaException(
+          'The package directory $directory could not be listed: '
+          '${exception.message}',
         );
-        continue;
       }
       final subdirectories = <String>[];
       for (final child in children) {
@@ -256,12 +257,9 @@ final class PluginPackageValidation {
     try {
       children = fs.directory(absolute).listSync(followLinks: false);
     } on FileSystemException catch (exception) {
-      error(
-        'PLUGIN_PATH_UNREADABLE',
-        skillsPath,
+      throw MambaException(
         'The skills directory could not be listed: ${exception.message}',
       );
-      return skills;
     }
     for (final child in children) {
       final name = fs.path.basename(child.path);
@@ -330,12 +328,7 @@ final class PluginPackageValidation {
         file.closeSync();
       }
     } on FileSystemException catch (exception) {
-      error(
-        '${prefix}_UNREADABLE',
-        relativePath,
-        '$label could not be read: ${exception.message}',
-      );
-      return null;
+      throw MambaException('$label could not be read: ${exception.message}');
     }
     if (bytes.length > _maxJsonBytes) {
       error(

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:mamba/mamba.dart';
 
 import '../mcp/mcp_types.dart';
+import 'plugin_package_paths.dart';
 import 'plugin_package_source.dart';
 import 'plugin_target.dart';
 
@@ -261,11 +262,7 @@ final class const PluginPackageEmitter() {
 
   /// Rejects [name] when it is not a single safe package path segment.
   static void _requireName(String name, String what) {
-    if (name.isEmpty ||
-        name == '.' ||
-        name == '..' ||
-        name.contains('/') ||
-        _unsafePathCharacters.hasMatch(name)) {
+    if (!isSafePluginPackagePathSegment(name)) {
       throw _invalid('$what is not a safe package path segment.');
     }
   }
@@ -273,18 +270,8 @@ final class const PluginPackageEmitter() {
   /// Rejects [path] unless every `/`-separated segment is a safe, creatable
   /// package path component that cannot escape the package root.
   static void _requirePath(String path, String what) {
-    if (path.isEmpty || _unsafePathCharacters.hasMatch(path)) {
+    if (!isSafePluginPackagePath(path)) {
       throw _invalid('$what is not a safe package path.');
-    }
-    for (final segment in path.split('/')) {
-      if (segment.isEmpty || segment == '.' || segment == '..') {
-        throw _invalid('$what is not a safe package path.');
-      }
     }
   }
 }
-
-/// Path characters that are unsafe or uncreatable on a supported platform:
-/// separators handled separately, Windows-reserved characters, and control
-/// characters.
-final _unsafePathCharacters = RegExp(r'[<>:"|?*\\\x00-\x1f\x7f]');

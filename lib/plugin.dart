@@ -21,6 +21,7 @@ final class PluginCommand extends GroupCommand {
                    fileSystem: fileSystem,
                    ask: interactiveGuidedValue,
                    confirm: interactiveGuidedConfirmation,
+                   presentReview: interactivePluginReviewDisclosure,
                  ),
            ),
            PluginValidateCommand(fileSystem: fileSystem),

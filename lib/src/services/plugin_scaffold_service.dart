@@ -11,13 +11,12 @@ import '../plugin/plugin_import_inventory.dart';
 import '../plugin/plugin_import_mapping.dart';
 import '../plugin/plugin_import_model.dart';
 import '../plugin/plugin_package_emitter.dart';
+import '../plugin/plugin_package_paths.dart';
 import '../plugin/plugin_package_source.dart';
 import '../plugin/plugin_package_validator.dart';
-import '../plugin/plugin_publication_service.dart';
 import '../plugin/plugin_scaffold_plan.dart';
 import '../plugin/plugin_target.dart';
 import '../plugin/remote_contract.dart';
-import '../plugin/remote_import_acquisition_service.dart';
 import '../plugin/remote_import_source.dart';
 import '../plugin/remote_provider_http.dart';
 import '../plugin/remote_provider_profile.dart';
@@ -27,6 +26,8 @@ import '../plugin/remote_source_resolver.dart';
 import '../skill_validation.dart';
 import 'guided_authoring_service.dart';
 import 'lifecycle_state_service.dart';
+import 'plugin_publication_service.dart';
+import 'remote_import_acquisition_service.dart';
 
 /// The component sources the scaffold component-decision question offers.
 enum PluginComponentDecision { fresh, imports, both }
@@ -132,13 +133,15 @@ final class PluginScaffoldOutcome {
 /// receipt is recorded and the consumed remote snapshots are cleaned up.
 ///
 /// Interactive behavior arrives through the injected [ask]/[confirm]/
-/// [terminal] callbacks; this service never imports prompt components.
+/// [presentReview]/[terminal] callbacks; this service never imports prompt
+/// components.
 interface class PluginScaffoldService {
   factory PluginScaffoldService({
     fslib.FileSystem fileSystem = const local.LocalFileSystem(),
     PluginPackageEmitter emitter = const PluginPackageEmitter(),
     GuidedValueRequest? ask,
     GuidedConfirmationRequest? confirm,
+    void Function(String)? presentReview,
     bool Function()? terminal,
     RemoteImportAcquisitionService? remoteImports,
     RemoteSnapshotStore? remoteSnapshots,
@@ -153,6 +156,7 @@ interface class PluginScaffoldService {
       emitter,
       ask,
       confirm,
+      presentReview,
       terminal,
       remoteImports ??
           RemoteImportAcquisitionService(
@@ -172,6 +176,7 @@ interface class PluginScaffoldService {
     this._emitter,
     this._ask,
     this._confirm,
+    this._presentReview,
     this._terminal,
     this._remoteImports,
     this._remoteSnapshots,
@@ -184,6 +189,7 @@ interface class PluginScaffoldService {
   final PluginPackageEmitter _emitter;
   final GuidedValueRequest? _ask;
   final GuidedConfirmationRequest? _confirm;
+  final void Function(String)? _presentReview;
   final bool Function()? _terminal;
   final RemoteImportAcquisitionService _remoteImports;
   final RemoteSnapshotStore _remoteSnapshots;
@@ -208,16 +214,17 @@ interface class PluginScaffoldService {
   ///
   /// A dry run stops at the plan: it never reviews and never confirms.
   /// Every other run reviews the plan — the value-free review summary is
-  /// offered for publication confirmation unless [PluginScaffoldRequest.yes]
-  /// skips that final question. An `apply` run first replans and compares
-  /// the supplied [PluginScaffoldRequest.planId] with the recomputed
-  /// identity; a stale token is refused with the current identity, never
-  /// repaired. A confirmed run publishes the reviewed package through the
-  /// verified no-replace primitive: remote imports bind only the reviewed
-  /// private snapshots — never a re-fetch — and every pre-placement
-  /// refusal or failure leaves the filesystem as found. A verified
-  /// placement writes the authoring receipt and cleans the consumed
-  /// snapshots; an uncertain placement is reported as
+  /// disclosed through [presentReview] and offered for publication
+  /// confirmation; [PluginScaffoldRequest.yes] skips only the confirmation
+  /// question, never the disclosure. An `apply` run first replans and
+  /// compares the supplied [PluginScaffoldRequest.planId] with the
+  /// recomputed identity; a stale token is refused with the current
+  /// identity, never repaired. A confirmed run publishes the reviewed
+  /// package through the verified no-replace primitive: remote imports
+  /// bind only the reviewed private snapshots — never a re-fetch — and
+  /// every pre-placement refusal or failure leaves the filesystem as
+  /// found. A verified placement writes the authoring receipt and cleans
+  /// the consumed snapshots; an uncertain placement is reported as
   /// `recovery-required`, never as success.
   Future<PluginScaffoldOutcome> scaffold(PluginScaffoldRequest request) async {
     if (!hasTerminal) {
@@ -269,8 +276,15 @@ interface class PluginScaffoldService {
       );
     }
 
-    final confirmed =
-        request.yes || await _confirmPublication(plan, collected, descriptor);
+    // --yes skips only the confirmation question; the value-free review
+    // summary is still disclosed before publication.
+    final bool confirmed;
+    if (request.yes) {
+      _presentReview?.call(_reviewSummary(plan, collected, descriptor));
+      confirmed = true;
+    } else {
+      confirmed = await _confirmPublication(plan, collected, descriptor);
+    }
     if (!confirmed) {
       if (request.apply) {
         throw MambaException(
@@ -1267,41 +1281,15 @@ interface class PluginScaffoldService {
     PluginImportSource source,
     _ImportDraft draft,
   ) async {
-    if (inventory.skills.isEmpty) return;
-    final candidates = inventory.skills
-        .map((entry) => entry.identity)
-        .join(', ');
-    if (!await _gate(
-      'Import Skills from ${source.path}? Candidates: $candidates',
-    )) {
-      return;
-    }
-    final identities = _csv(
-      await _question('Skill identities to import, comma-separated:'),
+    final selected = await _selectInventoryEntries(
+      inventory.skills,
+      (entry) => entry.identity,
+      gateNoun: 'Skills',
+      entryNoun: 'Skill',
+      source: source,
     );
-    if (identities.isEmpty) {
-      throw MambaException(
-        'At least one Skill identity is required.',
-        exitCode: 2,
-      );
-    }
-    final seen = <String>{};
-    for (final identity in identities) {
-      if (!seen.add(identity)) continue;
-      PluginSkillInventoryEntry? entry;
-      for (final candidate in inventory.skills) {
-        if (candidate.identity == identity) {
-          entry = candidate;
-          break;
-        }
-      }
-      if (entry == null) {
-        throw MambaException(
-          'Unknown Skill identity "$identity" for source ${source.id}; '
-          'the inventory offers: $candidates',
-          exitCode: 2,
-        );
-      }
+    if (selected == null) return;
+    for (final entry in selected) {
       if (!entry.eligible) {
         throw MambaException(
           'The Skill "${entry.identity}" is not importable: '
@@ -1329,41 +1317,15 @@ interface class PluginScaffoldService {
     PluginImportSource source,
     _ImportDraft draft,
   ) async {
-    if (inventory.mcpEntries.isEmpty) return;
-    final candidates = inventory.mcpEntries
-        .map((entry) => entry.identity)
-        .join(', ');
-    if (!await _gate(
-      'Import MCP entries from ${source.path}? Candidates: $candidates',
-    )) {
-      return;
-    }
-    final identities = _csv(
-      await _question('MCP entry identities to import, comma-separated:'),
+    final selected = await _selectInventoryEntries(
+      inventory.mcpEntries,
+      (entry) => entry.identity,
+      gateNoun: 'MCP entries',
+      entryNoun: 'MCP entry',
+      source: source,
     );
-    if (identities.isEmpty) {
-      throw MambaException(
-        'At least one MCP entry identity is required.',
-        exitCode: 2,
-      );
-    }
-    final seen = <String>{};
-    for (final identity in identities) {
-      if (!seen.add(identity)) continue;
-      PluginMcpInventoryEntry? entry;
-      for (final candidate in inventory.mcpEntries) {
-        if (candidate.identity == identity) {
-          entry = candidate;
-          break;
-        }
-      }
-      if (entry == null) {
-        throw MambaException(
-          'Unknown MCP entry identity "$identity" for source ${source.id}; '
-          'the inventory offers: $candidates',
-          exitCode: 2,
-        );
-      }
+    if (selected == null) return;
+    for (final entry in selected) {
       final result = await mapPluginMcpImport(
         entry: entry,
         source: source,
@@ -1377,6 +1339,55 @@ interface class PluginScaffoldService {
       if (server != null) draft.servers.add(server);
       draft.supporting.addAll(result.supportingFiles);
     }
+  }
+
+  /// Runs the shared import gate and identity question for one inventory
+  /// section, returning the deduplicated selected entries or null when the
+  /// section is empty or the operator declined the gate.
+  Future<List<E>?> _selectInventoryEntries<E>(
+    List<E> candidates,
+    String Function(E entry) identityOf, {
+    required String gateNoun,
+    required String entryNoun,
+    required PluginImportSource source,
+  }) async {
+    if (candidates.isEmpty) return null;
+    final offered = candidates.map(identityOf).join(', ');
+    if (!await _gate(
+      'Import $gateNoun from ${source.path}? Candidates: $offered',
+    )) {
+      return null;
+    }
+    final identities = _csv(
+      await _question('$entryNoun identities to import, comma-separated:'),
+    );
+    if (identities.isEmpty) {
+      throw MambaException(
+        'At least one $entryNoun identity is required.',
+        exitCode: 2,
+      );
+    }
+    final seen = <String>{};
+    final selected = <E>[];
+    for (final identity in identities) {
+      if (!seen.add(identity)) continue;
+      E? entry;
+      for (final candidate in candidates) {
+        if (identityOf(candidate) == identity) {
+          entry = candidate;
+          break;
+        }
+      }
+      if (entry == null) {
+        throw MambaException(
+          'Unknown $entryNoun identity "$identity" for source ${source.id}; '
+          'the inventory offers: $offered',
+          exitCode: 2,
+        );
+      }
+      selected.add(entry);
+    }
+    return selected;
   }
 
   Future<PluginPackageSource> _collectFresh(
@@ -1640,7 +1651,7 @@ interface class PluginScaffoldService {
     if (name.isEmpty || name == '.' || name == '..' || name.contains('/')) {
       return 'A skill name must be a single safe directory name.';
     }
-    if (_unsafePathCharacters.hasMatch(name)) {
+    if (hasUnsafePluginPackagePathCharacters(name)) {
       return 'A skill name is not a safe package path segment.';
     }
     if (skills.any((skill) => skill.name == name)) {
@@ -1650,15 +1661,8 @@ interface class PluginScaffoldService {
   }
 
   String? _packageFileError(Map<String, List<int>> files, String path) {
-    if (path.isEmpty ||
-        path.startsWith('/') ||
-        _unsafePathCharacters.hasMatch(path)) {
+    if (!isSafePluginPackagePath(path)) {
       return '"$path" is not a safe package-relative path.';
-    }
-    for (final segment in path.split('/')) {
-      if (segment.isEmpty || segment == '.' || segment == '..') {
-        return '"$path" is not a safe package-relative path.';
-      }
     }
     if (files.containsKey(path)) {
       return 'The file "$path" is already declared.';
@@ -1808,10 +1812,6 @@ enum _ImportSourceKind {
   remoteRepository,
   remoteArtifact,
 }
-
-/// Path characters that are unsafe or uncreatable on a supported platform,
-/// mirroring the emitter's package-path rule.
-final _unsafePathCharacters = RegExp(r'[<>:"|?*\\\x00-\x1f\x7f]');
 
 /// The collected package core plus the import observation of the run.
 final class _CollectedComponents {

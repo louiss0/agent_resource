@@ -33,6 +33,13 @@ const _reservedEnvironmentNames = {'PLUGIN_ROOT', 'PLUGIN_DATA'};
 final _pluginName = RegExp(
   r'^(?!.*(?:--|\.\.))[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$',
 );
+
+/// Whether [name] satisfies the portable manifest-name grammar: 1-64
+/// lowercase ASCII letters, digits, hyphens or periods, starting and
+/// ending alphanumeric, with no "--" or "..".
+bool isPortablePluginManifestName(String name) =>
+    name.length <= 64 && _pluginName.hasMatch(name);
+
 final _extensionNamespace = RegExp(
   r'^[A-Za-z](?:[A-Za-z0-9-]*[A-Za-z0-9])?'
   r'(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$',
@@ -143,7 +150,7 @@ final class _Validation {
       scope.error('PLUGIN_NAME_MISSING', 'name', 'plugin.json must declare name.');
     } else {
       final name = manifest['name'];
-      if (name is String && name.length <= 64 && _pluginName.hasMatch(name)) {
+      if (name is String && isPortablePluginManifestName(name)) {
         manifestName = name;
       } else {
         scope.error(

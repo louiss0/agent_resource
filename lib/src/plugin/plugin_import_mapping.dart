@@ -9,6 +9,7 @@ import '../harness/harness_catalog.dart';
 import '../mcp/mcp_redaction.dart';
 import '../mcp/mcp_types.dart';
 import 'plugin_import_model.dart';
+import 'plugin_package_paths.dart';
 import 'plugin_package_source.dart';
 import 'plugin_target.dart';
 
@@ -986,18 +987,7 @@ final class _McpImportBuilder {
       value.startsWith(r'${PLUGIN_DATA}/');
 
   /// Whether [path] is a safe package-relative path of `/` segments.
-  static bool _isSafePackagePath(String path) {
-    if (path.isEmpty || path.startsWith('/')) return false;
-    for (final segment in path.split('/')) {
-      if (segment.isEmpty ||
-          segment == '.' ||
-          segment == '..' ||
-          _unsafePathCharacters.hasMatch(segment)) {
-        return false;
-      }
-    }
-    return true;
-  }
+  static bool _isSafePackagePath(String path) => isSafePluginPackagePath(path);
 
   /// Assembles the final result after every claim and review resolved.
   PluginMcpImportResult result() {
@@ -1208,16 +1198,4 @@ mergePluginComponents(
 
 /// Whether every `/`-separated segment of [path] is a safe package path
 /// component.
-bool pluginImportSafePath(String path) {
-  for (final segment in path.split('/')) {
-    if (segment.isEmpty ||
-        segment == '.' ||
-        segment == '..' ||
-        _unsafePathCharacters.hasMatch(segment)) {
-      return false;
-    }
-  }
-  return true;
-}
-
-final _unsafePathCharacters = RegExp(r'[<>:"|?*\\\x00-\x1f\x7f]');
+bool pluginImportSafePath(String path) => isSafePluginPackagePath(path);
