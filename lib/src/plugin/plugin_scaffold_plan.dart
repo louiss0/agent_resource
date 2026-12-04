@@ -232,4 +232,3 @@ final class PluginScaffoldPlan {
     }
   }
 }
-

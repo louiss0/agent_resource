@@ -64,10 +64,7 @@ final class RemoteProviderHttp implements RemoteProviderHttpClient {
       );
     }
     if (timeout <= Duration.zero) {
-      throw MambaException(
-        'The remote review deadline elapsed.',
-        exitCode: 3,
-      );
+      throw MambaException('The remote review deadline elapsed.', exitCode: 3);
     }
     final client = HttpClient();
     final timer = Timer(timeout, () => client.close(force: true));

@@ -151,16 +151,12 @@ void main() {
       reason: reason,
     );
     // The emitted package entry follows the target's documented shape.
-    expect(
-      emittedEntry(result, target, 'local-tools'),
-      <String, Object?>{
-        if (target != PluginTarget.antigravity) 'type': 'stdio',
-        'command': './mcp/local-tools/bin/tool',
-        'args': <String>['--serve', 'fast'],
-        'env': <String, String>{'ROOT_DIR': r'${PLUGIN_ROOT}/data'},
-      },
-      reason: reason,
-    );
+    expect(emittedEntry(result, target, 'local-tools'), <String, Object?>{
+      if (target != PluginTarget.antigravity) 'type': 'stdio',
+      'command': './mcp/local-tools/bin/tool',
+      'args': <String>['--serve', 'fast'],
+      'env': <String, String>{'ROOT_DIR': r'${PLUGIN_ROOT}/data'},
+    }, reason: reason);
     // Credential hygiene: the literal env value reaches no report or byte.
     expect(
       jsonEncode(result.report.toJson()),
@@ -234,23 +230,19 @@ void main() {
       isTrue,
       reason: reason,
     );
-    expect(
-      emittedEntry(result, target, 'web'),
-      switch (target) {
-        PluginTarget.portable => <String, Object?>{
-          'type': 'streamable-http',
-          'url': 'https://api.example.com/mcp',
-        },
-        PluginTarget.claude => <String, Object?>{
-          'type': 'http',
-          'url': 'https://api.example.com/mcp',
-        },
-        PluginTarget.antigravity => <String, Object?>{
-          'serverUrl': 'https://api.example.com/mcp',
-        },
+    expect(emittedEntry(result, target, 'web'), switch (target) {
+      PluginTarget.portable => <String, Object?>{
+        'type': 'streamable-http',
+        'url': 'https://api.example.com/mcp',
       },
-      reason: reason,
-    );
+      PluginTarget.claude => <String, Object?>{
+        'type': 'http',
+        'url': 'https://api.example.com/mcp',
+      },
+      PluginTarget.antigravity => <String, Object?>{
+        'serverUrl': 'https://api.example.com/mcp',
+      },
+    }, reason: reason);
     expect(
       jsonEncode(result.report.toJson()),
       isNot(contains('literal-header-secret')),
@@ -361,11 +353,7 @@ http_headers = { "X-Key" = "literal-header-secret" }
       for (final target in PluginTarget.values) {
         final reason = 'target ${target.name}';
         // Claude's field matrix has no cwd member: nothing to review.
-        final stdio = await mapMcp(
-          entries['local-tools']!,
-          source,
-          target,
-        );
+        final stdio = await mapMcp(entries['local-tools']!, source, target);
         expectStdioMapping(stdio, target, cwdReviewed: false, reason: reason);
         final http = await mapMcp(entries['web']!, source, target);
         expectHttpMapping(
@@ -388,11 +376,7 @@ http_headers = { "X-Key" = "literal-header-secret" }
       };
       for (final target in PluginTarget.values) {
         final reason = 'target ${target.name}';
-        final stdio = await mapMcp(
-          entries['local-tools']!,
-          source,
-          target,
-        );
+        final stdio = await mapMcp(entries['local-tools']!, source, target);
         expectStdioMapping(stdio, target, cwdReviewed: true, reason: reason);
         final http = await mapMcp(entries['web']!, source, target);
         expectHttpMapping(
@@ -415,11 +399,7 @@ http_headers = { "X-Key" = "literal-header-secret" }
       };
       for (final target in PluginTarget.values) {
         final reason = 'target ${target.name}';
-        final stdio = await mapMcp(
-          entries['local-tools']!,
-          source,
-          target,
-        );
+        final stdio = await mapMcp(entries['local-tools']!, source, target);
         expectStdioMapping(stdio, target, cwdReviewed: true, reason: reason);
         final http = await mapMcp(entries['web']!, source, target);
         expectHttpMapping(
@@ -445,11 +425,7 @@ http_headers = { "X-Key" = "literal-header-secret" }
       };
       for (final target in PluginTarget.values) {
         final reason = 'target ${target.name}';
-        final stdio = await mapMcp(
-          entries['local-tools']!,
-          source,
-          target,
-        );
+        final stdio = await mapMcp(entries['local-tools']!, source, target);
         expectStdioMapping(stdio, target, cwdReviewed: true, reason: reason);
         final http = await mapMcp(entries['web']!, source, target);
         expectHttpMapping(
@@ -529,7 +505,7 @@ http_headers = { "X-Key" = "literal-header-secret" }
       write(
         '/sources/.mcp.json',
         '{"mcpServers": {"evil": {'
-        '"type": "stdio", "command": "./../escape"}}}',
+            '"type": "stdio", "command": "./../escape"}}}',
       );
       final source = mcpSource(McpHarness.claude, '/sources/.mcp.json');
       final inventory = await inventoryOf(source);
@@ -551,31 +527,34 @@ http_headers = { "X-Key" = "literal-header-secret" }
       expect(asked, isEmpty);
     });
 
-    test('a ./ command dependency that is a link refuses without asking', () async {
-      write('/sources/.mcp.json', claudeDocument);
-      fs.directory('/sources/bin').createSync(recursive: true);
-      fs.link('/sources/bin/tool').createSync('/etc/hostname');
-      final source = mcpSource(McpHarness.claude, '/sources/.mcp.json');
-      final inventory = await inventoryOf(source);
-      final entry = inventory.mcpEntries.firstWhere(
-        (candidate) => candidate.key == 'local-tools',
-      );
-      final asked = <String>[];
-      final result = await mapMcp(
-        entry,
-        source,
-        PluginTarget.portable,
-        asked: asked,
-      );
+    test(
+      'a ./ command dependency that is a link refuses without asking',
+      () async {
+        write('/sources/.mcp.json', claudeDocument);
+        fs.directory('/sources/bin').createSync(recursive: true);
+        fs.link('/sources/bin/tool').createSync('/etc/hostname');
+        final source = mcpSource(McpHarness.claude, '/sources/.mcp.json');
+        final inventory = await inventoryOf(source);
+        final entry = inventory.mcpEntries.firstWhere(
+          (candidate) => candidate.key == 'local-tools',
+        );
+        final asked = <String>[];
+        final result = await mapMcp(
+          entry,
+          source,
+          PluginTarget.portable,
+          asked: asked,
+        );
 
-      expect(result.server, isNull);
-      expect(result.report.outcome, 'refused');
-      expect(
-        result.report.refusals,
-        contains('command: command-dependency-is-a-link'),
-      );
-      expect(asked, isEmpty);
-    });
+        expect(result.server, isNull);
+        expect(result.report.outcome, 'refused');
+        expect(
+          result.report.refusals,
+          contains('command: command-dependency-is-a-link'),
+        );
+        expect(asked, isEmpty);
+      },
+    );
 
     test('a missing ./ command dependency refuses without asking', () async {
       write('/sources/.mcp.json', claudeDocument);
@@ -584,11 +563,7 @@ http_headers = { "X-Key" = "literal-header-secret" }
       final entry = inventory.mcpEntries.firstWhere(
         (candidate) => candidate.key == 'local-tools',
       );
-      final result = await mapMcp(
-        entry,
-        source,
-        PluginTarget.portable,
-      );
+      final result = await mapMcp(entry, source, PluginTarget.portable);
 
       expect(result.server, isNull);
       expect(result.report.outcome, 'refused');
@@ -602,10 +577,10 @@ http_headers = { "X-Key" = "literal-header-secret" }
       write(
         '/sources/.mcp.json',
         '{"mcpServers": {'
-        '"bad-env": {"type": "stdio", "command": "node",'
-        ' "env": {"REF": "\${HOME}"}},'
-        '"bad-endpoint": {"type": "http",'
-        ' "url": "https://user:pw@example.com/mcp"}}}',
+            '"bad-env": {"type": "stdio", "command": "node",'
+            ' "env": {"REF": "\${HOME}"}},'
+            '"bad-endpoint": {"type": "http",'
+            ' "url": "https://user:pw@example.com/mcp"}}}',
       );
       final source = mcpSource(McpHarness.claude, '/sources/.mcp.json');
       final inventory = await inventoryOf(source);
@@ -636,40 +611,41 @@ http_headers = { "X-Key" = "literal-header-secret" }
       expect(endpointResult.report.outcome, 'refused');
       expect(
         endpointResult.report.refusals,
-        contains(
-          'url: endpoint-carries-query-userinfo-or-fragment-material',
-        ),
+        contains('url: endpoint-carries-query-userinfo-or-fragment-material'),
       );
       expect(asked, isEmpty);
     });
 
-    test('codex env_vars forwarding refuses the entry unconditionally', () async {
-      write(
-        '/sources/config.toml',
-        '[mcp_servers.forwarded]\n'
-        'command = "node"\n'
-        'env_vars = ["API_TOKEN"]\n',
-      );
-      final source = mcpSource(McpHarness.codex, '/sources/config.toml');
-      final inventory = await inventoryOf(source);
-      final asked = <String>[];
-      final result = await mapMcp(
-        inventory.mcpEntries.single,
-        source,
-        PluginTarget.portable,
-        asked: asked,
-      );
+    test(
+      'codex env_vars forwarding refuses the entry unconditionally',
+      () async {
+        write(
+          '/sources/config.toml',
+          '[mcp_servers.forwarded]\n'
+              'command = "node"\n'
+              'env_vars = ["API_TOKEN"]\n',
+        );
+        final source = mcpSource(McpHarness.codex, '/sources/config.toml');
+        final inventory = await inventoryOf(source);
+        final asked = <String>[];
+        final result = await mapMcp(
+          inventory.mcpEntries.single,
+          source,
+          PluginTarget.portable,
+          asked: asked,
+        );
 
-      expect(result.server, isNull);
-      expect(result.report.outcome, 'refused');
-      expect(
-        result.report.refusals,
-        contains(
-          'env_vars: native-reference-forwarding-has-no-portable-meaning',
-        ),
-      );
-      expect(asked, isEmpty);
-    });
+        expect(result.server, isNull);
+        expect(result.report.outcome, 'refused');
+        expect(
+          result.report.refusals,
+          contains(
+            'env_vars: native-reference-forwarding-has-no-portable-meaning',
+          ),
+        );
+        expect(asked, isEmpty);
+      },
+    );
 
     test(
       'codex env_http_headers forwarding refuses the entry unconditionally',
@@ -677,9 +653,9 @@ http_headers = { "X-Key" = "literal-header-secret" }
         write(
           '/sources/config.toml',
           '[mcp_servers.forwarded]\n'
-          'type = "http"\n'
-          'url = "https://example.com/mcp"\n'
-          'env_http_headers = { "Authorization" = "API_TOKEN" }\n',
+              'type = "http"\n'
+              'url = "https://example.com/mcp"\n'
+              'env_http_headers = { "Authorization" = "API_TOKEN" }\n',
         );
         final source = mcpSource(McpHarness.codex, '/sources/config.toml');
         final inventory = await inventoryOf(source);
@@ -704,56 +680,52 @@ http_headers = { "X-Key" = "literal-header-secret" }
       },
     );
 
-    test(
-      'adversarial env values carry only portable placeholders',
-      () async {
-        write(
-          '/sources/mcp.json',
-          '{"mcpServers": {"local-tools": {'
-          '"type": "stdio", "command": "node",'
-          ' "env": {'
-          '"ROOT": "\${PLUGIN_ROOT}",'
-          ' "DATA": "\${PLUGIN_DATA}/state",'
-          ' "MARKER": "<redacted>",'
-          ' "MULTILINE": "line1\\nline2",'
-          ' "UNICODE": "key-\u{1F511}-value"}}}}',
-        );
-        final source = mcpSource(McpHarness.pi, '/sources/mcp.json');
-        final inventory = await inventoryOf(source);
-        final result = await mapMcp(
-          inventory.mcpEntries.single,
-          source,
-          PluginTarget.portable,
-        );
+    test('adversarial env values carry only portable placeholders', () async {
+      write(
+        '/sources/mcp.json',
+        '{"mcpServers": {"local-tools": {'
+            '"type": "stdio", "command": "node",'
+            ' "env": {'
+            '"ROOT": "\${PLUGIN_ROOT}",'
+            ' "DATA": "\${PLUGIN_DATA}/state",'
+            ' "MARKER": "<redacted>",'
+            ' "MULTILINE": "line1\\nline2",'
+            ' "UNICODE": "key-\u{1F511}-value"}}}}',
+      );
+      final source = mcpSource(McpHarness.pi, '/sources/mcp.json');
+      final inventory = await inventoryOf(source);
+      final result = await mapMcp(
+        inventory.mcpEntries.single,
+        source,
+        PluginTarget.portable,
+      );
 
-        expect(result.server, isNotNull);
-        expect(result.server!.env, <String, String>{
-          'ROOT': r'${PLUGIN_ROOT}',
-          'DATA': r'${PLUGIN_DATA}/state',
-        });
-        final emitted = emittedEntry(result, PluginTarget.portable, 'local-tools');
-        expect(emitted['env'], <String, String>{
-          'ROOT': r'${PLUGIN_ROOT}',
-          'DATA': r'${PLUGIN_DATA}/state',
-        });
-        final reportJson = jsonEncode(result.report.toJson());
-        for (final value in <String>[
-          'line1',
-          'line2',
-          '<redacted>',
-          '🔑',
-        ]) {
-          expect(reportJson, isNot(contains(value)), reason: value);
-        }
-        // The three literal values were policy-omitted, never asked about.
-        expect(
-          result.report.fields.where(
-            (row) => row.outcome == PluginImportFieldOutcome.policyOmitted,
-          ),
-          hasLength(3), // MARKER, MULTILINE, UNICODE
-        );
-      },
-    );
+      expect(result.server, isNotNull);
+      expect(result.server!.env, <String, String>{
+        'ROOT': r'${PLUGIN_ROOT}',
+        'DATA': r'${PLUGIN_DATA}/state',
+      });
+      final emitted = emittedEntry(
+        result,
+        PluginTarget.portable,
+        'local-tools',
+      );
+      expect(emitted['env'], <String, String>{
+        'ROOT': r'${PLUGIN_ROOT}',
+        'DATA': r'${PLUGIN_DATA}/state',
+      });
+      final reportJson = jsonEncode(result.report.toJson());
+      for (final value in <String>['line1', 'line2', '<redacted>', '🔑']) {
+        expect(reportJson, isNot(contains(value)), reason: value);
+      }
+      // The three literal values were policy-omitted, never asked about.
+      expect(
+        result.report.fields.where(
+          (row) => row.outcome == PluginImportFieldOutcome.policyOmitted,
+        ),
+        hasLength(3), // MARKER, MULTILINE, UNICODE
+      );
+    });
   });
 
   group('Skill import mapping safety', () {
@@ -790,19 +762,14 @@ http_headers = { "X-Key" = "literal-header-secret" }
 
       expect(result.skill, isNull);
       expect(result.report.outcome, 'refused');
-      expect(
-        result.report.refusals.single,
-        contains('link or special entry'),
-      );
+      expect(result.report.refusals.single, contains('link or special entry'));
     });
 
     test('an oversize Skill file refuses the import', () async {
       write('/sources/reviewer/SKILL.md', '---\nname: reviewer\n---\n');
       final big = fs.file('/sources/reviewer/references/big.bin');
       big.createSync(recursive: true);
-      big.writeAsBytesSync(
-        List<int>.filled(pluginImportMaxFileBytes + 1, 0),
-      );
+      big.writeAsBytesSync(List<int>.filled(pluginImportMaxFileBytes + 1, 0));
 
       final result = await mapPluginSkillImport(
         entry: entryFor('/sources/reviewer'),
@@ -907,8 +874,8 @@ http_headers = { "X-Key" = "literal-header-secret" }
       write(
         '/sources/config.toml',
         '[mcp_servers.deep]\n'
-        'command = "node"\n'
-        '$deepKey = 1\n',
+            'command = "node"\n'
+            '$deepKey = 1\n',
       );
       final source = mcpSource(McpHarness.codex, '/sources/config.toml');
 
@@ -950,22 +917,32 @@ http_headers = { "X-Key" = "literal-header-secret" }
         'a/../b',
       ]) {
         expect(
-          () => mergePluginComponents(const PluginImportMergeInput(), <PluginImportMergeInput>[
-            input(files: <PluginSupportingFile>[
-              PluginSupportingFile(path: path, bytes: utf8.encode('x')),
-            ]),
-          ]),
+          () => mergePluginComponents(
+            const PluginImportMergeInput(),
+            <PluginImportMergeInput>[
+              input(
+                files: <PluginSupportingFile>[
+                  PluginSupportingFile(path: path, bytes: utf8.encode('x')),
+                ],
+              ),
+            ],
+          ),
           throwsA(isA<MambaException>()),
           reason: path,
         );
       }
       expect(
-        () => mergePluginComponents(const PluginImportMergeInput(), <PluginImportMergeInput>[
-          input(files: <PluginSupportingFile>[
-            PluginSupportingFile(path: 'mcp/a/x', bytes: utf8.encode('x')),
-            PluginSupportingFile(path: 'mcp/a/x', bytes: utf8.encode('y')),
-          ]),
-        ]),
+        () => mergePluginComponents(
+          const PluginImportMergeInput(),
+          <PluginImportMergeInput>[
+            input(
+              files: <PluginSupportingFile>[
+                PluginSupportingFile(path: 'mcp/a/x', bytes: utf8.encode('x')),
+                PluginSupportingFile(path: 'mcp/a/x', bytes: utf8.encode('y')),
+              ],
+            ),
+          ],
+        ),
         throwsA(isA<MambaException>()),
         reason: 'duplicate supporting path',
       );
@@ -984,7 +961,9 @@ http_headers = { "X-Key" = "literal-header-secret" }
       expect(
         () => mergePluginComponents(
           const PluginImportMergeInput(),
-          <PluginImportMergeInput>[input(skills: <PluginSkill>[skill('same')])],
+          <PluginImportMergeInput>[
+            input(skills: <PluginSkill>[skill('same')]),
+          ],
         ),
         returnsNormally,
       );

@@ -176,10 +176,7 @@ void main() {
     String root = '/tmp/acq-repo',
   }) async {
     githubRepository(commit: commit);
-    acquisition.next = repositoryWorkspace(
-      root: root,
-      resolvedCommit: commit,
-    );
+    acquisition.next = repositoryWorkspace(root: root, resolvedCommit: commit);
     answers.addAll(<String?>[
       'imports',
       'repository',
@@ -354,9 +351,7 @@ void main() {
       // lifecycle enrollment or plan store exists anywhere.
       final stateRoot = '/sandbox/project/.agent-resource';
       final statePaths = <String>[
-        for (final entity in fs
-            .directory(stateRoot)
-            .listSync(recursive: true))
+        for (final entity in fs.directory(stateRoot).listSync(recursive: true))
           fs.path.relative(entity.path, from: stateRoot),
       ]..sort();
       expect(statePaths, isNotEmpty);
@@ -369,9 +364,8 @@ void main() {
         );
       }
       final projectPaths = <String>[
-        for (final entity in fs
-            .directory('/sandbox/project')
-            .listSync(recursive: true))
+        for (final entity
+            in fs.directory('/sandbox/project').listSync(recursive: true))
           fs.path.relative(entity.path, from: '/sandbox/project'),
       ];
       for (final banned in <String>[
@@ -385,9 +379,7 @@ void main() {
         'plan-store',
       ]) {
         expect(
-          projectPaths.where(
-            (path) => path.toLowerCase().contains(banned),
-          ),
+          projectPaths.where((path) => path.toLowerCase().contains(banned)),
           isEmpty,
           reason: banned,
         );
@@ -395,15 +387,13 @@ void main() {
       // The published tree is exactly the emitted package — no extra
       // enrollment, marker or metadata file.
       final packageFiles = <String>[
-        for (final entity in fs
-            .directory('/sandbox/project/demo-plugin')
-            .listSync(recursive: true))
+        for (final entity
+            in fs
+                .directory('/sandbox/project/demo-plugin')
+                .listSync(recursive: true))
           if (fs.typeSync(entity.path, followLinks: false) ==
               FileSystemEntityType.file)
-            fs.path.relative(
-              entity.path,
-              from: '/sandbox/project/demo-plugin',
-            ),
+            fs.path.relative(entity.path, from: '/sandbox/project/demo-plugin'),
       ]..sort();
       expect(packageFiles, <String>['plugin.json']);
     });
@@ -470,71 +460,60 @@ void main() {
         // Publication removes no original: the acquired workspace the
         // snapshot was reviewed from is untouched.
         expect(
-          fs
-              .file('/tmp/acq-repo/reviewer/SKILL.md')
-              .readAsStringSync(),
+          fs.file('/tmp/acq-repo/reviewer/SKILL.md').readAsStringSync(),
           contains('name: reviewer'),
         );
       },
     );
 
-    test(
-      'an advanced remote ref yields a new plan identity and the stale '
-      'apply is refused',
-      () async {
-        final reviewed = await reviewRemote();
-        final planId = reviewed.plan.planId;
+    test('an advanced remote ref yields a new plan identity and the stale '
+        'apply is refused', () async {
+      final reviewed = await reviewRemote();
+      final planId = reviewed.plan.planId;
 
-        // The branch advances: a fresh review resolves commitB, acquires a
-        // second snapshot and plans a different identity.
-        questions.clear();
-        confirmations.clear();
-        answers.clear();
-        confirmAnswers.clear();
-        final advanced = await reviewRemote(
-          commit: commitB,
-          root: '/tmp/acq-repo-b',
-        );
-        expect(advanced.outcome, 'planned');
-        expect(advanced.plan.planId, isNot(planId));
-        final advancedSnapshot = advanced.plan.remote.single.snapshotId;
-        expect(
-          advancedSnapshot,
-          isNot(reviewed.plan.remote.single.snapshotId),
-        );
-        expect(
-          advanced.plan.remote.single.source['resolvedCommit'],
-          commitB,
-        );
+      // The branch advances: a fresh review resolves commitB, acquires a
+      // second snapshot and plans a different identity.
+      questions.clear();
+      confirmations.clear();
+      answers.clear();
+      confirmAnswers.clear();
+      final advanced = await reviewRemote(
+        commit: commitB,
+        root: '/tmp/acq-repo-b',
+      );
+      expect(advanced.outcome, 'planned');
+      expect(advanced.plan.planId, isNot(planId));
+      final advancedSnapshot = advanced.plan.remote.single.snapshotId;
+      expect(advancedSnapshot, isNot(reviewed.plan.remote.single.snapshotId));
+      expect(advanced.plan.remote.single.source['resolvedCommit'], commitB);
 
-        // Applying the stale identity while binding the advanced snapshot
-        // replans to the new identity and refuses — never repaired.
-        questions.clear();
-        confirmations.clear();
-        answers.clear();
-        confirmAnswers.clear();
-        scriptRemoteApply(advancedSnapshot);
+      // Applying the stale identity while binding the advanced snapshot
+      // replans to the new identity and refuses — never repaired.
+      questions.clear();
+      confirmations.clear();
+      answers.clear();
+      confirmAnswers.clear();
+      scriptRemoteApply(advancedSnapshot);
 
-        await expectLater(
-          service.scaffold(request(apply: true, planId: planId, yes: true)),
-          throwsA(
-            isA<MambaException>().having(
-              (e) => e.message,
-              'message',
-              allOf(
-                contains('stale'),
-                contains(advanced.plan.planId),
-                isNot(contains(planId)),
-              ),
+      await expectLater(
+        service.scaffold(request(apply: true, planId: planId, yes: true)),
+        throwsA(
+          isA<MambaException>().having(
+            (e) => e.message,
+            'message',
+            allOf(
+              contains('stale'),
+              contains(advanced.plan.planId),
+              isNot(contains(planId)),
             ),
           ),
-        );
-        expect(
-          fs.directory('/sandbox/project/demo-plugin').existsSync(),
-          isFalse,
-        );
-      },
-    );
+        ),
+      );
+      expect(
+        fs.directory('/sandbox/project/demo-plugin').existsSync(),
+        isFalse,
+      );
+    });
 
     test('apply refuses a missing snapshot', () async {
       final reviewed = await reviewRemote();

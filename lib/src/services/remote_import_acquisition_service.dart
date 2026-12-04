@@ -142,11 +142,7 @@ interface class RemoteImportAcquisitionService {
     switch (source) {
       case RemoteRepositorySource repository:
         final resolved = await resolver.resolveRepository(profile, repository);
-        sourceEvidence = _repositoryEvidence(
-          profile,
-          repository,
-          resolved,
-        );
+        sourceEvidence = _repositoryEvidence(profile, repository, resolved);
         workspace = await _acquisition.acquire(
           AcquisitionRequest(
             locator: resolved.cloneUrl.toString(),
@@ -171,11 +167,7 @@ interface class RemoteImportAcquisitionService {
         }
       case RemoteArtifactSource artifact:
         final resolved = await resolver.resolveArtifact(profile, artifact);
-        sourceEvidence = _artifactEvidence(
-          profile,
-          artifact,
-          resolved,
-        );
+        sourceEvidence = _artifactEvidence(profile, artifact, resolved);
         workspace = await _acquisition.acquire(
           AcquisitionRequest(
             locator: resolved.downloadUrl.toString(),
@@ -193,8 +185,7 @@ interface class RemoteImportAcquisitionService {
         final bare = digest != null && digest.startsWith('sha256:')
             ? digest.substring('sha256:'.length)
             : digest;
-        if (bare == null ||
-            bare.toLowerCase() != resolved.expectedSha256) {
+        if (bare == null || bare.toLowerCase() != resolved.expectedSha256) {
           throw MambaException(
             'The artifact payload does not match its expected SHA-256.',
             exitCode: 3,
@@ -335,9 +326,8 @@ interface class RemoteImportAcquisitionService {
     var entries = 0;
 
     void visit(String directory, String relative, int depth) {
-      for (final entity in _fileSystem.directory(directory).listSync(
-        followLinks: false,
-      )) {
+      for (final entity
+          in _fileSystem.directory(directory).listSync(followLinks: false)) {
         final name = _fileSystem.path.basename(entity.path);
         final child = relative.isEmpty ? name : '$relative/$name';
         final childDepth = depth + 1;

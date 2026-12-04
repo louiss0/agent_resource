@@ -111,7 +111,9 @@ void main() {
         '# Demo\n',
       );
       expect(
-        fs.file('${publication.payloadDirectory}/skills/extra.md').readAsStringSync(),
+        fs
+            .file('${publication.payloadDirectory}/skills/extra.md')
+            .readAsStringSync(),
         'extra\n',
       );
       expect(privacyCalls, isNotEmpty);
@@ -187,7 +189,9 @@ void main() {
         payloadDirectory: staging,
       );
 
-      fs.file('${publication.payloadDirectory}/a.txt').writeAsStringSync('tampered!');
+      fs
+          .file('${publication.payloadDirectory}/a.txt')
+          .writeAsStringSync('tampered!');
 
       await expectLater(
         store.read(context, publication.snapshotId),
@@ -249,50 +253,54 @@ void main() {
       );
       // A foreign entry must never be reported.
       fs.directory('${store.snapshotsDirectory(context)}/junk').createSync();
-      fs.directory('${store.snapshotsDirectory(context)}/prs_short')
+      fs
+          .directory('${store.snapshotsDirectory(context)}/prs_short')
           .createSync();
 
       expect(await store.list(context), [publication.snapshotId]);
     });
 
-    test('cleanup removes only expired snapshots and reports failures', () async {
-      final staging = '/tmp/stage-clean';
-      fs.directory(staging).createSync(recursive: true);
-      fs.file('$staging/a.txt').writeAsStringSync('x');
-      final content = contentFor(const {'a.txt': 'x'});
+    test(
+      'cleanup removes only expired snapshots and reports failures',
+      () async {
+        final staging = '/tmp/stage-clean';
+        fs.directory(staging).createSync(recursive: true);
+        fs.file('$staging/a.txt').writeAsStringSync('x');
+        final content = contentFor(const {'a.txt': 'x'});
 
-      final old = await store.publish(
-        context,
-        source: source,
-        content: content,
-        payloadDirectory: staging,
-        now: DateTime.now().toUtc().subtract(const Duration(hours: 25)),
-      );
-      final fresh = await store.publish(
-        context,
-        source: source,
-        content: content,
-        payloadDirectory: staging,
-      );
-      // A corrupt manifest can never prove expiry: it is retained and
-      // reported rather than deleted blind.
-      final corruptId = 'prs_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
-      final corruptDir = '${store.snapshotsDirectory(context)}/$corruptId';
-      fs.directory(corruptDir).createSync(recursive: true);
-      fs.file('$corruptDir/snapshot.json').writeAsStringSync('{broken');
+        final old = await store.publish(
+          context,
+          source: source,
+          content: content,
+          payloadDirectory: staging,
+          now: DateTime.now().toUtc().subtract(const Duration(hours: 25)),
+        );
+        final fresh = await store.publish(
+          context,
+          source: source,
+          content: content,
+          payloadDirectory: staging,
+        );
+        // A corrupt manifest can never prove expiry: it is retained and
+        // reported rather than deleted blind.
+        final corruptId = 'prs_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+        final corruptDir = '${store.snapshotsDirectory(context)}/$corruptId';
+        fs.directory(corruptDir).createSync(recursive: true);
+        fs.file('$corruptDir/snapshot.json').writeAsStringSync('{broken');
 
-      final report = await store.cleanupExpired(context);
+        final report = await store.cleanupExpired(context);
 
-      expect(report.removed, [old.snapshotId]);
-      expect(report.failures.map((f) => f.entry), [corruptId]);
-      // The corrupt entry is still a well-formed snapshot directory, so
-      // the listing reports it; only its manifest can never prove expiry.
-      expect(await store.list(context), [fresh.snapshotId, corruptId]);
-      expect(
-        fs.directory(corruptDir).existsSync(),
-        isTrue,
-        reason: 'an unverifiable entry is retained',
-      );
-    });
+        expect(report.removed, [old.snapshotId]);
+        expect(report.failures.map((f) => f.entry), [corruptId]);
+        // The corrupt entry is still a well-formed snapshot directory, so
+        // the listing reports it; only its manifest can never prove expiry.
+        expect(await store.list(context), [fresh.snapshotId, corruptId]);
+        expect(
+          fs.directory(corruptDir).existsSync(),
+          isTrue,
+          reason: 'an unverifiable entry is retained',
+        );
+      },
+    );
   });
 }

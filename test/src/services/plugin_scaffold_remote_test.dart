@@ -110,36 +110,46 @@ void main() {
   }
 
   void githubRepository({String commit = commitA}) {
-    http.onPath('/repos/octo/kit', (_, _) => _json(<String, Object?>{
-      'id': 7,
-      'full_name': 'octo/kit',
-      'default_branch': 'main',
-      'clone_url': 'https://github.com/octo/kit.git',
-    }));
-    http.onPath('/repos/octo/kit/branches/main', (_, _) => _json(<String, Object?>{
-      'commit': <String, Object?>{'sha': commit},
-    }));
-    http.onPath('/repos/octo/kit/commits/$commitA', (_, _) => _json(<String, Object?>{
-      'sha': commitA,
-    }));
+    http.onPath(
+      '/repos/octo/kit',
+      (_, _) => _json(<String, Object?>{
+        'id': 7,
+        'full_name': 'octo/kit',
+        'default_branch': 'main',
+        'clone_url': 'https://github.com/octo/kit.git',
+      }),
+    );
+    http.onPath(
+      '/repos/octo/kit/branches/main',
+      (_, _) => _json(<String, Object?>{
+        'commit': <String, Object?>{'sha': commit},
+      }),
+    );
+    http.onPath(
+      '/repos/octo/kit/commits/$commitA',
+      (_, _) => _json(<String, Object?>{'sha': commitA}),
+    );
   }
 
   /// Registers the GitHub release route for tag `v1.0.0` with one asset
   /// named `kit.zip`; [providerDigest] adds documented digest evidence.
   void githubRelease({String? providerDigest}) {
-    http.onPath('/repos/octo/kit/releases/tags/v1.0.0', (_, _) => _json(<String, Object?>{
-      'tag_name': 'v1.0.0',
-      'assets': <Object?>[
-        <String, Object?>{
-          'id': 3,
-          'name': 'kit.zip',
-          'size': 128,
-          'browser_download_url':
-              'https://github.com/octo/kit/releases/download/v1.0.0/kit.zip',
-          'digest': ?providerDigest,
-        },
-      ],
-    }));
+    http.onPath(
+      '/repos/octo/kit/releases/tags/v1.0.0',
+      (_, _) => _json(<String, Object?>{
+        'tag_name': 'v1.0.0',
+        'assets': <Object?>[
+          <String, Object?>{
+            'id': 3,
+            'name': 'kit.zip',
+            'size': 128,
+            'browser_download_url':
+                'https://github.com/octo/kit/releases/download/v1.0.0/kit.zip',
+            'digest': ?providerDigest,
+          },
+        ],
+      }),
+    );
   }
 
   /// Stages one archive-shaped payload tree for the fake acquisition; the
@@ -281,10 +291,7 @@ void main() {
         );
         expect(document['snapshotId'], startsWith('prs_'));
         // The resolved commit is shown in the rendered review lines.
-        expect(
-          (outcome.data['review']! as List).join('\n'),
-          contains(commitA),
-        );
+        expect((outcome.data['review']! as List).join('\n'), contains(commitA));
       },
     );
 
@@ -328,37 +335,40 @@ void main() {
       expect(evidence['resolvedCommit'], commitA);
     });
 
-    test('a named credential variable reaches the acquisition request', () async {
-      githubRepository();
-      acquisition.next = repositoryWorkspace(
-        root: '/tmp/acq-auth',
-        resolvedCommit: commitA,
-      );
-      answers.addAll(<String?>[
-        'imports',
-        'repository',
-        'github-com',
-        'octo/kit',
-        'commit',
-        commitA,
-        'GH_TOKEN',
-        'skill:src1:reviewer',
-      ]);
-      confirmAnswers.addAll(<bool>[
-        true, // add an import source
-        true, // use a credential variable
-        true, // authorize acquisition
-        true, // import Skills
-        false, // no MCP file
-        false, // no more sources
-        false, // no metadata
-      ]);
+    test(
+      'a named credential variable reaches the acquisition request',
+      () async {
+        githubRepository();
+        acquisition.next = repositoryWorkspace(
+          root: '/tmp/acq-auth',
+          resolvedCommit: commitA,
+        );
+        answers.addAll(<String?>[
+          'imports',
+          'repository',
+          'github-com',
+          'octo/kit',
+          'commit',
+          commitA,
+          'GH_TOKEN',
+          'skill:src1:reviewer',
+        ]);
+        confirmAnswers.addAll(<bool>[
+          true, // add an import source
+          true, // use a credential variable
+          true, // authorize acquisition
+          true, // import Skills
+          false, // no MCP file
+          false, // no more sources
+          false, // no metadata
+        ]);
 
-      final outcome = await service.scaffold(request());
+        final outcome = await service.scaffold(request());
 
-      expect(acquisition.requests.single.bearerToken, 'tok');
-      expect(outcome.outcome, 'planned');
-    });
+        expect(acquisition.requests.single.bearerToken, 'tok');
+        expect(outcome.outcome, 'planned');
+      },
+    );
   });
 
   group('remote artifact imports', () {
@@ -404,55 +414,49 @@ void main() {
       },
     );
 
-    test(
-      'accepts provider-documented digest evidence when the operator leaves '
-      'the digest blank',
-      () async {
-        githubRelease(providerDigest: 'sha256:$digestHex');
-        acquisition.next = artifactWorkspace(
-          root: '/tmp/acq-artifact-evidence',
-          downloadDigest: digestHex,
-        );
-        scriptArtifact(digestAnswer: '');
+    test('accepts provider-documented digest evidence when the operator leaves '
+        'the digest blank', () async {
+      githubRelease(providerDigest: 'sha256:$digestHex');
+      acquisition.next = artifactWorkspace(
+        root: '/tmp/acq-artifact-evidence',
+        downloadDigest: digestHex,
+      );
+      scriptArtifact(digestAnswer: '');
 
-        final outcome = await service.scaffold(request());
+      final outcome = await service.scaffold(request());
 
-        expect(outcome.outcome, 'planned');
-        final source = reportSources(outcome).single;
-        final evidence =
-            ((source['remote']! as Map<String, Object?>)['document']
-                    as Map<String, Object?>)['source']!
-                as Map<String, Object?>;
-        final artifact = evidence['artifact']! as Map<String, Object?>;
-        expect(artifact['expectedSha256'], digestHex);
-        expect(artifact['providerDigest'], 'sha256:$digestHex');
-      },
-    );
+      expect(outcome.outcome, 'planned');
+      final source = reportSources(outcome).single;
+      final evidence =
+          ((source['remote']! as Map<String, Object?>)['document']
+                  as Map<String, Object?>)['source']!
+              as Map<String, Object?>;
+      final artifact = evidence['artifact']! as Map<String, Object?>;
+      expect(artifact['expectedSha256'], digestHex);
+      expect(artifact['providerDigest'], 'sha256:$digestHex');
+    });
 
-    test(
-      'refuses when the downloaded payload does not match the expected '
-      'SHA-256',
-      () async {
-        githubRelease();
-        acquisition.next = artifactWorkspace(
-          root: '/tmp/acq-artifact-mismatch',
-          downloadDigest: 'sha256:$otherDigestHex',
-        );
-        scriptArtifact(digestAnswer: digestHex);
+    test('refuses when the downloaded payload does not match the expected '
+        'SHA-256', () async {
+      githubRelease();
+      acquisition.next = artifactWorkspace(
+        root: '/tmp/acq-artifact-mismatch',
+        downloadDigest: 'sha256:$otherDigestHex',
+      );
+      scriptArtifact(digestAnswer: digestHex);
 
-        await expectLater(
-          service.scaffold(request()),
-          throwsA(
-            isA<MambaException>().having(
-              (error) => error.message,
-              'message',
-              contains('expected SHA-256'),
-            ),
+      await expectLater(
+        service.scaffold(request()),
+        throwsA(
+          isA<MambaException>().having(
+            (error) => error.message,
+            'message',
+            contains('expected SHA-256'),
           ),
-        );
-        expect(acquisition.requests, hasLength(1));
-      },
-    );
+        ),
+      );
+      expect(acquisition.requests, hasLength(1));
+    });
 
     test(
       'refuses an artifact that has no expected digest evidence at all',
@@ -546,53 +550,52 @@ void main() {
   });
 
   group('remote import refusals and merges', () {
-    test(
-      'refuses when the ref moved between provider resolution and '
-      'acquisition',
-      () async {
-        githubRepository();
-        acquisition.next = repositoryWorkspace(
-          root: '/tmp/acq-moved',
-          resolvedCommit: commitB,
-        );
-        answers.addAll(<String?>[
-          'imports',
-          'repository',
-          'github-com',
-          'octo/kit',
-          'branch',
-          'main',
-          'skill:src1:reviewer',
-        ]);
-        confirmAnswers.addAll(<bool>[
-          true,
-          false,
-          true,
-          true,
-          false,
-          false,
-          false,
-        ]);
+    test('refuses when the ref moved between provider resolution and '
+        'acquisition', () async {
+      githubRepository();
+      acquisition.next = repositoryWorkspace(
+        root: '/tmp/acq-moved',
+        resolvedCommit: commitB,
+      );
+      answers.addAll(<String?>[
+        'imports',
+        'repository',
+        'github-com',
+        'octo/kit',
+        'branch',
+        'main',
+        'skill:src1:reviewer',
+      ]);
+      confirmAnswers.addAll(<bool>[
+        true,
+        false,
+        true,
+        true,
+        false,
+        false,
+        false,
+      ]);
 
-        await expectLater(
-          service.scaffold(request()),
-          throwsA(
-            isA<MambaException>().having(
-              (error) => error.message,
-              'message',
-              contains('moved between resolution and acquisition'),
-            ),
+      await expectLater(
+        service.scaffold(request()),
+        throwsA(
+          isA<MambaException>().having(
+            (error) => error.message,
+            'message',
+            contains('moved between resolution and acquisition'),
           ),
-        );
-        // The refusal precedes staging: no snapshot was published.
-        expect(
-          fs.directory(
-            '/sandbox/project/.agent-resource/plugin-remote-snapshots',
-          ).existsSync(),
-          isFalse,
-        );
-      },
-    );
+        ),
+      );
+      // The refusal precedes staging: no snapshot was published.
+      expect(
+        fs
+            .directory(
+              '/sandbox/project/.agent-resource/plugin-remote-snapshots',
+            )
+            .existsSync(),
+        isFalse,
+      );
+    });
 
     test(
       'refuses when staged snapshot bytes changed before inventory',
@@ -630,9 +633,7 @@ void main() {
           },
           confirm: (label) async {
             confirmations.add(label);
-            return confirmAnswers.isEmpty
-                ? false
-                : confirmAnswers.removeAt(0);
+            return confirmAnswers.isEmpty ? false : confirmAnswers.removeAt(0);
           },
           remoteImports: RemoteImportAcquisitionService(
             fileSystem: fs,
@@ -653,84 +654,82 @@ void main() {
       },
     );
 
-    test(
-      'merges a local and a remote source into one plan without '
-      'duplication',
-      () async {
-        githubRepository();
-        acquisition.next = repositoryWorkspace(
-          root: '/tmp/acq-merge',
-          resolvedCommit: commitA,
-        );
-        // A local Skill directory with one Skill named alpha.
-        fs.directory('/sandbox/project/local-pack/alpha').createSync(
-          recursive: true,
-        );
-        fs.file('/sandbox/project/local-pack/alpha/SKILL.md').writeAsStringSync(
-          '---\nname: alpha\ndescription: The alpha skill.\n---\n',
-        );
-        answers.addAll(<String?>[
-          'imports',
-          'skill',
-          'local-pack',
-          'skill:src1:alpha',
-          'repository',
-          'github-com',
-          'octo/kit',
-          'branch',
-          'main',
-          'skill:src2:reviewer',
-        ]);
-        confirmAnswers.addAll(<bool>[
-          true, // add the local source
-          true, // import Skills from it
-          true, // add the remote source
-          false, // no credential variable
-          true, // authorize acquisition
-          true, // import Skills from the remote source
-          false, // no MCP file inside the remote source
-          false, // no more sources
-          false, // no metadata
-        ]);
+    test('merges a local and a remote source into one plan without '
+        'duplication', () async {
+      githubRepository();
+      acquisition.next = repositoryWorkspace(
+        root: '/tmp/acq-merge',
+        resolvedCommit: commitA,
+      );
+      // A local Skill directory with one Skill named alpha.
+      fs
+          .directory('/sandbox/project/local-pack/alpha')
+          .createSync(recursive: true);
+      fs
+          .file('/sandbox/project/local-pack/alpha/SKILL.md')
+          .writeAsStringSync(
+            '---\nname: alpha\ndescription: The alpha skill.\n---\n',
+          );
+      answers.addAll(<String?>[
+        'imports',
+        'skill',
+        'local-pack',
+        'skill:src1:alpha',
+        'repository',
+        'github-com',
+        'octo/kit',
+        'branch',
+        'main',
+        'skill:src2:reviewer',
+      ]);
+      confirmAnswers.addAll(<bool>[
+        true, // add the local source
+        true, // import Skills from it
+        true, // add the remote source
+        false, // no credential variable
+        true, // authorize acquisition
+        true, // import Skills from the remote source
+        false, // no MCP file inside the remote source
+        false, // no more sources
+        false, // no metadata
+      ]);
 
-        final outcome = await service.scaffold(request());
+      final outcome = await service.scaffold(request());
 
-        expect(outcome.outcome, 'planned');
-        // The merged tree is exact: one plugin.json plus each selected
-        // Skill's preserved files, byte-identical to their sources, with
-        // no duplication across the two sources.
-        final files = <String, List<int>>{
-          for (final file in outcome.plan.package.files)
-            file.path: file.bytes,
-        };
-        expect(files.keys.toList()..sort(), <String>[
-          'plugin.json',
-          'skills/alpha/SKILL.md',
-          'skills/reviewer/SKILL.md',
-          'skills/reviewer/references/api.md',
-        ]);
-        expect(
-          utf8.decode(files['skills/alpha/SKILL.md']!),
-          '---\nname: alpha\ndescription: The alpha skill.\n---\n',
-        );
-        expect(
-          utf8.decode(files['skills/reviewer/SKILL.md']!),
-          '---\nname: reviewer\ndescription: The reviewer skill.\n---\n',
-        );
-        expect(
-          utf8.decode(files['skills/reviewer/references/api.md']!),
-          '# API\n',
-        );
-        final paths = outcome.plan.files.map((file) => file.path).toList();
-        expect(paths, contains('skills/alpha/SKILL.md'));
-        expect(paths, contains('skills/reviewer/SKILL.md'));
-        final sources = reportSources(outcome);
-        expect(sources, hasLength(2));
-        expect(sources[0]['form'], 'skillDirectory');
-        expect(sources[1]['form'], 'remoteRepository');
-        expect(sources[1]['remote'], isNotNull);
-      },
-    );
+      expect(outcome.outcome, 'planned');
+      // The merged tree is exact: one plugin.json plus each selected
+      // Skill's preserved files, byte-identical to their sources, with
+      // no duplication across the two sources.
+      final files = <String, List<int>>{
+        for (final file in outcome.plan.package.files) file.path: file.bytes,
+      };
+      expect(files.keys.toList()..sort(), <String>[
+        'plugin.json',
+        'skills/alpha/SKILL.md',
+        'skills/reviewer/SKILL.md',
+        'skills/reviewer/references/api.md',
+      ]);
+      expect(
+        utf8.decode(files['skills/alpha/SKILL.md']!),
+        '---\nname: alpha\ndescription: The alpha skill.\n---\n',
+      );
+      expect(
+        utf8.decode(files['skills/reviewer/SKILL.md']!),
+        '---\nname: reviewer\ndescription: The reviewer skill.\n---\n',
+      );
+      expect(
+        utf8.decode(files['skills/reviewer/references/api.md']!),
+        '# API\n',
+      );
+      final paths = outcome.plan.files.map((file) => file.path).toList();
+      expect(paths, contains('skills/alpha/SKILL.md'));
+      expect(paths, contains('skills/reviewer/SKILL.md'));
+      final sources = reportSources(outcome);
+      expect(sources, hasLength(2));
+      expect(sources[0]['form'], 'skillDirectory');
+      expect(sources[1]['form'], 'remoteRepository');
+      expect(sources[1]['remote'], isNotNull);
+    });
 
     test(
       'refuses duplicate component names across local and remote sources',
@@ -742,14 +741,14 @@ void main() {
         );
         // A local Skill directory whose package name collides with the
         // remote reviewer's.
-        fs.directory('/sandbox/project/local-pack/reviewer').createSync(
-          recursive: true,
-        );
-        fs.file(
-          '/sandbox/project/local-pack/reviewer/SKILL.md',
-        ).writeAsStringSync(
-          '---\nname: reviewer\ndescription: A local reviewer.\n---\n',
-        );
+        fs
+            .directory('/sandbox/project/local-pack/reviewer')
+            .createSync(recursive: true);
+        fs
+            .file('/sandbox/project/local-pack/reviewer/SKILL.md')
+            .writeAsStringSync(
+              '---\nname: reviewer\ndescription: A local reviewer.\n---\n',
+            );
         answers.addAll(<String?>[
           'imports',
           'skill',
@@ -781,53 +780,46 @@ void main() {
       },
     );
 
-    test(
-      'refuses an unsafe MCP path inside a remote source',
-      () async {
-        githubRepository();
-        acquisition.next = repositoryWorkspace(
-          root: '/tmp/acq-unsafe-mcp',
-          resolvedCommit: commitA,
-        );
-        answers.addAll(<String?>[
-          'imports',
-          'repository',
-          'github-com',
-          'octo/kit',
-          'branch',
-          'main',
-          'skill:src1:reviewer',
-          '../escape',
-        ]);
-        confirmAnswers.addAll(<bool>[
-          true, // add an import source
-          false, // no credential variable
-          true, // authorize acquisition
-          true, // import Skills
-          true, // yes, import an MCP file from the remote source
-        ]);
-
-        await expectLater(
-          service.scaffold(request()),
-          throwsA(
-            isA<MambaException>()
-                .having((error) => error.exitCode, 'exit code', 2)
-                .having(
-                  (error) => error.message,
-                  'message',
-                  contains('not a safe path inside the remote source'),
-                ),
-          ),
-        );
-      },
-    );
-
-    test('rejects an unknown provider profile before any network', () async {
+    test('refuses an unsafe MCP path inside a remote source', () async {
+      githubRepository();
+      acquisition.next = repositoryWorkspace(
+        root: '/tmp/acq-unsafe-mcp',
+        resolvedCommit: commitA,
+      );
       answers.addAll(<String?>[
         'imports',
         'repository',
-        'self-hosted-git',
+        'github-com',
+        'octo/kit',
+        'branch',
+        'main',
+        'skill:src1:reviewer',
+        '../escape',
       ]);
+      confirmAnswers.addAll(<bool>[
+        true, // add an import source
+        false, // no credential variable
+        true, // authorize acquisition
+        true, // import Skills
+        true, // yes, import an MCP file from the remote source
+      ]);
+
+      await expectLater(
+        service.scaffold(request()),
+        throwsA(
+          isA<MambaException>()
+              .having((error) => error.exitCode, 'exit code', 2)
+              .having(
+                (error) => error.message,
+                'message',
+                contains('not a safe path inside the remote source'),
+              ),
+        ),
+      );
+    });
+
+    test('rejects an unknown provider profile before any network', () async {
+      answers.addAll(<String?>['imports', 'repository', 'self-hosted-git']);
       confirmAnswers.addAll(<bool>[true]);
 
       await expectLater(

@@ -1,4 +1,3 @@
-
 import 'package:agent_resource/agent_resource.dart';
 import 'package:agent_resource/pack_action.dart';
 import 'package:file/memory.dart';

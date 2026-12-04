@@ -4,20 +4,18 @@ import 'package:agent_resource/src/pack/pack_requests.dart';
 import 'package:test/test.dart';
 
 void main() {
-  PackDiscoveryCandidate candidate(
-    String id,
-    PackDiscoveryKind kind,
-  ) => PackDiscoveryCandidate(
-    id: id,
-    path: '/source/$id',
-    kind: kind,
-    form: switch (kind) {
-      PackDiscoveryKind.skill => PackDiscoveryForm.skill,
-      PackDiscoveryKind.agent => PackDiscoveryForm.agentFile,
-      PackDiscoveryKind.prompt => PackDiscoveryForm.template,
-      PackDiscoveryKind.mcp => PackDiscoveryForm.mcpRegistration,
-    },
-  );
+  PackDiscoveryCandidate candidate(String id, PackDiscoveryKind kind) =>
+      PackDiscoveryCandidate(
+        id: id,
+        path: '/source/$id',
+        kind: kind,
+        form: switch (kind) {
+          PackDiscoveryKind.skill => PackDiscoveryForm.skill,
+          PackDiscoveryKind.agent => PackDiscoveryForm.agentFile,
+          PackDiscoveryKind.prompt => PackDiscoveryForm.template,
+          PackDiscoveryKind.mcp => PackDiscoveryForm.mcpRegistration,
+        },
+      );
 
   PackDiscoveryRequest request({List<PackResourceType> types = const []}) =>
       PackDiscoveryRequest(pack: 'owner/repo', types: types);
@@ -43,10 +41,11 @@ void main() {
         candidate('alpha', PackDiscoveryKind.skill),
         candidate('alpha', PackDiscoveryKind.agent),
       ]..sort(comparePackDiscoveryCandidates);
-      expect(
-        candidates.map((candidate) => candidate.id).toList(),
-        ['alpha', 'alpha', 'beta'],
-      );
+      expect(candidates.map((candidate) => candidate.id).toList(), [
+        'alpha',
+        'alpha',
+        'beta',
+      ]);
       expect(candidates.first.kind, PackDiscoveryKind.skill);
     });
   });
@@ -61,7 +60,10 @@ void main() {
         isTrue,
       );
       expect(
-        packDiscoveryIncludes(request(), candidate('b', PackDiscoveryKind.agent)),
+        packDiscoveryIncludes(
+          request(),
+          candidate('b', PackDiscoveryKind.agent),
+        ),
         isTrue,
       );
     });
@@ -97,10 +99,9 @@ void main() {
     });
 
     test('names the explicit selection', () {
-      expect(
-        packDiscoveryTypeNames(request(types: [PackResourceType.mcp])),
-        ['mcp'],
-      );
+      expect(packDiscoveryTypeNames(request(types: [PackResourceType.mcp])), [
+        'mcp',
+      ]);
     });
   });
 }

@@ -69,11 +69,11 @@ void main() {
         notAssessed: notAssessed,
       );
 
+      expect(() => diagnostics.add(_diagnostic()), returnsNormally);
       expect(
-        () => diagnostics.add(_diagnostic()),
-        returnsNormally,
+        () => report.diagnostics.add(_diagnostic()),
+        throwsUnsupportedError,
       );
-      expect(() => report.diagnostics.add(_diagnostic()), throwsUnsupportedError);
       expect(() => report.skills.add(skills.single), throwsUnsupportedError);
       expect(() => report.mcpServerNames.add('beta'), throwsUnsupportedError);
       expect(
@@ -86,9 +86,7 @@ void main() {
     test('serializes the common report shape', () {
       final report = _report(
         diagnostics: [_diagnostic()],
-        skills: const [
-          PluginPackageSkill(name: 'demo', path: 'skills/demo'),
-        ],
+        skills: const [PluginPackageSkill(name: 'demo', path: 'skills/demo')],
         mcpServerNames: const ['alpha'],
         notAssessed: const [
           PluginNotAssessedEntry(path: 'hooks', detail: 'Not assessed.'),
@@ -104,7 +102,10 @@ void main() {
       expect(json['skills'], [
         {'name': 'demo', 'path': 'skills/demo'},
       ]);
-      expect(json['mcp'], {'state': 'nonEmpty', 'servers': ['alpha']});
+      expect(json['mcp'], {
+        'state': 'nonEmpty',
+        'servers': ['alpha'],
+      });
       expect(json['notAssessed'], [
         {'path': 'hooks', 'detail': 'Not assessed.'},
       ]);

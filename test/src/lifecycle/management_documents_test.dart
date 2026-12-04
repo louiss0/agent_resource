@@ -183,13 +183,10 @@ void main() {
   group('management metadata budget zone', () {
     test('charges accumulate against the zone budget', () {
       final budget = MetadataBudget();
-      runZoned(
-        () {
-          chargeManagementBytes(1024, Zone.current);
-          chargeManagementBytes(1024, Zone.current);
-        },
-        zoneValues: <Object, Object?>{metadataBudgetZone: budget},
-      );
+      runZoned(() {
+        chargeManagementBytes(1024, Zone.current);
+        chargeManagementBytes(1024, Zone.current);
+      }, zoneValues: <Object, Object?>{metadataBudgetZone: budget});
       expect(budget.bytes, 2048);
     });
 
@@ -199,14 +196,11 @@ void main() {
 
     test('exceeding the 64 MiB aggregate budget throws exit code 3', () {
       expect(
-        () => runZoned(
-          () {
-            for (var i = 0; i <= 64; i++) {
-              chargeManagementBytes(1024 * 1024, Zone.current);
-            }
-          },
-          zoneValues: <Object, Object?>{metadataBudgetZone: MetadataBudget()},
-        ),
+        () => runZoned(() {
+          for (var i = 0; i <= 64; i++) {
+            chargeManagementBytes(1024 * 1024, Zone.current);
+          }
+        }, zoneValues: <Object, Object?>{metadataBudgetZone: MetadataBudget()}),
         throwsA(
           isA<MambaException>().having(
             (error) => error.exitCode,
@@ -221,13 +215,10 @@ void main() {
       final root = sandbox();
       final budget = MetadataBudget();
       final path = '$root/state/doc.json';
-      runZoned(
-        () {
-          documents.write(path, <String, Object?>{'a': 1});
-          documents.read(path);
-        },
-        zoneValues: <Object, Object?>{metadataBudgetZone: budget},
-      );
+      runZoned(() {
+        documents.write(path, <String, Object?>{'a': 1});
+        documents.read(path);
+      }, zoneValues: <Object, Object?>{metadataBudgetZone: budget});
       expect(budget.bytes, greaterThan(0));
     });
   });
@@ -292,14 +283,12 @@ void main() {
 
   group('management document module boundaries', () {
     test('management_documents never imports the lifecycle engine', () {
-      final source = io.File(
-        'lib/src/lifecycle/management_documents.dart',
-      ).readAsStringSync();
+      final source = io.File('lib/src/lifecycle/management_documents.dart')
+          .readAsStringSync();
       final offenders = <String>[];
       for (final line in source.split('\n')) {
         final trimmed = line.trim();
-        if (!trimmed.startsWith('import ') &&
-            !trimmed.startsWith('export ')) {
+        if (!trimmed.startsWith('import ') && !trimmed.startsWith('export ')) {
           continue;
         }
         if (trimmed.contains('lifecycle_state_service') ||

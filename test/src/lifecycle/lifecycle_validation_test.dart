@@ -38,10 +38,7 @@ void main() {
 
   group('requireString', () {
     test('reads a nonempty string field', () {
-      expect(
-        requireString(<String, Object?>{'name': 'abc'}, 'name'),
-        'abc',
-      );
+      expect(requireString(<String, Object?>{'name': 'abc'}, 'name'), 'abc');
     });
 
     test('rejects missing, empty, and non-string fields', () {
@@ -63,10 +60,7 @@ void main() {
   group('requireNullableString', () {
     test('accepts null and strings, rejects other values', () {
       expect(requireNullableString(<String, Object?>{}, 'k'), isNull);
-      expect(
-        requireNullableString(<String, Object?>{'k': 'v'}, 'k'),
-        'v',
-      );
+      expect(requireNullableString(<String, Object?>{'k': 'v'}, 'k'), 'v');
       expect(
         () => requireNullableString(<String, Object?>{'k': 3}, 'k'),
         throwsA(isA<FormatException>()),
@@ -99,7 +93,10 @@ void main() {
 
     test('requireNonNegativeValue rejects non-ints and negatives', () {
       expect(requireNonNegativeValue(7), 7);
-      expect(() => requireNonNegativeValue(-1), throwsA(isA<FormatException>()));
+      expect(
+        () => requireNonNegativeValue(-1),
+        throwsA(isA<FormatException>()),
+      );
       expect(
         () => requireNonNegativeValue('7'),
         throwsA(isA<FormatException>()),
@@ -233,8 +230,14 @@ void main() {
   group('rejectTerminalControls', () {
     test('accepts ordinary text and rejects control characters', () {
       expect(() => rejectTerminalControls('plain text'), returnsNormally);
-      expect(() => rejectTerminalControls('bad\u007F'), throwsA(isA<FormatException>()));
-      expect(() => rejectTerminalControls('bad\n'), throwsA(isA<FormatException>()));
+      expect(
+        () => rejectTerminalControls('bad\u007F'),
+        throwsA(isA<FormatException>()),
+      );
+      expect(
+        () => rejectTerminalControls('bad\n'),
+        throwsA(isA<FormatException>()),
+      );
     });
   });
 

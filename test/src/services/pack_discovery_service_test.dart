@@ -596,22 +596,19 @@ path = "prompts/kit"
         },
       );
 
-      test(
-        'native MCP files of a Pack are discovered unchanged',
-        () async {
-          writeFile(
-            '.mcp.json',
-            '{"mcpServers": {"standalone": {"command": "node"}}}',
-          );
-          final service = PackLifecycleService.withDependencies(fileSystem: fs);
+      test('native MCP files of a Pack are discovered unchanged', () async {
+        writeFile(
+          '.mcp.json',
+          '{"mcpServers": {"standalone": {"command": "node"}}}',
+        );
+        final service = PackLifecycleService.withDependencies(fileSystem: fs);
 
-          final report = await service.discover(
-            request(types: const [PackResourceType.mcp]),
-          );
+        final report = await service.discover(
+          request(types: const [PackResourceType.mcp]),
+        );
 
-          expect(ids(report), ['standalone']);
-        },
-      );
+        expect(ids(report), ['standalone']);
+      });
     });
 
     test('a conflicting catalog declaration is refused', () async {

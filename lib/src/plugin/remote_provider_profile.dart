@@ -117,8 +117,7 @@ final class RemoteProviderProfile {
   bool allowsDeliveryHost(String host) {
     final normalized = host.toLowerCase();
     return deliveryHostSuffixes.any(
-      (suffix) =>
-          normalized == suffix || normalized.endsWith('.$suffix'),
+      (suffix) => normalized == suffix || normalized.endsWith('.$suffix'),
     );
   }
 

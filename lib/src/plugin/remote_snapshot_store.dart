@@ -68,7 +68,10 @@ final class RemoteSnapshotRead {
 
 /// One entry the expiry cleanup could not remove.
 final class RemoteSnapshotCleanupFailure {
-  const RemoteSnapshotCleanupFailure({required this.entry, required this.reason});
+  const RemoteSnapshotCleanupFailure({
+    required this.entry,
+    required this.reason,
+  });
 
   /// The snapshot identifier or storage entry that failed.
   final String entry;
@@ -145,10 +148,8 @@ interface class RemoteSnapshotStore {
   final DateTime Function() _clock;
 
   /// The snapshot storage directory of one resolved state root.
-  String snapshotsDirectory(LifecycleContext context) => _fileSystem.path.join(
-    context.stateRoot(),
-    remoteSnapshotDirectoryName,
-  );
+  String snapshotsDirectory(LifecycleContext context) =>
+      _fileSystem.path.join(context.stateRoot(), remoteSnapshotDirectoryName);
 
   /// Publishes one reviewed snapshot.
   ///
@@ -260,10 +261,7 @@ interface class RemoteSnapshotStore {
     bool verifyDigests = true,
   }) async {
     if (!isRemoteSnapshotId(snapshotId)) {
-      throw MambaException(
-        'Invalid remote snapshot identifier.',
-        exitCode: 4,
-      );
+      throw MambaException('Invalid remote snapshot identifier.', exitCode: 4);
     }
     final root = snapshotsDirectory(context);
     final directory = _fileSystem.path.join(root, snapshotId);
@@ -349,10 +347,7 @@ interface class RemoteSnapshotStore {
   /// A missing snapshot is a no-op because it is already cleaned.
   Future<void> remove(LifecycleContext context, String snapshotId) async {
     if (!isRemoteSnapshotId(snapshotId)) {
-      throw MambaException(
-        'Invalid remote snapshot identifier.',
-        exitCode: 4,
-      );
+      throw MambaException('Invalid remote snapshot identifier.', exitCode: 4);
     }
     final root = snapshotsDirectory(context);
     final directory = _fileSystem.path.join(root, snapshotId);
@@ -387,8 +382,7 @@ interface class RemoteSnapshotStore {
     final root = snapshotsDirectory(context);
     try {
       _requireUnlinkedAncestors(root);
-      if (_io.type(root, followLinks: false) ==
-          FileSystemEntityType.notFound) {
+      if (_io.type(root, followLinks: false) == FileSystemEntityType.notFound) {
         return RemoteSnapshotCleanupReport(
           removed: List.unmodifiable(removed),
           failures: List.unmodifiable(failures),
@@ -477,9 +471,7 @@ interface class RemoteSnapshotStore {
     final draft = RemoteSnapshotDocument(
       snapshotId: snapshotId,
       createdAt: createdAt.toIso8601String(),
-      expiresAt: createdAt
-          .add(remoteSnapshotRetention)
-          .toIso8601String(),
+      expiresAt: createdAt.add(remoteSnapshotRetention).toIso8601String(),
       source: Map<String, Object?>.unmodifiable(source),
       content: content,
     );
@@ -525,10 +517,7 @@ interface class RemoteSnapshotStore {
     for (final entry in content.files.entries) {
       final segments = entry.key.split('/');
       final sourcePath = _fileSystem.path.joinAll([source, ...segments]);
-      final stagedPath = _fileSystem.path.joinAll([
-        destination,
-        ...segments,
-      ]);
+      final stagedPath = _fileSystem.path.joinAll([destination, ...segments]);
       _copyFile(sourcePath, stagedPath, entry.value);
     }
   }
@@ -547,8 +536,7 @@ interface class RemoteSnapshotStore {
       );
     }
     final length = _fileSystem.file(source).lengthSync();
-    if (length != expected.byteLength ||
-        length > remoteMaxStagedFileBytes) {
+    if (length != expected.byteLength || length > remoteMaxStagedFileBytes) {
       throw MambaException(
         'A staged snapshot file does not match its manifest length.',
         exitCode: 6,
@@ -722,8 +710,7 @@ interface class RemoteSnapshotStore {
       );
     }
     _privacy(path);
-    if (_io.type(path, followLinks: false) !=
-        FileSystemEntityType.directory) {
+    if (_io.type(path, followLinks: false) != FileSystemEntityType.directory) {
       throw MambaException(
         'The private snapshot storage is not a directory: $path',
         exitCode: 4,
@@ -736,8 +723,7 @@ interface class RemoteSnapshotStore {
     final normalized = _fileSystem.path.normalize(path);
     var current = normalized;
     while (true) {
-      if (_io.type(current, followLinks: false) ==
-          FileSystemEntityType.link) {
+      if (_io.type(current, followLinks: false) == FileSystemEntityType.link) {
         throw MambaException(
           'The private snapshot storage path contains a link: $current',
           exitCode: 4,

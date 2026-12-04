@@ -43,12 +43,8 @@ void main() {
         .writeAsStringSync(
           '---\nname: $name\ndescription: The $name skill.\n---\n',
         );
-    fs
-        .directory('$root/$name/references')
-        .createSync(recursive: true);
-    fs
-        .file('$root/$name/references/api.md')
-        .writeAsStringSync('# API\n');
+    fs.directory('$root/$name/references').createSync(recursive: true);
+    fs.file('$root/$name/references/api.md').writeAsStringSync('# API\n');
   }
 
   PluginScaffoldRequest request({bool showContent = false}) =>
@@ -65,13 +61,11 @@ void main() {
   Map<String, Object?> importReportOf(PluginScaffoldOutcome outcome) =>
       sourcesOf(outcome)['imports']! as Map<String, Object?>;
 
-  List<Map<String, Object?>> reportComponents(
-    PluginScaffoldOutcome outcome,
-  ) => <Map<String, Object?>>[
-    for (final component
-        in importReportOf(outcome)['components']! as List)
-      component! as Map<String, Object?>,
-  ];
+  List<Map<String, Object?>> reportComponents(PluginScaffoldOutcome outcome) =>
+      <Map<String, Object?>>[
+        for (final component in importReportOf(outcome)['components']! as List)
+          component! as Map<String, Object?>,
+      ];
 
   test('imports a selected local Skill through the guided flow', () async {
     writeSkill('/sandbox/imports', 'reviewer');
@@ -152,10 +146,7 @@ void main() {
       '---\nname: reviewer\ndescription: The reviewer skill.\n---\n',
     );
     expect(utf8.decode(files['skills/reviewer/notes.md']!), '# Notes\n');
-    expect(
-      utf8.decode(files['skills/reviewer/references/api.md']!),
-      '# API\n',
-    );
+    expect(utf8.decode(files['skills/reviewer/references/api.md']!), '# API\n');
     expect(files.containsKey('skills/reviewer/draft.md'), isFalse);
     final paths = outcome.plan.files.map((file) => file.path).toList();
     expect(
@@ -282,12 +273,14 @@ void main() {
 
   test('MCP imports never carry literal credential values', () async {
     fs.directory('/sandbox/mcp').createSync(recursive: true);
-    fs.file('/sandbox/mcp/.mcp.json').writeAsStringSync(
-      '{"mcpServers": {"local-tools": {'
-      '"command": "node", "args": ["server.js"], '
-      '"env": {"API_TOKEN": "s3cr3t-value"}'
-      '}}}',
-    );
+    fs
+        .file('/sandbox/mcp/.mcp.json')
+        .writeAsStringSync(
+          '{"mcpServers": {"local-tools": {'
+          '"command": "node", "args": ["server.js"], '
+          '"env": {"API_TOKEN": "s3cr3t-value"}'
+          '}}}',
+        );
     answers.addAll(<String?>[
       'imports',
       'mcp',
@@ -318,7 +311,12 @@ void main() {
   });
 
   test('an unknown MCP source profile is refused', () async {
-    answers.addAll(<String?>['imports', 'mcp', '/sandbox/mcp/.mcp.json', 'bogus']);
+    answers.addAll(<String?>[
+      'imports',
+      'mcp',
+      '/sandbox/mcp/.mcp.json',
+      'bogus',
+    ]);
     confirmAnswers.add(true); // add a local import source
 
     await expectLater(

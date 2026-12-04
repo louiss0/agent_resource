@@ -87,7 +87,6 @@ interface class PackLifecycleService {
   final String? operatingSystem;
   final McpValidationService? _mcpValidation;
 
-
   late final LifecycleStateService _lifecycleState =
       _state ?? LifecycleStateService(io: LifecycleIO(fs: _fileSystem));
   late final SkillLifecycleService _skills = SkillLifecycleService(
@@ -1418,9 +1417,7 @@ interface class PackLifecycleService {
         workspace,
         type: PackResourceType.mcp,
       );
-      final discovered = _mcpAdmission.discoverNative(
-        workspace.selectedRoot,
-      );
+      final discovered = _mcpAdmission.discoverNative(workspace.selectedRoot);
       final candidates = <PackDiscoveryCandidate>[];
       final seen = <String>{};
       for (final declaration in catalog?.mcp ?? const <PackMcpDeclaration>[]) {

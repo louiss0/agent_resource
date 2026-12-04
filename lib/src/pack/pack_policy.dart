@@ -23,7 +23,8 @@ List<PackWarning> packModeWarnings(
         request.savePolicy)
       const PackWarning(
         id: 'inapplicable-option',
-        message: '--save-policy applies only to release tracks and was ignored.',
+        message:
+            '--save-policy applies only to release tracks and was ignored.',
       ),
     if (request.operation != PackOperation.install && request.method != null)
       const PackWarning(
@@ -73,7 +74,8 @@ List<PackWarning> packModeWarnings(
         request.allowFolder.isNotEmpty)
       const PackWarning(
         id: 'inapplicable-option',
-        message: '--allow-folder applies to install and update and was ignored.',
+        message:
+            '--allow-folder applies to install and update and was ignored.',
       ),
   ];
   if (pack.update.track is ReleaseTrack) return warnings;

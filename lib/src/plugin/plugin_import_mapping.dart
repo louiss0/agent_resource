@@ -165,8 +165,7 @@ Future<PluginSkillImportResult> mapPluginSkillImport({
         rows.add(
           PluginImportFieldRecord(
             sourcePath: file.relativePath,
-            targetPath:
-                'skills/${entry.packageName}/${file.relativePath}',
+            targetPath: 'skills/${entry.packageName}/${file.relativePath}',
             outcome: PluginImportFieldOutcome.represented,
             decision: 'operator:approve:$group',
             reason: 'additional-path-approved',
@@ -594,11 +593,7 @@ final class _McpImportBuilder {
         'transport:stdio',
       );
     } else if (transport == McpTransport.http && url == null) {
-      refuseField(
-        'url',
-        'missing-required-transport-field',
-        'transport:http',
-      );
+      refuseField('url', 'missing-required-transport-field', 'transport:http');
     }
   }
 
@@ -625,11 +620,7 @@ final class _McpImportBuilder {
       return;
     }
     if (!value.startsWith('./')) {
-      refuseField(
-        key,
-        'command-path-has-no-portable-meaning',
-        'path:command',
-      );
+      refuseField(key, 'command-path-has-no-portable-meaning', 'path:command');
       return;
     }
     _mapCommandPath(key, value.substring(2));
@@ -650,11 +641,7 @@ final class _McpImportBuilder {
     for (final segment in relative.split('/')) {
       if (segment.isEmpty || segment == '.') continue;
       if (segment == '..') {
-        refuseField(
-          key,
-          'command-path-escapes-the-source',
-          'path:escape',
-        );
+        refuseField(key, 'command-path-escapes-the-source', 'path:escape');
         return;
       }
       segments.add(segment);
@@ -669,19 +656,11 @@ final class _McpImportBuilder {
     ]);
     final type = fileSystem.typeSync(absolute, followLinks: false);
     if (type == FileSystemEntityType.link) {
-      refuseField(
-        key,
-        'command-dependency-is-a-link',
-        'path:link',
-      );
+      refuseField(key, 'command-dependency-is-a-link', 'path:link');
       return;
     }
     if (type != FileSystemEntityType.file) {
-      refuseField(
-        key,
-        'unresolved-required-path-dependency',
-        'path:missing',
-      );
+      refuseField(key, 'unresolved-required-path-dependency', 'path:missing');
       return;
     }
     final length = fileSystem.file(absolute).lengthSync();
@@ -870,11 +849,7 @@ final class _McpImportBuilder {
     _row(key, 'args', PluginImportFieldOutcome.represented, 'same-shape');
   }
 
-  void _mapReferenceMap(
-    McpCanonicalClaim claim,
-    String key,
-    Object? value,
-  ) {
+  void _mapReferenceMap(McpCanonicalClaim claim, String key, Object? value) {
     // Codex env_vars / env_http_headers forward ambient variable names;
     // forwarding has no portable meaning under the 1.0.0 contract.
     if (claim.detail == 'env_vars' || claim.detail == 'env_http_headers') {
@@ -1189,11 +1164,7 @@ mergePluginComponents(
       addSupporting(file);
     }
   }
-  return (
-    skills: skills,
-    mcpServers: servers,
-    supportingFiles: supporting,
-  );
+  return (skills: skills, mcpServers: servers, supportingFiles: supporting);
 }
 
 /// Whether every `/`-separated segment of [path] is a safe package path

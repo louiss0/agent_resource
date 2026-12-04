@@ -148,36 +148,38 @@ void main() {
       expect(snapshot(), equals(before));
     });
 
-    test('rejects positional and request-file style input at parse time',
-        () async {
-      // There is no request-file input and no positional contract: a
-      // request document path is an unexpected argument, never a plan.
-      for (final args in <List<String>>[
-        const <String>['request.json'],
-        const <String>['/tmp/plugin-request.json'],
-        const <String>['--request', 'request.json'],
-      ]) {
-        final result = await executor.execute([
-          'plugin',
-          'scaffold',
-          ...args,
-        ]);
+    test(
+      'rejects positional and request-file style input at parse time',
+      () async {
+        // There is no request-file input and no positional contract: a
+        // request document path is an unexpected argument, never a plan.
+        for (final args in <List<String>>[
+          const <String>['request.json'],
+          const <String>['/tmp/plugin-request.json'],
+          const <String>['--request', 'request.json'],
+        ]) {
+          final result = await executor.execute([
+            'plugin',
+            'scaffold',
+            ...args,
+          ]);
 
-        expect(
-          result,
-          isA<MambaFailureResult>()
-              .having(
-                (value) => value.error.phase,
-                'phase',
-                MambaExecutionPhase.parse,
-              )
-              .having((value) => value.output, 'output', isNull),
-          reason: args.join(' '),
-        );
-      }
-      expect(questions, isEmpty);
-      expect(confirmations, isEmpty);
-    });
+          expect(
+            result,
+            isA<MambaFailureResult>()
+                .having(
+                  (value) => value.error.phase,
+                  'phase',
+                  MambaExecutionPhase.parse,
+                )
+                .having((value) => value.output, 'output', isNull),
+            reason: args.join(' '),
+          );
+        }
+        expect(questions, isEmpty);
+        expect(confirmations, isEmpty);
+      },
+    );
 
     test('asks the required questions in spec order', () async {
       answers.addAll(<String?>['portable', 'demo-plugin', 'fresh']);
@@ -598,18 +600,19 @@ void main() {
         );
         final root = '$parent/demo-plugin';
         final files = <String>[
-          for (final entity in fs
-              .directory(root)
-              .listSync(recursive: true, followLinks: false))
+          for (final entity
+              in fs
+                  .directory(root)
+                  .listSync(recursive: true, followLinks: false))
             if (fs.typeSync(entity.path, followLinks: false) ==
                 FileSystemEntityType.file)
               fs.path.relative(entity.path, from: root),
         ]..sort();
-        expect(files, <String>[expected[target]!.manifest], reason: target.name);
+        expect(files, <String>[
+          expected[target]!.manifest,
+        ], reason: target.name);
         expect(
-          fs
-              .file('$root/${expected[target]!.manifest}')
-              .readAsStringSync(),
+          fs.file('$root/${expected[target]!.manifest}').readAsStringSync(),
           expected[target]!.body,
           reason: target.name,
         );
@@ -784,28 +787,31 @@ void main() {
       expect(result.output, contains('redacted'));
     });
 
-    test('rejects a Skill file path below the mandatory SKILL.md file', () async {
-      answers.addAll(<String?>[
-        'portable',
-        'demo-plugin',
-        'fresh',
-        // Skill name, SKILL.md, then a path beneath the SKILL.md file.
-        'reviewer',
-        '# Reviewer skill',
-        'SKILL.md/extra.md',
-      ]);
-      confirmAnswers.addAll(<bool>[
-        true, // use the cwd parent default
-        true, // add a Skill
-        true, // add a file to the Skill
-      ]);
+    test(
+      'rejects a Skill file path below the mandatory SKILL.md file',
+      () async {
+        answers.addAll(<String?>[
+          'portable',
+          'demo-plugin',
+          'fresh',
+          // Skill name, SKILL.md, then a path beneath the SKILL.md file.
+          'reviewer',
+          '# Reviewer skill',
+          'SKILL.md/extra.md',
+        ]);
+        confirmAnswers.addAll(<bool>[
+          true, // use the cwd parent default
+          true, // add a Skill
+          true, // add a file to the Skill
+        ]);
 
-      final result = await executor.execute(['plugin', 'scaffold']);
+        final result = await executor.execute(['plugin', 'scaffold']);
 
-      final failure = expectFailure(result, exitCode: 2);
-      expect(failure.message, contains('conflicts'));
-      expect(failure.message, contains('SKILL.md'));
-    });
+        final failure = expectFailure(result, exitCode: 2);
+        expect(failure.message, contains('conflicts'));
+        expect(failure.message, contains('SKILL.md'));
+      },
+    );
 
     test('rejects a Skill file path above a declared file', () async {
       answers.addAll(<String?>[

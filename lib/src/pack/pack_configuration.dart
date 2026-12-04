@@ -1417,12 +1417,7 @@ final class _Parser {
     if (!present) return SourceCatalog.empty;
     final catalog = _map(value, 'catalog');
     if (catalog == null) return SourceCatalog.empty;
-    _unknown(catalog, 'catalog', const {
-      'skills',
-      'agents',
-      'prompts',
-      'mcp',
-    });
+    _unknown(catalog, 'catalog', const {'skills', 'agents', 'prompts', 'mcp'});
     // MCP is opt-in: its inline declarations are parsed and admitted only for
     // an explicit `--type mcp` selection. Other selections leave the section
     // untouched so skill/agent/prompt operations never include MCP.

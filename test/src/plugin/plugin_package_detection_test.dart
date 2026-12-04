@@ -11,8 +11,7 @@ import '../../support/trusted_temp.dart';
 
 const _claudeSchema =
     'https://json.schemastore.org/claude-code-plugin-manifest.json';
-const _antigravitySchema =
-    'https://antigravity.google/schemas/v1/plugin.json';
+const _antigravitySchema = 'https://antigravity.google/schemas/v1/plugin.json';
 
 void _writeJson(String path, Object? value) {
   File(path)
@@ -88,17 +87,11 @@ void main() {
       final alias = p.join(sandbox, 'alias');
       Link(alias).createSync(target);
 
-      expect(
-        pluginPackageRootStatus(alias),
-        PluginPackageRootStatus.linked,
-      );
+      expect(pluginPackageRootStatus(alias), PluginPackageRootStatus.linked);
     });
 
     test('refuses a directory without any target marker', () {
-      expect(
-        pluginPackageRootStatus(root),
-        PluginPackageRootStatus.noMarker,
-      );
+      expect(pluginPackageRootStatus(root), PluginPackageRootStatus.noMarker);
     });
 
     test('refuses a directory with only unrecognized content', () {
@@ -108,19 +101,13 @@ void main() {
       });
       _writeText(p.join(root, 'README.md'), '');
 
-      expect(
-        pluginPackageRootStatus(root),
-        PluginPackageRootStatus.noMarker,
-      );
+      expect(pluginPackageRootStatus(root), PluginPackageRootStatus.noMarker);
     });
 
     test('a .claude-plugin file is not a marker', () {
       _writeText(p.join(root, '.claude-plugin'), '');
 
-      expect(
-        pluginPackageRootStatus(root),
-        PluginPackageRootStatus.noMarker,
-      );
+      expect(pluginPackageRootStatus(root), PluginPackageRootStatus.noMarker);
     });
   });
 

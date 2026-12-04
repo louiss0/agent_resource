@@ -25,7 +25,8 @@ Future<bool> interactiveGuidedConfirmation(String summary) =>
 
 /// Discloses the value-free plugin scaffold review without asking; used
 /// when `--yes` skips only the confirmation question.
-void interactivePluginReviewDisclosure(String summary) => stdout.writeln(summary);
+void interactivePluginReviewDisclosure(String summary) =>
+    stdout.writeln(summary);
 
 /// Discloses the complete redacted MCP mutation plan, then requires a
 /// confirmation. When no terminal is attached approval is false (cancelled).

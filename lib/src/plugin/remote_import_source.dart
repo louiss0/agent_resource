@@ -18,8 +18,10 @@ final class RemoteCommitSelector extends RemoteRepositorySelector {
   final String commit;
 
   @override
-  Map<String, Object?> toEvidenceJson() =>
-      <String, Object?>{'kind': 'commit', 'value': commit};
+  Map<String, Object?> toEvidenceJson() => <String, Object?>{
+    'kind': 'commit',
+    'value': commit,
+  };
 }
 
 /// An explicit branch name.
@@ -29,8 +31,10 @@ final class RemoteBranchSelector extends RemoteRepositorySelector {
   final String branch;
 
   @override
-  Map<String, Object?> toEvidenceJson() =>
-      <String, Object?>{'kind': 'branch', 'value': branch};
+  Map<String, Object?> toEvidenceJson() => <String, Object?>{
+    'kind': 'branch',
+    'value': branch,
+  };
 }
 
 /// An explicit tag name; annotated tags are peeled to their commit.
@@ -40,8 +44,10 @@ final class RemoteTagSelector extends RemoteRepositorySelector {
   final String tag;
 
   @override
-  Map<String, Object?> toEvidenceJson() =>
-      <String, Object?>{'kind': 'tag', 'value': tag};
+  Map<String, Object?> toEvidenceJson() => <String, Object?>{
+    'kind': 'tag',
+    'value': tag,
+  };
 }
 
 /// The repository's default branch. Resolution still pins the resolved
@@ -50,8 +56,9 @@ final class RemoteDefaultBranchSelector extends RemoteRepositorySelector {
   const RemoteDefaultBranchSelector();
 
   @override
-  Map<String, Object?> toEvidenceJson() =>
-      const <String, Object?>{'kind': 'default-branch'};
+  Map<String, Object?> toEvidenceJson() => const <String, Object?>{
+    'kind': 'default-branch',
+  };
 }
 
 /// An uploaded-artifact selector. The concrete form is provider-specific;
@@ -159,10 +166,7 @@ final class RemoteBitbucketDownloadSelector extends RemoteArtifactSelector {
 /// explicit repository or artifact coordinate. The profile and selector are
 /// always explicit; nothing is discovered ambiently.
 sealed class RemoteImportSource {
-  const RemoteImportSource({
-    required this.profile,
-    this.credentialVariable,
-  });
+  const RemoteImportSource({required this.profile, this.credentialVariable});
 
   /// The qualified provider profile the operator selected.
   final RemoteProviderProfile profile;

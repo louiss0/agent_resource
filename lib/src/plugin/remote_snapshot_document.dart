@@ -102,9 +102,7 @@ final class RemoteSnapshotDocument {
       content: _content(map['content']),
     );
     if (_string(map, 'digest') != document.digest) {
-      throw const FormatException(
-        'The remote snapshot digest does not bind.',
-      );
+      throw const FormatException('The remote snapshot digest does not bind.');
     }
     return document;
   }
@@ -217,9 +215,8 @@ Map<String, Object?> _source(Object? value) {
   final resolvedCommit = map['resolvedCommit'];
   if (resolvedCommit != null &&
       (resolvedCommit is! String ||
-          !RegExp(r'^[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?$').hasMatch(
-            resolvedCommit,
-          ))) {
+          !RegExp(r'^[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?$')
+              .hasMatch(resolvedCommit))) {
     throw const FormatException('Invalid remote snapshot commit.');
   }
   if (resolvedCommit == null && artifactMap == null) {
@@ -373,11 +370,7 @@ Map<String, Object?> _object(Object? value, String label) {
   };
 }
 
-void _knownKeys(
-  Map<String, Object?> map,
-  Set<String> allowed,
-  String label,
-) {
+void _knownKeys(Map<String, Object?> map, Set<String> allowed, String label) {
   for (final key in map.keys) {
     if (!allowed.contains(key)) {
       throw FormatException('Unknown $label field: $key');

@@ -330,22 +330,24 @@ void main() {
           }
           expect(service.requests, isEmpty);
         });
-        test('pack install rejects a --reviewed-plan it never checks',
-            () async {
-          final service = RecordingPackService();
-          final result = await createExecutor(packLifecycle: service)
-              .fake()
-              .execute([
-                'pack',
-                'install',
-                'owner/repo',
-                '--reviewed-plan',
-                'plan_v1_stale',
-                '--yes',
-              ]);
-          expect(result, isA<MambaFailureResult>());
-          expect(service.requests, isEmpty);
-        });
+        test(
+          'pack install rejects a --reviewed-plan it never checks',
+          () async {
+            final service = RecordingPackService();
+            final result = await createExecutor(packLifecycle: service)
+                .fake()
+                .execute([
+                  'pack',
+                  'install',
+                  'owner/repo',
+                  '--reviewed-plan',
+                  'plan_v1_stale',
+                  '--yes',
+                ]);
+            expect(result, isA<MambaFailureResult>());
+            expect(service.requests, isEmpty);
+          },
+        );
       });
       group('source', () {
         for (final operation in ['associate', 'change']) {

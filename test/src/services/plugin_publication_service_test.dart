@@ -226,10 +226,7 @@ void main() {
         fs.typeSync('/sandbox/project/demo-plugin', followLinks: false),
         FileSystemEntityType.directory,
       );
-      expect(
-        fs.directory('/sandbox/project/demo-plugin').listSync(),
-        isEmpty,
-      );
+      expect(fs.directory('/sandbox/project/demo-plugin').listSync(), isEmpty);
       expect(move.calls, 0);
       expect(children('/sandbox/project'), <String>['demo-plugin']);
     });

@@ -231,9 +231,8 @@ interface class AcquisitionService {
       ]);
       // FETCH_HEAD^{commit} peels an annotated tag object to the commit it
       // targets, so resolvedCommit is always a full commit id.
-      final commit = (await git(
-        <String>['rev-parse', 'FETCH_HEAD^{commit}'],
-      )).trim();
+      final commit = (await git(<String>['rev-parse', 'FETCH_HEAD^{commit}']))
+          .trim();
       await _runGitArchive(
         <String>[...config, 'archive', '--format=tar', commit],
         repository,

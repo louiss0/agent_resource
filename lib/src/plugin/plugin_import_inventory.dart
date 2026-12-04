@@ -37,15 +37,14 @@ final class PluginImportInventoryEngine {
   /// Throws [MambaException] exit code 2 when the source itself cannot be
   /// admitted: a missing or linked path, a malformed native MCP document, or
   /// a walk that exceeds its budget.
-  Future<PluginImportInventory> inventory(
-    PluginImportSource source,
-  ) async {
+  Future<PluginImportInventory> inventory(PluginImportSource source) async {
     return switch (source.form) {
       PluginImportSourceForm.skillDirectory ||
       PluginImportSourceForm.packDirectory ||
       PluginImportSourceForm.remoteRepository ||
-      PluginImportSourceForm.remoteArtifact =>
-        _inventoryDirectorySource(source),
+      PluginImportSourceForm.remoteArtifact => _inventoryDirectorySource(
+        source,
+      ),
       PluginImportSourceForm.mcpFile => _inventoryMcpSource(source),
     };
   }
@@ -84,9 +83,7 @@ final class PluginImportInventoryEngine {
     }
     if (fileSystem.typeSync(catalogPath, followLinks: false) !=
         FileSystemEntityType.file) {
-      throw _refuse(
-        'The Pack catalog "$catalogPath" is not a regular file.',
-      );
+      throw _refuse('The Pack catalog "$catalogPath" is not a regular file.');
     }
     final loaded = ResourceCatalog.load(
       catalogPath,
@@ -110,9 +107,7 @@ final class PluginImportInventoryEngine {
     try {
       final bytes = fileSystem.file(catalogPath).readAsBytesSync();
       if (bytes.length > maxSourceConfigBytes) return false;
-      final document = TomlDocument.parse(
-        String.fromCharCodes(bytes),
-      ).toMap();
+      final document = TomlDocument.parse(String.fromCharCodes(bytes)).toMap();
       return document['agents'] is List;
     } on Object {
       return false;
@@ -179,7 +174,8 @@ final class PluginImportInventoryEngine {
     if (normalized == '') normalized = '.';
     final directory = _joinRelative(root, normalized);
     final packageName = fileSystem.path.basename(directory);
-    final identity = 'skill:${source.id}:${normalized == '.' ? '<root>' : normalized}';
+    final identity =
+        'skill:${source.id}:${normalized == '.' ? '<root>' : normalized}';
     final eligibility = _skillEligibility(directory, packageName);
     return PluginSkillInventoryEntry(
       identity: identity,
@@ -350,15 +346,9 @@ final class PluginImportInventoryEngine {
         for (final MapEntry(:key, :value) in projects.entries) {
           final projectKey = key.toString();
           if (value is! Map) {
-            throw _refuse(
-              'The claude MCP project entry is not an object.',
-            );
+            throw _refuse('The claude MCP project entry is not an object.');
           }
-          collect(
-            value['mcpServers'],
-            'local:$projectKey',
-            McpScope.local,
-          );
+          collect(value['mcpServers'], 'local:$projectKey', McpScope.local);
         }
       }
     } else {

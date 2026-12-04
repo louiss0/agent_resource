@@ -12,12 +12,7 @@ import '../services/prompt_inspection_service.dart';
 enum PackDiscoveryKind { skill, agent, prompt, mcp }
 
 /// The native form of a discovered candidate.
-enum PackDiscoveryForm {
-  skill,
-  agentFile,
-  template,
-  mcpRegistration,
-}
+enum PackDiscoveryForm { skill, agentFile, template, mcpRegistration }
 
 /// One candidate of the Prompt scope of a pack source.
 ///

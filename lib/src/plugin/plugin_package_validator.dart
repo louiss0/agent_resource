@@ -40,10 +40,9 @@ final class PluginPackageValidator {
     }
     return switch (target) {
       PluginTarget.portable => _validatePortable(packageRoot),
-      PluginTarget.claude ||
-      PluginTarget.antigravity => HarnessPluginPackageValidator(
-        fileSystem: fileSystem,
-      ).validate(packageRoot, target),
+      PluginTarget.claude || PluginTarget.antigravity =>
+        HarnessPluginPackageValidator(fileSystem: fileSystem)
+            .validate(packageRoot, target),
     };
   }
 
@@ -51,9 +50,8 @@ final class PluginPackageValidator {
   /// the portable report does not cover: Skills frontmatter and the
   /// not-assessed inventory for portable `extensions`.
   PluginPackageReport _validatePortable(String packageRoot) {
-    final inner = PortablePluginPackageValidator(
-      fileSystem: fileSystem,
-    ).validate(packageRoot);
+    final inner = PortablePluginPackageValidator(fileSystem: fileSystem)
+        .validate(packageRoot);
     final skills = <PluginPackageSkill>[
       for (final skill in inner.skills)
         PluginPackageSkill(name: skill.name, path: skill.path),

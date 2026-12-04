@@ -62,27 +62,25 @@ final class PluginPackageValidation {
       .where((diagnostic) => diagnostic.severity == DiagnosticSeverity.error)
       .length;
 
-  void error(String code, String? field, String message) =>
-      diagnostics.add(
-        ValidationDiagnostic(
-          code: code,
-          category: DiagnosticCategory.specification,
-          severity: DiagnosticSeverity.error,
-          field: field,
-          message: message,
-        ),
-      );
+  void error(String code, String? field, String message) => diagnostics.add(
+    ValidationDiagnostic(
+      code: code,
+      category: DiagnosticCategory.specification,
+      severity: DiagnosticSeverity.error,
+      field: field,
+      message: message,
+    ),
+  );
 
-  void warning(String code, String? field, String message) =>
-      diagnostics.add(
-        ValidationDiagnostic(
-          code: code,
-          category: DiagnosticCategory.advisory,
-          severity: DiagnosticSeverity.warning,
-          field: field,
-          message: message,
-        ),
-      );
+  void warning(String code, String? field, String message) => diagnostics.add(
+    ValidationDiagnostic(
+      code: code,
+      category: DiagnosticCategory.advisory,
+      severity: DiagnosticSeverity.warning,
+      field: field,
+      message: message,
+    ),
+  );
 
   // ---------------------------------------------------------------------------
   // Containment
@@ -189,9 +187,7 @@ final class PluginPackageValidation {
   /// as `PLUGIN_MCP_PATH_ESCAPE` at [field].
   void checkPluginPath(String field, String relative) {
     final segments = relative.split('/').where((part) => part.isNotEmpty);
-    final absolute = fs.path.normalize(
-      fs.path.joinAll([root, ...segments]),
-    );
+    final absolute = fs.path.normalize(fs.path.joinAll([root, ...segments]));
     var contained =
         fs.path.equals(root, absolute) || fs.path.isWithin(root, absolute);
     if (contained) {

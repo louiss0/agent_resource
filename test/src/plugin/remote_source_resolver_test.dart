@@ -44,19 +44,25 @@ void main() {
     );
 
     void githubRepo() {
-      http.onPath('/repos/octo/kit', (_, _) => json(<String, Object?>{
-        'id': 7,
-        'full_name': 'octo/kit',
-        'default_branch': 'main',
-        'clone_url': 'https://github.com/octo/kit.git',
-      }));
+      http.onPath(
+        '/repos/octo/kit',
+        (_, _) => json(<String, Object?>{
+          'id': 7,
+          'full_name': 'octo/kit',
+          'default_branch': 'main',
+          'clone_url': 'https://github.com/octo/kit.git',
+        }),
+      );
     }
 
     test('a branch selector pins the resolved commit', () async {
       githubRepo();
-      http.onPath('/repos/octo/kit/branches/main', (_, _) => json(<String, Object?>{
-        'commit': <String, Object?>{'sha': commitA},
-      }));
+      http.onPath(
+        '/repos/octo/kit/branches/main',
+        (_, _) => json(<String, Object?>{
+          'commit': <String, Object?>{'sha': commitA},
+        }),
+      );
 
       final resolved = await resolver.resolveRepository(
         githubComProfile,
@@ -77,9 +83,12 @@ void main() {
 
     test('sends the named bearer credential to the API origin', () async {
       githubRepo();
-      http.onPath('/repos/octo/kit/branches/main', (_, _) => json(<String, Object?>{
-        'commit': <String, Object?>{'sha': commitA},
-      }));
+      http.onPath(
+        '/repos/octo/kit/branches/main',
+        (_, _) => json(<String, Object?>{
+          'commit': <String, Object?>{'sha': commitA},
+        }),
+      );
       resolver = RemoteSourceResolver(
         http: http,
         environment: const <String, String>{'GH_TOKEN': 'secret-token'},
@@ -90,7 +99,10 @@ void main() {
         source(credentialVariable: 'GH_TOKEN'),
       );
 
-      expect(http.requests.first.headers['authorization'], 'Bearer secret-token');
+      expect(
+        http.requests.first.headers['authorization'],
+        'Bearer secret-token',
+      );
     });
 
     test('a named-but-missing credential variable is a refusal', () {
@@ -102,12 +114,18 @@ void main() {
 
     test('an annotated tag peels to its commit', () async {
       githubRepo();
-      http.onPath('/repos/octo/kit/git/ref/tags/v1.0', (_, _) => json(<String, Object?>{
-        'object': <String, Object?>{'sha': commitB, 'type': 'tag'},
-      }));
-      http.onPath('/repos/octo/kit/git/tags/$commitB', (_, _) => json(<String, Object?>{
-        'object': <String, Object?>{'sha': commitC, 'type': 'commit'},
-      }));
+      http.onPath(
+        '/repos/octo/kit/git/ref/tags/v1.0',
+        (_, _) => json(<String, Object?>{
+          'object': <String, Object?>{'sha': commitB, 'type': 'tag'},
+        }),
+      );
+      http.onPath(
+        '/repos/octo/kit/git/tags/$commitB',
+        (_, _) => json(<String, Object?>{
+          'object': <String, Object?>{'sha': commitC, 'type': 'commit'},
+        }),
+      );
 
       final resolved = await resolver.resolveRepository(
         githubComProfile,
@@ -120,9 +138,12 @@ void main() {
 
     test('a lightweight tag resolves directly', () async {
       githubRepo();
-      http.onPath('/repos/octo/kit/git/ref/tags/v1.0', (_, _) => json(<String, Object?>{
-        'object': <String, Object?>{'sha': commitC, 'type': 'commit'},
-      }));
+      http.onPath(
+        '/repos/octo/kit/git/ref/tags/v1.0',
+        (_, _) => json(<String, Object?>{
+          'object': <String, Object?>{'sha': commitC, 'type': 'commit'},
+        }),
+      );
 
       final resolved = await resolver.resolveRepository(
         githubComProfile,
@@ -135,9 +156,10 @@ void main() {
 
     test('a commit selector that resolves differently is refused', () async {
       githubRepo();
-      http.onPath('/repos/octo/kit/commits/$commitA', (_, _) => json(<String, Object?>{
-        'sha': commitB,
-      }));
+      http.onPath(
+        '/repos/octo/kit/commits/$commitA',
+        (_, _) => json(<String, Object?>{'sha': commitB}),
+      );
 
       expect(
         () => resolver.resolveRepository(
@@ -149,12 +171,15 @@ void main() {
     });
 
     test('a clone URL on an ineligible host is refused', () async {
-      http.onPath('/repos/octo/kit', (_, _) => json(<String, Object?>{
-        'id': 7,
-        'full_name': 'octo/kit',
-        'default_branch': 'main',
-        'clone_url': 'https://git.evil.example.com/octo/kit.git',
-      }));
+      http.onPath(
+        '/repos/octo/kit',
+        (_, _) => json(<String, Object?>{
+          'id': 7,
+          'full_name': 'octo/kit',
+          'default_branch': 'main',
+          'clone_url': 'https://git.evil.example.com/octo/kit.git',
+        }),
+      );
 
       expect(
         () => resolver.resolveRepository(githubComProfile, source()),
@@ -163,15 +188,21 @@ void main() {
     });
 
     test('clone URL credentials are stripped before pinning', () async {
-      http.onPath('/repos/octo/kit', (_, _) => json(<String, Object?>{
-        'id': 7,
-        'full_name': 'octo/kit',
-        'default_branch': 'main',
-        'clone_url': 'https://user:pass@github.com/octo/kit.git',
-      }));
-      http.onPath('/repos/octo/kit/branches/main', (_, _) => json(<String, Object?>{
-        'commit': <String, Object?>{'sha': commitA},
-      }));
+      http.onPath(
+        '/repos/octo/kit',
+        (_, _) => json(<String, Object?>{
+          'id': 7,
+          'full_name': 'octo/kit',
+          'default_branch': 'main',
+          'clone_url': 'https://user:pass@github.com/octo/kit.git',
+        }),
+      );
+      http.onPath(
+        '/repos/octo/kit/branches/main',
+        (_, _) => json(<String, Object?>{
+          'commit': <String, Object?>{'sha': commitA},
+        }),
+      );
 
       final resolved = await resolver.resolveRepository(
         githubComProfile,
@@ -183,7 +214,10 @@ void main() {
     });
 
     test('a non-2xx provider response is a refusal', () async {
-      http.onPath('/repos/octo/kit', (_, _) => json(<String, Object?>{}, status: 404));
+      http.onPath(
+        '/repos/octo/kit',
+        (_, _) => json(<String, Object?>{}, status: 404),
+      );
 
       expect(
         () => resolver.resolveRepository(githubComProfile, source()),
@@ -205,9 +239,12 @@ void main() {
         );
 
     void release(Map<String, Object?> asset) {
-      http.onPath('/repos/octo/kit/releases/tags/v2.0', (_, _) => json(<String, Object?>{
-        'assets': <Object?>[asset],
-      }));
+      http.onPath(
+        '/repos/octo/kit/releases/tags/v2.0',
+        (_, _) => json(<String, Object?>{
+          'assets': <Object?>[asset],
+        }),
+      );
     }
 
     Map<String, Object?> asset({Object? digest}) => <String, Object?>{
@@ -269,26 +306,34 @@ void main() {
 
   group('GitLab resolution', () {
     test('a package file resolves with documented digest evidence', () async {
-      http.onPath('/api/v4/projects/g%2Fp', (_, _) => json(<String, Object?>{
-        'id': 42,
-        'default_branch': 'main',
-        'http_url_to_repo': 'https://gitlab.com/g/p.git',
-      }));
-      http.onPath('/api/v4/projects/42/packages', (_, _) => json(<Object?>[
-        <String, Object?>{
-          'id': 9,
-          'name': 'kit',
-          'version': '1.0',
-          'package_type': 'generic',
-        },
-      ]));
-      http.onPath('/api/v4/projects/42/packages/9/package_files', (_, _) =>
-          json(<Object?>[
-            <String, Object?>{
-              'file_name': 'kit.zip',
-              'file_sha256': 'sha256:$digestHex',
-            },
-          ]));
+      http.onPath(
+        '/api/v4/projects/g%2Fp',
+        (_, _) => json(<String, Object?>{
+          'id': 42,
+          'default_branch': 'main',
+          'http_url_to_repo': 'https://gitlab.com/g/p.git',
+        }),
+      );
+      http.onPath(
+        '/api/v4/projects/42/packages',
+        (_, _) => json(<Object?>[
+          <String, Object?>{
+            'id': 9,
+            'name': 'kit',
+            'version': '1.0',
+            'package_type': 'generic',
+          },
+        ]),
+      );
+      http.onPath(
+        '/api/v4/projects/42/packages/9/package_files',
+        (_, _) => json(<Object?>[
+          <String, Object?>{
+            'file_name': 'kit.zip',
+            'file_sha256': 'sha256:$digestHex',
+          },
+        ]),
+      );
       resolver = RemoteSourceResolver(
         http: http,
         environment: const <String, String>{'GL_TOKEN': 'gl-secret'},
@@ -319,42 +364,55 @@ void main() {
       expect(http.requests.first.headers.containsKey('authorization'), isFalse);
     });
 
-    test('a package lookup failure degrades to operator-supplied digest', () async {
-      http.onPath('/api/v4/projects/g%2Fp', (_, _) => json(<String, Object?>{
-        'id': 42,
-        'default_branch': 'main',
-        'http_url_to_repo': 'https://gitlab.com/g/p.git',
-      }));
-      http.onPath('/api/v4/projects/42/packages', (_, _) =>
-          json(const <String, Object?>{}, status: 500));
+    test(
+      'a package lookup failure degrades to operator-supplied digest',
+      () async {
+        http.onPath(
+          '/api/v4/projects/g%2Fp',
+          (_, _) => json(<String, Object?>{
+            'id': 42,
+            'default_branch': 'main',
+            'http_url_to_repo': 'https://gitlab.com/g/p.git',
+          }),
+        );
+        http.onPath(
+          '/api/v4/projects/42/packages',
+          (_, _) => json(const <String, Object?>{}, status: 500),
+        );
 
-      final resolved = await resolver.resolveArtifact(
-        gitLabComProfile,
-        RemoteArtifactSource(
-          profile: gitLabComProfile,
-          repository: 'g/p',
-          artifact: const RemoteGitlabPackageFileSelector(
-            packageName: 'kit',
-            packageVersion: '1.0',
-            fileName: 'kit.zip',
+        final resolved = await resolver.resolveArtifact(
+          gitLabComProfile,
+          RemoteArtifactSource(
+            profile: gitLabComProfile,
+            repository: 'g/p',
+            artifact: const RemoteGitlabPackageFileSelector(
+              packageName: 'kit',
+              packageVersion: '1.0',
+              fileName: 'kit.zip',
+            ),
+            expectedSha256: digestHex,
           ),
-          expectedSha256: digestHex,
-        ),
-      );
+        );
 
-      expect(resolved.expectedSha256, digestHex);
-    });
+        expect(resolved.expectedSha256, digestHex);
+      },
+    );
 
     test('a repository branch selector pins the commit', () async {
-      http.onPath('/api/v4/projects/g%2Fp', (_, _) => json(<String, Object?>{
-        'id': 42,
-        'default_branch': 'main',
-        'http_url_to_repo': 'https://gitlab.com/g/p.git',
-      }));
-      http.onPath('/api/v4/projects/42/repository/branches/main', (_, _) =>
-          json(<String, Object?>{
-            'commit': <String, Object?>{'id': commitA},
-          }));
+      http.onPath(
+        '/api/v4/projects/g%2Fp',
+        (_, _) => json(<String, Object?>{
+          'id': 42,
+          'default_branch': 'main',
+          'http_url_to_repo': 'https://gitlab.com/g/p.git',
+        }),
+      );
+      http.onPath(
+        '/api/v4/projects/42/repository/branches/main',
+        (_, _) => json(<String, Object?>{
+          'commit': <String, Object?>{'id': commitA},
+        }),
+      );
 
       final resolved = await resolver.resolveRepository(
         gitLabComProfile,
@@ -373,19 +431,30 @@ void main() {
 
   group('Bitbucket resolution', () {
     test('a repository selector strips userinfo from the clone URL', () async {
-      http.onPath('/2.0/repositories/ws/slug', (_, _) => json(<String, Object?>{
-        'uuid': '{abc}',
-        'full_name': 'ws/slug',
-        'mainbranch': <String, Object?>{'name': 'main'},
-        'links': <String, Object?>{
-          'clone': <Object?>[
-            <String, Object?>{'name': 'https', 'href': 'https://user@bitbucket.org/ws/slug.git'},
-            <String, Object?>{'name': 'ssh', 'href': 'git@bitbucket.org:ws/slug.git'},
-          ],
-        },
-      }));
-      http.onPath('/2.0/repositories/ws/slug/commits/main', (_, _) =>
-          json(<String, Object?>{'hash': commitA}));
+      http.onPath(
+        '/2.0/repositories/ws/slug',
+        (_, _) => json(<String, Object?>{
+          'uuid': '{abc}',
+          'full_name': 'ws/slug',
+          'mainbranch': <String, Object?>{'name': 'main'},
+          'links': <String, Object?>{
+            'clone': <Object?>[
+              <String, Object?>{
+                'name': 'https',
+                'href': 'https://user@bitbucket.org/ws/slug.git',
+              },
+              <String, Object?>{
+                'name': 'ssh',
+                'href': 'git@bitbucket.org:ws/slug.git',
+              },
+            ],
+          },
+        }),
+      );
+      http.onPath(
+        '/2.0/repositories/ws/slug/commits/main',
+        (_, _) => json(<String, Object?>{'hash': commitA}),
+      );
 
       final resolved = await resolver.resolveRepository(
         bitbucketCloudProfile,
@@ -485,14 +554,23 @@ final class _FakeProviderHttp implements RemoteProviderHttpClient {
 
   final List<({Uri uri, Map<String, String> headers})> requests =
       <({Uri uri, Map<String, String> headers})>[];
+
   /// Routes are matched on the encoded request path exactly; `uri.path`
   /// preserves percent-encoding, so a GitLab project reference stays one
   /// wire segment (`g%2Fp`).
   final List<
-    ({String path, RemoteProviderHttpResponse Function(Uri, Map<String, String>) handler})
-  > routes = <
-    ({String path, RemoteProviderHttpResponse Function(Uri, Map<String, String>) handler})
-  >[];
+    ({
+      String path,
+      RemoteProviderHttpResponse Function(Uri, Map<String, String>) handler,
+    })
+  >
+  routes =
+      <
+        ({
+          String path,
+          RemoteProviderHttpResponse Function(Uri, Map<String, String>) handler,
+        })
+      >[];
 
   void onPath(
     String path,

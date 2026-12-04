@@ -99,8 +99,7 @@ final class AcquisitionProvenance {
       throw const FormatException('Invalid acquisition provenance.');
     }
     final downloadBytes = value['downloadBytes'];
-    if (downloadBytes != null &&
-        (downloadBytes is! int || downloadBytes < 0)) {
+    if (downloadBytes != null && (downloadBytes is! int || downloadBytes < 0)) {
       throw const FormatException('Invalid provenance downloadBytes.');
     }
     return AcquisitionProvenance(

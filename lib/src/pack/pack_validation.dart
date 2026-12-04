@@ -118,7 +118,10 @@ final class PackCatalogReader {
   final fslib.FileSystem fileSystem;
 
   /// Reads the publisher catalog of [workspace], or null when absent.
-  SourceCatalog? read(AcquisitionWorkspace workspace, {PackResourceType? type}) {
+  SourceCatalog? read(
+    AcquisitionWorkspace workspace, {
+    PackResourceType? type,
+  }) {
     final path = fileSystem.path.join(
       workspace.selectedRoot,
       packConfigurationFileName,
@@ -657,8 +660,7 @@ final class PackValidationInspector {
       }
       return resources
           .where(
-            (resource) =>
-                resource.name == null || only.contains(resource.name),
+            (resource) => resource.name == null || only.contains(resource.name),
           )
           .toList();
     }

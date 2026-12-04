@@ -94,7 +94,9 @@ void main() {
       final messages = warnings.map((warning) => warning.message).toList();
       expect(
         messages,
-        contains('--bump is inapplicable to this source track and was ignored.'),
+        contains(
+          '--bump is inapplicable to this source track and was ignored.',
+        ),
       );
       expect(
         messages,
@@ -128,7 +130,11 @@ void main() {
     test('is null outside update operations', () {
       expect(
         packPolicyChange(
-          request(operation: PackOperation.install, savePolicy: true, bump: 'minor'),
+          request(
+            operation: PackOperation.install,
+            savePolicy: true,
+            bump: 'minor',
+          ),
           pack(track: const ReleaseTrack(artifact: ReleaseArtifact.archive)),
         ),
         isNull,
@@ -160,7 +166,11 @@ void main() {
     test('is null for non-release tracks', () {
       expect(
         packPolicyChange(
-          request(operation: PackOperation.update, savePolicy: true, bump: 'minor'),
+          request(
+            operation: PackOperation.update,
+            savePolicy: true,
+            bump: 'minor',
+          ),
           pack(),
         ),
         isNull,
@@ -271,11 +281,7 @@ void main() {
     test('is a no-op without a policy change', () {
       final path = writeConfig();
       final before = fs.file(path).readAsStringSync();
-      savePackPolicy(
-        fileSystem: fs,
-        configPath: path,
-        packKey: 'owner/repo',
-      );
+      savePackPolicy(fileSystem: fs, configPath: path, packKey: 'owner/repo');
       expect(fs.file(path).readAsStringSync(), before);
     });
   });

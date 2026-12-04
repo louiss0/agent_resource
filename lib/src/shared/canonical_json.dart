@@ -9,8 +9,7 @@ Object? canonicalJsonValue(Object? value) {
     final keys = value.keys.toList()
       ..sort((left, right) => left.toString().compareTo(right.toString()));
     return <String, Object?>{
-      for (final key in keys)
-        key.toString(): canonicalJsonValue(value[key]),
+      for (final key in keys) key.toString(): canonicalJsonValue(value[key]),
     };
   }
   if (value is List) {

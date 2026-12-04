@@ -147,7 +147,11 @@ final class _Validation {
     }
 
     if (!manifest.containsKey('name')) {
-      scope.error('PLUGIN_NAME_MISSING', 'name', 'plugin.json must declare name.');
+      scope.error(
+        'PLUGIN_NAME_MISSING',
+        'name',
+        'plugin.json must declare name.',
+      );
     } else {
       final name = manifest['name'];
       if (name is String && isPortablePluginManifestName(name)) {
@@ -431,10 +435,16 @@ final class _Validation {
         scope.checkPluginPath('$field.cwd', cwd.substring(2));
       } else if (cwd == rootPlaceholder ||
           cwd.startsWith('$rootPlaceholder/')) {
-        scope.checkPluginPath('$field.cwd', cwd.substring(rootPlaceholder.length));
+        scope.checkPluginPath(
+          '$field.cwd',
+          cwd.substring(rootPlaceholder.length),
+        );
       } else if (cwd == dataPlaceholder ||
           cwd.startsWith('$dataPlaceholder/')) {
-        scope.checkPluginDataPath('$field.cwd', cwd.substring(dataPlaceholder.length));
+        scope.checkPluginDataPath(
+          '$field.cwd',
+          cwd.substring(dataPlaceholder.length),
+        );
       } else {
         invalid(
           'cwd',

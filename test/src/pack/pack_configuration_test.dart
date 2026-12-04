@@ -898,9 +898,7 @@ path = "prompts/ship.md"
           'schema_version = 1\n[[catalog.plugins]]\npath = "plugins/kit"\n',
         );
 
-        expect(error.issues.map((issue) => issue.keyPath), [
-          'catalog.plugins',
-        ]);
+        expect(error.issues.map((issue) => issue.keyPath), ['catalog.plugins']);
         expect(error.issues.single.message, 'unknown field');
       });
 

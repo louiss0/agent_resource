@@ -137,7 +137,8 @@ void main() {
 
   group(PackStateSerializer, () {
     test('records a snapshot for a copied skill at its live location', () {
-      final skill = fs.directory('/skills/reviewer')..createSync(recursive: true);
+      final skill = fs.directory('/skills/reviewer')
+        ..createSync(recursive: true);
       fs.file('/skills/reviewer/SKILL.md')
         ..createSync()
         ..writeAsStringSync('# reviewer');
@@ -165,7 +166,8 @@ void main() {
 
     test('returns the first ref when recording several snapshots', () {
       for (final name in ['alpha', 'beta']) {
-        final directory = fs.directory('/skills/$name')..createSync(recursive: true);
+        final directory = fs.directory('/skills/$name')
+          ..createSync(recursive: true);
         fs.file('${directory.path}/SKILL.md')
           ..createSync()
           ..writeAsStringSync('# $name');
@@ -244,7 +246,8 @@ void main() {
     });
 
     test('currentSnapshotRef returns the live snapshot ref only', () {
-      final skill = fs.directory('/skills/reviewer')..createSync(recursive: true);
+      final skill = fs.directory('/skills/reviewer')
+        ..createSync(recursive: true);
       fs.file('${skill.path}/SKILL.md')
         ..createSync()
         ..writeAsStringSync('# reviewer');

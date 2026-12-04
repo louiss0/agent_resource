@@ -146,7 +146,10 @@ bool _hasClaudeMarker(fslib.FileSystem fs, String path) {
       FileSystemEntityType.directory) {
     return true;
   }
-  return fs.typeSync(fs.path.join(claudeDir, 'plugin.json'), followLinks: false) !=
+  return fs.typeSync(
+        fs.path.join(claudeDir, 'plugin.json'),
+        followLinks: false,
+      ) !=
       FileSystemEntityType.notFound;
 }
 
@@ -155,8 +158,7 @@ bool _hasClaudeMarker(fslib.FileSystem fs, String path) {
 /// JSON object, or carries no string `$schema`.
 String? _rootManifestSchema(fslib.FileSystem fs, String path) {
   final manifest = fs.path.join(path, pluginMarkerFileName);
-  if (fs.typeSync(manifest, followLinks: false) !=
-      FileSystemEntityType.file) {
+  if (fs.typeSync(manifest, followLinks: false) != FileSystemEntityType.file) {
     return null;
   }
   final List<int> bytes;

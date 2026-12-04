@@ -156,8 +156,7 @@ final class PackActionCommand extends Command {
   static final _target = RepeatableStringOption(
     'target',
     regex: RegExp(r'^\s*\S[\s\S]*$'),
-    description:
-        'The consuming harness of the pack operation.',
+    description: 'The consuming harness of the pack operation.',
   );
   static final _harness = StringOption(
     'harness',
@@ -350,10 +349,7 @@ final class PackActionCommand extends Command {
         ? valueOf(_target) ?? const <String>[]
         : const <String>[];
     if (targets.length > 1) {
-      throw MambaException(
-        '--target accepts one harness.',
-        exitCode: 4,
-      );
+      throw MambaException('--target accepts one harness.', exitCode: 4);
     }
     final result = await _service.execute(
       PackLifecycleRequest(
@@ -386,8 +382,9 @@ final class PackActionCommand extends Command {
             : null,
         only: only,
         method: mutating ? valueOf(_method)?.wireName : null,
-        reviewedPlan:
-            _operation == PackOperation.migrate ? valueOf(_reviewedPlan) : null,
+        reviewedPlan: _operation == PackOperation.migrate
+            ? valueOf(_reviewedPlan)
+            : null,
         dropPromptTargets:
             _operation == PackOperation.migrate && valueOf(_dropPromptTargets),
         release: valueOf(_release),

@@ -58,10 +58,7 @@ final class HarnessPluginPackageValidator {
       throw MambaException('The plugin package root must not be blank.');
     }
     final (descriptor, mcpHarness) = switch (target) {
-      PluginTarget.claude => (
-        PluginTargetDescriptor.claude,
-        McpHarness.claude,
-      ),
+      PluginTarget.claude => (PluginTargetDescriptor.claude, McpHarness.claude),
       PluginTarget.antigravity => (
         PluginTargetDescriptor.antigravity,
         McpHarness.antigravity,
@@ -77,12 +74,8 @@ final class HarnessPluginPackageValidator {
 }
 
 final class _Validation {
-  _Validation(
-    this.fs,
-    String packageRoot,
-    this.descriptor,
-    this.mcpHarness,
-  ) : scope = PluginPackageValidation(fs, packageRoot);
+  _Validation(this.fs, String packageRoot, this.descriptor, this.mcpHarness)
+    : scope = PluginPackageValidation(fs, packageRoot);
 
   final fslib.FileSystem fs;
   final PluginTargetDescriptor descriptor;
@@ -181,8 +174,7 @@ final class _Validation {
             path:
                 '${descriptor.manifestPath}:'
                 '${ValidationDiagnostics.key(key)}',
-            detail:
-                'Harness-specific manifest field; content not assessed.',
+            detail: 'Harness-specific manifest field; content not assessed.',
           ),
         );
       } else {
@@ -273,7 +265,12 @@ final class _Validation {
   void _validateSkills() {
     skills.addAll(scope.inventorySkills());
     skills.sort((left, right) => left.name.compareTo(right.name));
-    appendSkillFrontmatterDiagnostics(fs, scope.root, skills, scope.diagnostics);
+    appendSkillFrontmatterDiagnostics(
+      fs,
+      scope.root,
+      skills,
+      scope.diagnostics,
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -345,8 +342,7 @@ final class _Validation {
   String get mcpFile => descriptor.mcpFileName;
 
   void _validateServer(String name, Object? server) {
-    final field =
-        '$mcpFile:mcpServers.${ValidationDiagnostics.key(name)}';
+    final field = '$mcpFile:mcpServers.${ValidationDiagnostics.key(name)}';
     if (server is! Map<String, Object?>) {
       scope.error(
         'PLUGIN_MCP_SERVER_INVALID',
@@ -409,8 +405,7 @@ final class _Validation {
         '$field.cwd',
         cwd.substring(rootPlaceholder.length),
       );
-    } else if (cwd == dataPlaceholder ||
-        cwd.startsWith('$dataPlaceholder/')) {
+    } else if (cwd == dataPlaceholder || cwd.startsWith('$dataPlaceholder/')) {
       scope.checkPluginDataPath(
         '$field.cwd',
         cwd.substring(dataPlaceholder.length),
@@ -437,8 +432,6 @@ final class _Validation {
         ),
       );
     }
-    notAssessed.sort(
-      (left, right) => left.path.compareTo(right.path),
-    );
+    notAssessed.sort((left, right) => left.path.compareTo(right.path));
   }
 }

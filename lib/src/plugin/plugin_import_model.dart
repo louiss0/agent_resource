@@ -392,9 +392,7 @@ final class PluginImportReport {
     required List<PluginImportComponentReport> components,
     List<String> unsupported = const <String>[],
   }) : sources = List<PluginImportSource>.unmodifiable(sources),
-       components = List<PluginImportComponentReport>.unmodifiable(
-         components,
-       ),
+       components = List<PluginImportComponentReport>.unmodifiable(components),
        unsupported = List<String>.unmodifiable(unsupported);
 
   /// The admitted sources, in admission order.

@@ -53,7 +53,10 @@ void main() {
       dryRun: dryRun,
     );
     context = LifecycleContext.resolve(options(), fileSystem: fs);
-    dryContext = LifecycleContext.resolve(options(dryRun: true), fileSystem: fs);
+    dryContext = LifecycleContext.resolve(
+      options(dryRun: true),
+      fileSystem: fs,
+    );
   });
 
   AcquisitionWorkspace makeWorkspace({
@@ -98,15 +101,21 @@ void main() {
   }
 
   void githubRepository({String commit = commitA}) {
-    http.onPath('/repos/octo/kit', (_, _) => _json(<String, Object?>{
-      'id': 7,
-      'full_name': 'octo/kit',
-      'default_branch': 'main',
-      'clone_url': 'https://github.com/octo/kit.git',
-    }));
-    http.onPath('/repos/octo/kit/branches/main', (_, _) => _json(<String, Object?>{
-      'commit': <String, Object?>{'sha': commit},
-    }));
+    http.onPath(
+      '/repos/octo/kit',
+      (_, _) => _json(<String, Object?>{
+        'id': 7,
+        'full_name': 'octo/kit',
+        'default_branch': 'main',
+        'clone_url': 'https://github.com/octo/kit.git',
+      }),
+    );
+    http.onPath(
+      '/repos/octo/kit/branches/main',
+      (_, _) => _json(<String, Object?>{
+        'commit': <String, Object?>{'sha': commit},
+      }),
+    );
   }
 
   group('repository review', () {
@@ -196,7 +205,10 @@ void main() {
 
     /// Registers the release route documenting [artifactDigest] and stages
     /// the artifact file the fake acquisition returns.
-    void stageArtifact({String? reportedDigest, String fileBytes = artifactBytes}) {
+    void stageArtifact({
+      String? reportedDigest,
+      String fileBytes = artifactBytes,
+    }) {
       fs.directory('/tmp/dl').createSync(recursive: true);
       final path = '/tmp/dl/kit.zip';
       fs.file(path).writeAsStringSync(fileBytes);
@@ -206,56 +218,63 @@ void main() {
         downloadDigest: reportedDigest,
         downloadBytes: utf8.encode(fileBytes).length,
       );
-      http.onPath('/repos/octo/kit/releases/tags/v2.0', (_, _) => _json(<String, Object?>{
-        'assets': <Object?>[
-          <String, Object?>{
-            'id': 11,
-            'name': 'kit.zip',
-            'size': utf8.encode(fileBytes).length,
-            'browser_download_url':
-                'https://github.com/octo/kit/releases/download/v2.0/kit.zip',
-            'digest': 'sha256:$artifactDigest',
-          },
-        ],
-      }));
+      http.onPath(
+        '/repos/octo/kit/releases/tags/v2.0',
+        (_, _) => _json(<String, Object?>{
+          'assets': <Object?>[
+            <String, Object?>{
+              'id': 11,
+              'name': 'kit.zip',
+              'size': utf8.encode(fileBytes).length,
+              'browser_download_url':
+                  'https://github.com/octo/kit/releases/download/v2.0/kit.zip',
+              'digest': 'sha256:$artifactDigest',
+            },
+          ],
+        }),
+      );
     }
 
     setUp(() {
-      artifactDigest = sha256
-          .convert(utf8.encode(artifactBytes))
-          .toString();
+      artifactDigest = sha256.convert(utf8.encode(artifactBytes)).toString();
     });
 
-    test('a digest-matching artifact publishes a single-file snapshot', () async {
-      stageArtifact(reportedDigest: 'sha256:$artifactDigest');
+    test(
+      'a digest-matching artifact publishes a single-file snapshot',
+      () async {
+        stageArtifact(reportedDigest: 'sha256:$artifactDigest');
 
-      final review = await service.review(context, artifactSource());
+        final review = await service.review(context, artifactSource());
 
-      expect(review.persisted, isTrue);
-      expect(review.content.files.keys, ['kit.zip']);
-      final request = acquisition.requests.single;
-      expect(request.archive, isTrue, reason: 'kit.zip is an archive hint');
-      expect(request.bearerToken, 'tok');
-      expect(
-        request.allowedRedirectHosts,
-        githubComProfile.deliveryHostSuffixes,
-      );
-    });
+        expect(review.persisted, isTrue);
+        expect(review.content.files.keys, ['kit.zip']);
+        final request = acquisition.requests.single;
+        expect(request.archive, isTrue, reason: 'kit.zip is an archive hint');
+        expect(request.bearerToken, 'tok');
+        expect(
+          request.allowedRedirectHosts,
+          githubComProfile.deliveryHostSuffixes,
+        );
+      },
+    );
 
-    test('staged bytes that differ from the bound digest are refused', () async {
-      // The acquisition reports the expected digest but the staged file
-      // holds different bytes: the manifest must never bind them.
-      stageArtifact(
-        reportedDigest: 'sha256:$artifactDigest',
-        fileBytes: 'tampered-bytes',
-      );
+    test(
+      'staged bytes that differ from the bound digest are refused',
+      () async {
+        // The acquisition reports the expected digest but the staged file
+        // holds different bytes: the manifest must never bind them.
+        stageArtifact(
+          reportedDigest: 'sha256:$artifactDigest',
+          fileBytes: 'tampered-bytes',
+        );
 
-      await expectLater(
-        service.review(context, artifactSource()),
-        throwsA(isA<MambaException>()),
-      );
-      expect(await snapshots.list(context), isEmpty);
-    });
+        await expectLater(
+          service.review(context, artifactSource()),
+          throwsA(isA<MambaException>()),
+        );
+        expect(await snapshots.list(context), isEmpty);
+      },
+    );
 
     test('a missing reported download digest is refused', () async {
       stageArtifact();
@@ -280,10 +299,17 @@ final class _FakeProviderHttp implements RemoteProviderHttpClient {
   final List<({Uri uri, Map<String, String> headers})> requests =
       <({Uri uri, Map<String, String> headers})>[];
   final List<
-    ({String path, RemoteProviderHttpResponse Function(Uri, Map<String, String>) handler})
-  > routes =
+    ({
+      String path,
+      RemoteProviderHttpResponse Function(Uri, Map<String, String>) handler,
+    })
+  >
+  routes =
       <
-        ({String path, RemoteProviderHttpResponse Function(Uri, Map<String, String>) handler})
+        ({
+          String path,
+          RemoteProviderHttpResponse Function(Uri, Map<String, String>) handler,
+        })
       >[];
 
   void onPath(

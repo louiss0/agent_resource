@@ -856,9 +856,8 @@ void main() {
       addTearDown(extracted.close);
       expect(extracted.provenance.kind, AcquisitionLocatorKind.archive);
       expect(
-        File(
-          p.join(extracted.selectedRoot, 'package', 'review.txt'),
-        ).readAsStringSync(),
+        File(p.join(extracted.selectedRoot, 'package', 'review.txt'))
+            .readAsStringSync(),
         'hinted',
       );
 

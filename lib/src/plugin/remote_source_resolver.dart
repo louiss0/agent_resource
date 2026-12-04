@@ -101,10 +101,7 @@ final class RemoteSourceResolver {
   Duration get _remaining {
     final remaining = _deadline - _clock.elapsed;
     if (remaining <= Duration.zero) {
-      throw MambaException(
-        'The remote review deadline elapsed.',
-        exitCode: 3,
-      );
+      throw MambaException('The remote review deadline elapsed.', exitCode: 3);
     }
     return remaining;
   }
@@ -200,9 +197,7 @@ final class RemoteSourceResolver {
     return switch (provider) {
       // GitLab personal access tokens authenticate through PRIVATE-TOKEN;
       // the other providers accept a Bearer token.
-      RemoteProvider.gitlab => <String, String>{
-        'private-token': credential,
-      },
+      RemoteProvider.gitlab => <String, String>{'private-token': credential},
       _ => <String, String>{'authorization': 'Bearer $credential'},
     };
   }
@@ -214,9 +209,7 @@ final class RemoteSourceResolver {
   }) {
     final base = profile.apiBase.path;
     final joined = segments.join('/');
-    final path = base.isEmpty || base == '/'
-        ? '/$joined'
-        : '$base/$joined';
+    final path = base.isEmpty || base == '/' ? '/$joined' : '$base/$joined';
     return Uri(
       scheme: 'https',
       host: profile.apiBase.host,
@@ -271,10 +264,8 @@ final class RemoteSourceResolver {
     return (json: json, headers: response.headers);
   }
 
-  Map<String, Object?> _apiObject(
-    _ApiResult result,
-    String label,
-  ) => _object(result.json, label);
+  Map<String, Object?> _apiObject(_ApiResult result, String label) =>
+      _object(result.json, label);
 
   // ---------------------------------------------------------------------
   // Shared validation and evidence helpers
@@ -432,10 +423,7 @@ final class RemoteSourceResolver {
     try {
       parsed = Uri.parse(raw);
     } on FormatException {
-      throw MambaException(
-        'The provider clone URL is not valid.',
-        exitCode: 3,
-      );
+      throw MambaException('The provider clone URL is not valid.', exitCode: 3);
     }
     return _requireDownloadUrl(
       profile,
@@ -521,10 +509,7 @@ final class RemoteSourceResolver {
   String _string(Map<String, Object?> map, String key, String label) {
     final value = map[key];
     if (value is! String || value.isEmpty) {
-      throw MambaException(
-        'The provider $label is missing $key.',
-        exitCode: 3,
-      );
+      throw MambaException('The provider $label is missing $key.', exitCode: 3);
     }
     return value;
   }
@@ -533,10 +518,7 @@ final class RemoteSourceResolver {
     final value = map[key];
     if (value == null) return null;
     if (value is! String) {
-      throw MambaException(
-        'The provider field $key is not text.',
-        exitCode: 3,
-      );
+      throw MambaException('The provider field $key is not text.', exitCode: 3);
     }
     return value;
   }
@@ -589,11 +571,11 @@ final class RemoteSourceResolver {
     final owner = parts[0];
     final name = parts[1];
     final credential = credentialFor(source);
-    final repoResult = await _apiGet(
-      profile,
-      ['repos', _enc(owner), _enc(name)],
-      credential: credential,
-    );
+    final repoResult = await _apiGet(profile, [
+      'repos',
+      _enc(owner),
+      _enc(name),
+    ], credential: credential);
     final repo = _apiObject(repoResult, 'repository');
     final defaultBranch = _string(repo, 'default_branch', 'repository');
     final cloneUrl = _requireCloneUrl(
@@ -648,11 +630,13 @@ final class RemoteSourceResolver {
     switch (selector) {
       case RemoteCommitSelector(:final commit):
         final sha = _requireCommitId(commit);
-        final result = await _apiGet(
-          profile,
-          ['repos', _enc(owner), _enc(name), 'commits', sha],
-          credential: credential,
-        );
+        final result = await _apiGet(profile, [
+          'repos',
+          _enc(owner),
+          _enc(name),
+          'commits',
+          sha,
+        ], credential: credential);
         final body = _apiObject(result, 'commit');
         final resolved = _string(body, 'sha', 'commit').toLowerCase();
         if (resolved != sha) {
@@ -664,11 +648,13 @@ final class RemoteSourceResolver {
         return (commit: resolved, branchName: null);
       case RemoteBranchSelector(:final branch):
         final ref = _requireGitRef(branch, 'branch');
-        final result = await _apiGet(
-          profile,
-          ['repos', _enc(owner), _enc(name), 'branches', _enc(ref)],
-          credential: credential,
-        );
+        final result = await _apiGet(profile, [
+          'repos',
+          _enc(owner),
+          _enc(name),
+          'branches',
+          _enc(ref),
+        ], credential: credential);
         final body = _apiObject(result, 'branch');
         final commit = _object(body['commit'], 'branch commit');
         return (
@@ -677,11 +663,15 @@ final class RemoteSourceResolver {
         );
       case RemoteTagSelector(:final tag):
         final ref = _requireGitRef(tag, 'tag');
-        final result = await _apiGet(
-          profile,
-          ['repos', _enc(owner), _enc(name), 'git', 'ref', 'tags', _enc(ref)],
-          credential: credential,
-        );
+        final result = await _apiGet(profile, [
+          'repos',
+          _enc(owner),
+          _enc(name),
+          'git',
+          'ref',
+          'tags',
+          _enc(ref),
+        ], credential: credential);
         final body = _apiObject(result, 'tag ref');
         final object = _object(body['object'], 'tag ref object');
         final objectSha = _string(object, 'sha', 'tag ref object');
@@ -695,11 +685,14 @@ final class RemoteSourceResolver {
             exitCode: 3,
           );
         }
-        final tagResult = await _apiGet(
-          profile,
-          ['repos', _enc(owner), _enc(name), 'git', 'tags', objectSha],
-          credential: credential,
-        );
+        final tagResult = await _apiGet(profile, [
+          'repos',
+          _enc(owner),
+          _enc(name),
+          'git',
+          'tags',
+          objectSha,
+        ], credential: credential);
         final tagBody = _apiObject(tagResult, 'tag object');
         final target = _object(tagBody['object'], 'tag target');
         final targetType = _string(target, 'type', 'tag target');
@@ -715,11 +708,13 @@ final class RemoteSourceResolver {
         );
       case RemoteDefaultBranchSelector():
         final ref = _requireGitRef(defaultBranch, 'default branch');
-        final result = await _apiGet(
-          profile,
-          ['repos', _enc(owner), _enc(name), 'branches', _enc(ref)],
-          credential: credential,
-        );
+        final result = await _apiGet(profile, [
+          'repos',
+          _enc(owner),
+          _enc(name),
+          'branches',
+          _enc(ref),
+        ], credential: credential);
         final body = _apiObject(result, 'branch');
         final commit = _object(body['commit'], 'branch commit');
         return (
@@ -741,18 +736,14 @@ final class RemoteSourceResolver {
     final releaseTag = _requireGitRef(selector.releaseTag, 'release tag');
     final assetName = _requireText(selector.assetName, 'asset name');
     final credential = credentialFor(source);
-    final result = await _apiGet(
-      profile,
-      [
-        'repos',
-        _enc(parts[0]),
-        _enc(parts[1]),
-        'releases',
-        'tags',
-        _enc(releaseTag),
-      ],
-      credential: credential,
-    );
+    final result = await _apiGet(profile, [
+      'repos',
+      _enc(parts[0]),
+      _enc(parts[1]),
+      'releases',
+      'tags',
+      _enc(releaseTag),
+    ], credential: credential);
     final release = _apiObject(result, 'release');
     final assets = _list(release['assets'], 'release assets');
     Map<String, Object?>? asset;
@@ -805,11 +796,10 @@ final class RemoteSourceResolver {
     String? credential,
   ) async {
     final path = _requireGitlabPath(repository);
-    final result = await _apiGet(
-      profile,
-      ['projects', _enc(path)],
-      credential: credential,
-    );
+    final result = await _apiGet(profile, [
+      'projects',
+      _enc(path),
+    ], credential: credential);
     final project = _apiObject(result, 'project');
     return _integer(project, 'id', 'project');
   }
@@ -820,11 +810,10 @@ final class RemoteSourceResolver {
   ) async {
     final credential = credentialFor(source);
     final path = _requireGitlabPath(source.repository);
-    final projectResult = await _apiGet(
-      profile,
-      ['projects', _enc(path)],
-      credential: credential,
-    );
+    final projectResult = await _apiGet(profile, [
+      'projects',
+      _enc(path),
+    ], credential: credential);
     final project = _apiObject(projectResult, 'project');
     final projectId = _integer(project, 'id', 'project');
     final defaultBranch = _string(project, 'default_branch', 'project');
@@ -874,11 +863,12 @@ final class RemoteSourceResolver {
     switch (selector) {
       case RemoteCommitSelector(:final commit):
         final sha = _requireCommitId(commit);
-        final result = await _apiGet(
-          profile,
-          [...base, 'repository', 'commits', sha],
-          credential: credential,
-        );
+        final result = await _apiGet(profile, [
+          ...base,
+          'repository',
+          'commits',
+          sha,
+        ], credential: credential);
         final body = _apiObject(result, 'commit');
         final resolved = _string(body, 'id', 'commit').toLowerCase();
         if (resolved != sha) {
@@ -890,11 +880,12 @@ final class RemoteSourceResolver {
         return (commit: resolved, branchName: null);
       case RemoteBranchSelector(:final branch):
         final ref = _requireGitRef(branch, 'branch');
-        final result = await _apiGet(
-          profile,
-          [...base, 'repository', 'branches', _enc(ref)],
-          credential: credential,
-        );
+        final result = await _apiGet(profile, [
+          ...base,
+          'repository',
+          'branches',
+          _enc(ref),
+        ], credential: credential);
         final body = _apiObject(result, 'branch');
         final commit = _object(body['commit'], 'branch commit');
         return (
@@ -903,11 +894,12 @@ final class RemoteSourceResolver {
         );
       case RemoteTagSelector(:final tag):
         final ref = _requireGitRef(tag, 'tag');
-        final result = await _apiGet(
-          profile,
-          [...base, 'repository', 'tags', _enc(ref)],
-          credential: credential,
-        );
+        final result = await _apiGet(profile, [
+          ...base,
+          'repository',
+          'tags',
+          _enc(ref),
+        ], credential: credential);
         final body = _apiObject(result, 'tag');
         final commit = _object(body['commit'], 'tag commit');
         return (
@@ -916,11 +908,12 @@ final class RemoteSourceResolver {
         );
       case RemoteDefaultBranchSelector():
         final ref = _requireGitRef(defaultBranch, 'default branch');
-        final result = await _apiGet(
-          profile,
-          [...base, 'repository', 'branches', _enc(ref)],
-          credential: credential,
-        );
+        final result = await _apiGet(profile, [
+          ...base,
+          'repository',
+          'branches',
+          _enc(ref),
+        ], credential: credential);
         final body = _apiObject(result, 'branch');
         final commit = _object(body['commit'], 'branch commit');
         return (
@@ -1097,10 +1090,7 @@ final class RemoteSourceResolver {
   /// Normalizes a release-link URL to an eligible Generic Package download
   /// coordinate on the same deployment, or null when the link does not name
   /// one.
-  Uri? _gitlabLinkDownloadUrl(
-    RemoteProviderProfile profile,
-    String raw,
-  ) {
+  Uri? _gitlabLinkDownloadUrl(RemoteProviderProfile profile, String raw) {
     Uri uri;
     try {
       uri = raw.startsWith('/')
@@ -1180,11 +1170,12 @@ final class RemoteSourceResolver {
       source.repository,
       credential,
     );
-    final result = await _apiGet(
-      profile,
-      ['projects', '$projectId', 'releases', _enc(releaseTag)],
-      credential: credential,
-    );
+    final result = await _apiGet(profile, [
+      'projects',
+      '$projectId',
+      'releases',
+      _enc(releaseTag),
+    ], credential: credential);
     final release = _apiObject(result, 'release');
     final assets = _object(release['assets'], 'release assets');
     final links = _list(assets['links'], 'release asset links');
@@ -1246,11 +1237,13 @@ final class RemoteSourceResolver {
   }
 
   /// The Generic Package coordinate encoded in a package download URL.
-  ({String projectRef, String packageName, String packageVersion, String fileName})?
-  _packageCoordinate(
-    RemoteProviderProfile profile,
-    Uri url,
-  ) {
+  ({
+    String projectRef,
+    String packageName,
+    String packageVersion,
+    String fileName,
+  })?
+  _packageCoordinate(RemoteProviderProfile profile, Uri url) {
     var path = url.path;
     final basePath = profile.apiBase.path;
     if (basePath.isNotEmpty &&
@@ -1305,17 +1298,20 @@ final class RemoteSourceResolver {
     final workspace = parts[0];
     final slug = parts[1];
     final credential = credentialFor(source);
-    final repoResult = await _apiGet(
-      profile,
-      ['repositories', _enc(workspace), _enc(slug)],
-      credential: credential,
-    );
+    final repoResult = await _apiGet(profile, [
+      'repositories',
+      _enc(workspace),
+      _enc(slug),
+    ], credential: credential);
     final repo = _apiObject(repoResult, 'repository');
     final mainbranch = _object(repo['mainbranch'], 'repository mainbranch');
     final defaultBranch = _string(mainbranch, 'name', 'mainbranch');
-    final cloneLinks = _list(repo['links'] is Map
-        ? _object(repo['links'], 'repository links')['clone']
-        : null, 'clone links');
+    final cloneLinks = _list(
+      repo['links'] is Map
+          ? _object(repo['links'], 'repository links')['clone']
+          : null,
+      'clone links',
+    );
     String? cloneUrl;
     for (final entry in cloneLinks) {
       final link = _object(entry, 'clone link');
@@ -1370,17 +1366,13 @@ final class RemoteSourceResolver {
     String? credential,
   ) async {
     Future<String> commitFor(String revision, String label) async {
-      final result = await _apiGet(
-        profile,
-        [
-          'repositories',
-          _enc(workspace),
-          _enc(slug),
-          'commits',
-          _enc(revision),
-        ],
-        credential: credential,
-      );
+      final result = await _apiGet(profile, [
+        'repositories',
+        _enc(workspace),
+        _enc(slug),
+        'commits',
+        _enc(revision),
+      ], credential: credential);
       final body = _apiObject(result, label);
       return _string(body, 'hash', label).toLowerCase();
     }

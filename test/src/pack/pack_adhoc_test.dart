@@ -14,11 +14,7 @@ void main() {
   group('classifyAdHocSource', () {
     test('classifies an existing directory as a local source', () {
       fs.directory('/repo').createSync();
-      final source = classifyAdHocSource(
-        'repo',
-        cwd: '/',
-        fileSystem: fs,
-      );
+      final source = classifyAdHocSource('repo', cwd: '/', fileSystem: fs);
       expect(source, isA<LocalPackSource>());
       expect((source! as LocalPackSource).path, '/repo');
     });
@@ -87,10 +83,7 @@ void main() {
     });
 
     test('returns null for unrecognized input', () {
-      expect(
-        classifyAdHocSource('???', cwd: '/', fileSystem: fs),
-        isNull,
-      );
+      expect(classifyAdHocSource('???', cwd: '/', fileSystem: fs), isNull);
     });
   });
 

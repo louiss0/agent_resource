@@ -189,40 +189,43 @@ void main() {
       expect(acquirer.lastRequest, isNull);
     });
 
-    test('refuses when downloaded bytes do not match the provider digest', () async {
-      final acquirer = _SpyAcquisition(fs, downloadDigest: 'deadbeef');
-      final resolver = _ArchiveResolver(
-        digest: 'sha256:0000',
-        attachment: true,
-      );
-      final coordinatorWithResolver = PackAcquisitionCoordinator(
-        fileSystem: fs,
-        acquirer: acquirer,
-        releases: resolver,
-        confirm: (_) async => true,
-        choose: (_, _) async => null,
-      );
-      await expectLater(
-        coordinatorWithResolver.acquire(
-          pack(
-            source: const GitHubPackSource(
-              host: 'github.com',
-              repository: 'owner/repo',
+    test(
+      'refuses when downloaded bytes do not match the provider digest',
+      () async {
+        final acquirer = _SpyAcquisition(fs, downloadDigest: 'deadbeef');
+        final resolver = _ArchiveResolver(
+          digest: 'sha256:0000',
+          attachment: true,
+        );
+        final coordinatorWithResolver = PackAcquisitionCoordinator(
+          fileSystem: fs,
+          acquirer: acquirer,
+          releases: resolver,
+          confirm: (_) async => true,
+          choose: (_, _) async => null,
+        );
+        await expectLater(
+          coordinatorWithResolver.acquire(
+            pack(
+              source: const GitHubPackSource(
+                host: 'github.com',
+                repository: 'owner/repo',
+              ),
+              track: const ReleaseTrack(artifact: ReleaseArtifact.archive),
             ),
-            track: const ReleaseTrack(artifact: ReleaseArtifact.archive),
+            configuration(),
+            request: request(release: 'v1.0.0'),
           ),
-          configuration(),
-          request: request(release: 'v1.0.0'),
-        ),
-        throwsA(
-          isA<MambaException>().having(
-            (error) => error.message,
-            'message',
-            contains('do not match the provider digest'),
+          throwsA(
+            isA<MambaException>().having(
+              (error) => error.message,
+              'message',
+              contains('do not match the provider digest'),
+            ),
           ),
-        ),
-      );
-    });
+        );
+      },
+    );
   });
 }
 

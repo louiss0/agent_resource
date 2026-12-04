@@ -20,7 +20,8 @@ void main() {
   });
 
   group('normalizeRemoteSha256', () {
-    const hex = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const hex =
+        'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
     test('accepts bare and prefixed forms', () {
       expect(normalizeRemoteSha256(hex), hex);
       expect(normalizeRemoteSha256('sha256:$hex'), hex);
@@ -29,9 +30,24 @@ void main() {
     test('rejects non-SHA-256 values', () {
       expect(normalizeRemoteSha256(''), isNull);
       expect(normalizeRemoteSha256('abc'), isNull);
-      expect(normalizeRemoteSha256('sha256:${'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}'), isNull);
-      expect(normalizeRemoteSha256('sha1:${'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}'), isNull);
-      expect(normalizeRemoteSha256('sha256:${'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}ff'), isNull);
+      expect(
+        normalizeRemoteSha256(
+          'sha256:${'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}',
+        ),
+        isNull,
+      );
+      expect(
+        normalizeRemoteSha256(
+          'sha1:${'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}',
+        ),
+        isNull,
+      );
+      expect(
+        normalizeRemoteSha256(
+          'sha256:${'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}ff',
+        ),
+        isNull,
+      );
       expect(normalizeRemoteSha256('not-a-digest'), isNull);
     });
   });
@@ -59,7 +75,10 @@ void main() {
         isTrue,
       );
       expect(githubComProfile.allowsDeliveryHost('evilgithub.com'), isFalse);
-      expect(githubComProfile.allowsDeliveryHost('github.com.evil.test'), isFalse);
+      expect(
+        githubComProfile.allowsDeliveryHost('github.com.evil.test'),
+        isFalse,
+      );
     });
 
     test('qualified refuses non-HTTPS origins and empty delivery hosts', () {
@@ -102,17 +121,17 @@ void main() {
   group('import source evidence', () {
     test('selectors produce stable evidence JSON', () {
       expect(
-        const RemoteCommitSelector('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa').toEvidenceJson(),
+        const RemoteCommitSelector('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
+            .toEvidenceJson(),
         {'kind': 'commit', 'value': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'},
       );
-      expect(
-        const RemoteTagSelector('v1.0').toEvidenceJson(),
-        {'kind': 'tag', 'value': 'v1.0'},
-      );
-      expect(
-        const RemoteDefaultBranchSelector().toEvidenceJson(),
-        {'kind': 'default-branch'},
-      );
+      expect(const RemoteTagSelector('v1.0').toEvidenceJson(), {
+        'kind': 'tag',
+        'value': 'v1.0',
+      });
+      expect(const RemoteDefaultBranchSelector().toEvidenceJson(), {
+        'kind': 'default-branch',
+      });
       expect(
         const RemoteGithubReleaseAssetSelector(
           releaseTag: 'v1',
@@ -170,15 +189,15 @@ void main() {
       expect(decoded.digest, doc.digest);
       expect(decoded.content.files.keys, ['SKILL.md']);
       expect(decoded.isEligibleAt(DateTime.utc(2025)), isTrue);
-      expect(
-        decoded.isEligibleAt(DateTime.utc(2025, 1, 3)),
-        isFalse,
-      );
+      expect(decoded.isEligibleAt(DateTime.utc(2025, 1, 3)), isFalse);
     });
 
     test('refuses a tampered digest', () {
       final encoded = document().encode();
-      final tampered = encoded.replaceFirst('"totalBytes":12', '"totalBytes":13');
+      final tampered = encoded.replaceFirst(
+        '"totalBytes":12',
+        '"totalBytes":13',
+      );
       expect(
         () => RemoteSnapshotDocument.decode(tampered),
         throwsA(isA<FormatException>()),
@@ -234,7 +253,10 @@ void main() {
     test('rejects malformed snapshot identifiers', () {
       expect(isRemoteSnapshotId(snapshotId), isTrue);
       expect(isRemoteSnapshotId('prs_short'), isFalse);
-      expect(isRemoteSnapshotId('drf_00000000000000000000000000000000'), isFalse);
+      expect(
+        isRemoteSnapshotId('drf_00000000000000000000000000000000'),
+        isFalse,
+      );
       expect(
         () => RemoteSnapshotDocument.decode(document(id: 'bad').encode()),
         throwsA(isA<FormatException>()),

@@ -502,10 +502,7 @@ void main() {
         'name': 'demo-plugin',
       });
       expect(
-        await diagnosticCodes(portable, const <String>[
-          '--target',
-          'portable',
-        ]),
+        await diagnosticCodes(portable, const <String>['--target', 'portable']),
         <Object?>['PLUGIN_SCHEMA_MISSING'],
       );
 
