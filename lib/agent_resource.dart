@@ -33,6 +33,8 @@ import 'src/services/skill_lifecycle_service.dart';
 import 'context.dart';
 import 'context_inject.dart';
 import 'context_read_commands.dart';
+import 'plugin.dart';
+import 'src/services/plugin_scaffold_service.dart';
 import 'src/services/context_injection_service.dart';
 import 'src/services/context_template_service.dart';
 import 'src/services/context_template_authoring_service.dart';
@@ -72,6 +74,7 @@ Executor createExecutor({
   ContextInjectionService? contextInjection,
   ContextInjectCommand? contextInject,
   ContextTemplateAuthoringService? contextAuthoring,
+  PluginScaffoldService? pluginScaffold,
   InstallationApprovalComponent? contextDeleteApproval,
   InstallationApprovalComponent? contextInjectApproval,
   ContextTemplateSelection? contextTemplateSelection,
@@ -180,6 +183,7 @@ registered surface of one group.''',
         templateSelection: contextTemplateSelection,
         hasTerminal: contextHasTerminal,
       ),
+      PluginCommand(scaffold: pluginScaffold, fileSystem: fileSystem),
     ],
   );
 }

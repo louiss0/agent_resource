@@ -1,0 +1,520 @@
+import 'package:agent_resource/agent_resource.dart';
+import 'package:agent_resource/src/services/plugin_scaffold_service.dart';
+import 'package:file/memory.dart';
+import 'package:mamba/executor.dart';
+import 'package:test/test.dart';
+
+void main() {
+  late MemoryFileSystem fs;
+  late List<String> questions;
+  late List<String> confirmations;
+  late List<String?> answers;
+  late List<bool> confirmAnswers;
+  late bool terminal;
+  late MambaExecutor<MambaExecutionResult> executor;
+
+  setUp(() {
+    fs = MemoryFileSystem(style: FileSystemStyle.posix);
+    fs.directory('/sandbox/project').createSync(recursive: true);
+    fs.currentDirectory = '/sandbox/project';
+    questions = <String>[];
+    confirmations = <String>[];
+    answers = <String?>[];
+    confirmAnswers = <bool>[];
+    terminal = true;
+    executor = createExecutor(
+      fileSystem: fs,
+      pluginScaffold: PluginScaffoldService(
+        fileSystem: fs,
+        terminal: () => terminal,
+        ask: (label) async {
+          questions.add(label);
+          return answers.isEmpty ? null : answers.removeAt(0);
+        },
+        confirm: (summary) async {
+          confirmations.add(summary);
+          return confirmAnswers.isEmpty ? false : confirmAnswers.removeAt(0);
+        },
+      ),
+    ).fake();
+  });
+
+  MambaSuccessResult expectSuccess(MambaExecutionResult result) {
+    expect(
+      result,
+      isA<MambaSuccessResult>().having(
+        (value) => value.exitCode,
+        'exit code',
+        0,
+      ),
+      reason: result is MambaFailureResult ? result.message : null,
+    );
+    return result as MambaSuccessResult;
+  }
+
+  MambaFailureResult expectFailure(
+    MambaExecutionResult result, {
+    int? exitCode,
+    String? message,
+  }) {
+    expect(result, isA<MambaFailureResult>());
+    final failure = result as MambaFailureResult;
+    if (exitCode != null) {
+      expect(failure.exitCode, exitCode, reason: failure.message);
+    } else {
+      expect(failure.exitCode, isNonZero);
+    }
+    if (message != null) {
+      expect(failure.message, contains(message));
+    }
+    return failure;
+  }
+
+  /// The stable plan identity reported by a successful text run.
+  String? planIdOf(String output) =>
+      RegExp(r'planId: (plugin-scaffold-[0-9a-f]{64})')
+          .firstMatch(output)
+          ?.group(1);
+
+  /// Every filesystem entity path under the sandbox, for write detection.
+  Map<String, String> snapshot() {
+    final result = <String, String>{};
+    for (final entity
+        in fs
+            .directory('/sandbox')
+            .listSync(recursive: true, followLinks: false)) {
+      result[entity.path] = fs.typeSync(entity.path).toString();
+    }
+    return result;
+  }
+
+  /// Answers the minimal fresh-authoring session: every optional section
+  /// declined.
+  void scriptMinimalSession() {
+    // Component decision plus every opt-in gate declined.
+    answers.addAll(<String?>['fresh']);
+    confirmAnswers.addAll(<bool>[false, false, false]);
+  }
+
+  group('plugin scaffold', () {
+    test('is registered under plugin and exposes the spec surface', () async {
+      final group = expectSuccess(await executor.execute(['plugin', '--help']));
+      expect(group.output, contains('scaffold'));
+
+      final help = expectSuccess(
+        await executor.execute(['plugin', 'scaffold', '--help']),
+      );
+      for (final token in [
+        '--target',
+        '--name',
+        '--parent',
+        '--plan-id',
+        '--format',
+        '--dry-run',
+        '--apply',
+        '--yes',
+        '--show-content',
+      ]) {
+        expect(help.output, contains(token), reason: token);
+      }
+    });
+
+    test('requires a usable terminal and writes nothing', () async {
+      terminal = false;
+      final before = snapshot();
+
+      final result = await executor.execute(['plugin', 'scaffold']);
+
+      expectFailure(result, exitCode: 4, message: 'terminal');
+      expect(questions, isEmpty);
+      expect(confirmations, isEmpty);
+      expect(snapshot(), equals(before));
+    });
+
+    test('asks the required questions in spec order', () async {
+      answers.addAll(<String?>['portable', 'demo-plugin', 'fresh']);
+      confirmAnswers.addAll(<bool>[true, false, false, false]);
+
+      final result = expectSuccess(
+        await executor.execute(['plugin', 'scaffold']),
+      );
+
+      expect(result.output, contains('plugin scaffold: planned'));
+      expect(result.output, contains('portable'));
+      expect(result.output, contains('/sandbox/project/demo-plugin'));
+      expect(planIdOf(result.output!), isNotNull);
+
+      // Required questions: target, manifest name, component decision.
+      // The parent directory is a confirmation offering the cwd default.
+      expect(questions, hasLength(3));
+      expect(questions[0], contains('portable'));
+      expect(questions[0], contains('claude'));
+      expect(questions[0], contains('antigravity'));
+      expect(questions[1], contains('name'));
+      expect(questions[2], contains('fresh'));
+      expect(questions[2], contains('imports'));
+      expect(questions[2], contains('both'));
+
+      expect(confirmations, hasLength(4));
+      expect(confirmations[0], contains('/sandbox/project'));
+      expect(confirmations[1], contains('Skill'));
+      expect(confirmations[2], contains('MCP'));
+      expect(confirmations[3], contains('metadata'));
+    });
+
+    test('pre-answer flags skip their questions only', () async {
+      answers.add('fresh');
+      confirmAnswers.addAll(<bool>[false, false, false]);
+
+      final result = expectSuccess(
+        await executor.execute([
+          'plugin',
+          'scaffold',
+          '--target',
+          'portable',
+          '--name',
+          'demo-plugin',
+          '--parent',
+          '/sandbox/project',
+        ]),
+      );
+
+      expect(result.output, contains('planned'));
+      // Only the component decision remains a free-text question.
+      expect(questions, hasLength(1));
+      expect(questions.single, contains('fresh'));
+      // The parent confirmation is skipped by --parent as well.
+      expect(confirmations, hasLength(3));
+      expect(
+        confirmations.every((label) => !label.contains('/sandbox/project')),
+        isTrue,
+      );
+    });
+
+    test(
+      'rejects an invalid pre-answer name against the target rule',
+      () async {
+        // "demo.plugin" is valid portable but not antigravity kebab-case.
+        final result = await executor.execute([
+          'plugin',
+          'scaffold',
+          '--target',
+          'antigravity',
+          '--name',
+          'demo.plugin',
+        ]);
+
+        final failure = expectFailure(result, exitCode: 2);
+        expect(failure.message, contains('kebab-case'));
+        expect(questions, isEmpty);
+        expect(confirmations, isEmpty);
+      },
+    );
+
+    test('rejects a typed name invalid for the selected target', () async {
+      answers.addAll(<String?>['antigravity', 'demo.plugin']);
+
+      final result = await executor.execute(['plugin', 'scaffold']);
+
+      final failure = expectFailure(result, exitCode: 2);
+      expect(failure.message, contains('kebab-case'));
+      expect(questions, hasLength(2));
+    });
+
+    test('a blank answer cancels with status 7 at the first prompt', () async {
+      answers.add(null);
+
+      final result = await executor.execute(['plugin', 'scaffold']);
+
+      expectFailure(result, exitCode: 7);
+      expect(questions, hasLength(1));
+    });
+
+    test('a blank answer cancels with status 7 mid-flow', () async {
+      answers.addAll(<String?>['portable', 'demo-plugin']);
+      confirmAnswers.add(true); // accept the cwd parent default
+      // The component-decision question then receives no answer.
+
+      final result = await executor.execute(['plugin', 'scaffold']);
+
+      expectFailure(result, exitCode: 7);
+      expect(questions, hasLength(3));
+      expect(confirmations, hasLength(1));
+    });
+
+    test('--dry-run prints the plan and reports no writes', () async {
+      scriptMinimalSession();
+      final before = snapshot();
+
+      final result = expectSuccess(
+        await executor.execute([
+          'plugin',
+          'scaffold',
+          '--target',
+          'portable',
+          '--name',
+          'demo-plugin',
+          '--parent',
+          '/sandbox/project',
+          '--dry-run',
+        ]),
+      );
+
+      expect(result.output, contains('plugin scaffold: planned'));
+      expect(result.output, contains('dryRun: true'));
+      expect(planIdOf(result.output!), isNotNull);
+      expect(result.output, contains('plugin.json'));
+      expect(result.output, contains('sha256'));
+      // Planning writes nothing: the destination is never created.
+      expect(snapshot(), equals(before));
+      expect(
+        fs.directory('/sandbox/project/demo-plugin').existsSync(),
+        isFalse,
+      );
+    });
+
+    test('plan identity is stable across identical runs', () async {
+      List<String> args() => [
+        'plugin',
+        'scaffold',
+        '--target',
+        'portable',
+        '--name',
+        'demo-plugin',
+        '--parent',
+        '/sandbox/project',
+      ];
+
+      Future<String> run() async {
+        scriptMinimalSession();
+        final result = expectSuccess(await executor.execute(args()));
+        return planIdOf(result.output!)!;
+      }
+
+      final first = await run();
+      final second = await run();
+      expect(second, equals(first));
+
+      // A different authored name is a different plan.
+      answers.add('fresh');
+      confirmAnswers.addAll(<bool>[false, false, false]);
+      final renamed = expectSuccess(
+        await executor.execute([...args(), '--name', 'other-plugin']),
+      );
+      expect(planIdOf(renamed.output!), isNot(equals(first)));
+    });
+
+    test('--show-content includes the proposed manifest bytes', () async {
+      scriptMinimalSession();
+
+      final result = expectSuccess(
+        await executor.execute([
+          'plugin',
+          'scaffold',
+          '--target',
+          'portable',
+          '--name',
+          'demo-plugin',
+          '--parent',
+          '/sandbox/project',
+          '--show-content',
+        ]),
+      );
+
+      expect(
+        result.output,
+        contains('https://agent-plugins.org/schemas/1.0.0/plugin.schema.json'),
+      );
+      expect(result.output, contains('"name": "demo-plugin"'));
+    });
+
+    test('conflicting and unpaired flags are refused', () async {
+      // --apply and --dry-run cannot be supplied together.
+      expectFailure(
+        await executor.execute([
+          'plugin',
+          'scaffold',
+          '--apply',
+          '--dry-run',
+          '--plan-id',
+          'plugin-scaffold-abc',
+        ]),
+        message: 'conflicts',
+      );
+
+      // --apply and --plan-id are a pair: either alone is a usage error.
+      expectFailure(
+        await executor.execute(['plugin', 'scaffold', '--apply']),
+        exitCode: 4,
+      );
+      expectFailure(
+        await executor.execute([
+          'plugin',
+          'scaffold',
+          '--plan-id',
+          'plugin-scaffold-abc',
+        ]),
+        exitCode: 4,
+      );
+
+      // A paired apply is refused until publication lands.
+      expectFailure(
+        await executor.execute([
+          'plugin',
+          'scaffold',
+          '--apply',
+          '--plan-id',
+          'plugin-scaffold-abc',
+        ]),
+        exitCode: 4,
+        message: 'not yet available',
+      );
+    });
+
+    test('--format json conflicts with the interactive flow', () async {
+      expectFailure(
+        await executor.execute(['plugin', 'scaffold', '--format', 'json']),
+        exitCode: 4,
+        message: 'json',
+      );
+      expect(questions, isEmpty);
+    });
+
+    test('--yes never answers a content question', () async {
+      // No scripted answers: --yes must not satisfy the component decision.
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        '--target',
+        'portable',
+        '--name',
+        'demo-plugin',
+        '--parent',
+        '/sandbox/project',
+        '--yes',
+      ]);
+
+      expectFailure(result, exitCode: 7);
+      expect(questions, isNotEmpty);
+    });
+
+    test('planning writes nothing anywhere', () async {
+      scriptMinimalSession();
+      final before = snapshot();
+
+      expectSuccess(
+        await executor.execute([
+          'plugin',
+          'scaffold',
+          '--target',
+          'portable',
+          '--name',
+          'demo-plugin',
+          '--parent',
+          '/sandbox/project',
+        ]),
+      );
+
+      expect(snapshot(), equals(before));
+    });
+
+    test('collects a fresh Skill, an MCP server and metadata', () async {
+      answers.addAll(<String?>[
+        'antigravity',
+        'demo-plugin',
+        'fresh',
+        // Skill name, SKILL.md, extra file path, extra file content.
+        'reviewer',
+        '# Reviewer skill',
+        'references/api.md',
+        '# API',
+        // MCP server name, transport, command, args.
+        'local-tools',
+        'stdio',
+        'node',
+        'server.js, --verbose',
+        // env name, env value.
+        'API_TOKEN',
+        's3cr3t-value',
+        // version, description, author name, author email, keywords.
+        '1.0.0',
+        'A demo plugin.',
+        'Ada Lovelace',
+        'ada@example.com',
+        'demo, tools',
+      ]);
+      confirmAnswers.addAll(<bool>[
+        true, // use the cwd parent default
+        true, // add a Skill
+        true, // add a file to the Skill
+        false, // no more files
+        false, // no more Skills
+        true, // add an MCP server
+        true, // add arguments
+        true, // set environment variables
+        false, // no more env vars
+        false, // no working directory
+        false, // no more MCP servers
+        true, // add optional metadata
+        true, // set version
+        true, // set description
+        true, // set author
+        true, // set author email
+        false, // no author URL
+        false, // no homepage
+        false, // no repository
+        false, // no license
+        true, // set keywords
+      ]);
+
+      final result = expectSuccess(
+        await executor.execute(['plugin', 'scaffold', '--show-content']),
+      );
+
+      expect(result.output, contains('plugin scaffold: planned'));
+      expect(result.output, contains('antigravity'));
+      expect(result.output, contains('mcp_config.json'));
+      expect(result.output, contains('skills/reviewer/SKILL.md'));
+      expect(result.output, contains('skills/reviewer/references/api.md'));
+      // The emitted manifest carries the authored metadata.
+      expect(result.output, contains('"version": "1.0.0"'));
+      expect(result.output, contains('"name": "demo-plugin"'));
+      // Environment values are never disclosed, even with --show-content.
+      expect(result.output, isNot(contains('s3cr3t-value')));
+      expect(result.output, contains('redacted'));
+    });
+
+    test('imports and both are refused as deferred capabilities', () async {
+      for (final decision in ['imports', 'both']) {
+        questions.clear();
+        confirmations.clear();
+        answers.addAll(<String?>['portable', 'demo-plugin', decision]);
+        confirmAnswers.add(true); // accept the cwd parent default
+
+        final result = await executor.execute(['plugin', 'scaffold']);
+
+        expectFailure(result, exitCode: 4, message: 'not yet available');
+      }
+    });
+
+    test('unsupported settings are explained as deferred', () async {
+      scriptMinimalSession();
+
+      final result = expectSuccess(
+        await executor.execute([
+          'plugin',
+          'scaffold',
+          '--target',
+          'portable',
+          '--name',
+          'demo-plugin',
+          '--parent',
+          '/sandbox/project',
+        ]),
+      );
+
+      expect(result.output, contains('deferred'));
+      expect(result.output, contains('hooks'));
+    });
+  });
+}
