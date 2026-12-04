@@ -209,6 +209,31 @@ void main() {
       expect(children('/sandbox/project'), <String>['demo-plugin']);
     });
 
+    test('refuses an existing empty directory destination', () async {
+      // Occupancy is any existing entity: an empty directory is not an
+      // absent destination and is never merged into or replaced.
+      fs.directory('/sandbox/project/demo-plugin').createSync();
+
+      await expectLater(
+        service.publish(request()),
+        throwsA(
+          isA<MambaException>()
+              .having((e) => e.exitCode, 'exit code', 4)
+              .having((e) => e.message, 'message', contains('occupied')),
+        ),
+      );
+      expect(
+        fs.typeSync('/sandbox/project/demo-plugin', followLinks: false),
+        FileSystemEntityType.directory,
+      );
+      expect(
+        fs.directory('/sandbox/project/demo-plugin').listSync(),
+        isEmpty,
+      );
+      expect(move.calls, 0);
+      expect(children('/sandbox/project'), <String>['demo-plugin']);
+    });
+
     test('refuses an occupied file destination and leaves it intact', () async {
       fs
           .file('/sandbox/project/demo-plugin')

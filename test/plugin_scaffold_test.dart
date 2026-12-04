@@ -1,7 +1,9 @@
 import 'package:agent_resource/agent_resource.dart';
 import 'package:agent_resource/src/lifecycle/management_documents.dart';
 import 'package:agent_resource/src/plugin/plugin_publication_service.dart';
+import 'package:agent_resource/src/plugin/plugin_target.dart';
 import 'package:agent_resource/src/services/plugin_scaffold_service.dart';
+import 'package:file/file.dart' show FileSystemEntityType;
 import 'package:file/memory.dart';
 import 'package:mamba/executor.dart';
 import 'package:test/test.dart';
@@ -141,6 +143,37 @@ void main() {
       expect(questions, isEmpty);
       expect(confirmations, isEmpty);
       expect(snapshot(), equals(before));
+    });
+
+    test('rejects positional and request-file style input at parse time',
+        () async {
+      // There is no request-file input and no positional contract: a
+      // request document path is an unexpected argument, never a plan.
+      for (final args in <List<String>>[
+        const <String>['request.json'],
+        const <String>['/tmp/plugin-request.json'],
+        const <String>['--request', 'request.json'],
+      ]) {
+        final result = await executor.execute([
+          'plugin',
+          'scaffold',
+          ...args,
+        ]);
+
+        expect(
+          result,
+          isA<MambaFailureResult>()
+              .having(
+                (value) => value.error.phase,
+                'phase',
+                MambaExecutionPhase.parse,
+              )
+              .having((value) => value.output, 'output', isNull),
+          reason: args.join(' '),
+        );
+      }
+      expect(questions, isEmpty);
+      expect(confirmations, isEmpty);
     });
 
     test('asks the required questions in spec order', () async {
@@ -493,6 +526,86 @@ void main() {
         fs.file('/sandbox/project/demo-plugin/plugin.json').existsSync(),
         isTrue,
       );
+    });
+
+    test('publishes the exact minimal tree for every target', () async {
+      // Golden-tree evidence at the CLI surface: a name-only scaffold
+      // publishes exactly one manifest file per target — the canonical
+      // schema, the kebab name, and nothing else.
+      const expected = <PluginTarget, ({String manifest, String body})>{
+        PluginTarget.portable: (
+          manifest: 'plugin.json',
+          body:
+              '{\n'
+              '  "\$schema": "https://agent-plugins.org/schemas/1.0.0/'
+              'plugin.schema.json",\n'
+              '  "name": "demo-plugin"\n'
+              '}\n',
+        ),
+        PluginTarget.claude: (
+          manifest: '.claude-plugin/plugin.json',
+          body:
+              '{\n'
+              '  "\$schema": "https://json.schemastore.org/'
+              'claude-code-plugin-manifest.json",\n'
+              '  "name": "demo-plugin"\n'
+              '}\n',
+        ),
+        PluginTarget.antigravity: (
+          manifest: 'plugin.json',
+          body:
+              '{\n'
+              '  "\$schema": "https://antigravity.google/schemas/v1/'
+              'plugin.json",\n'
+              '  "name": "demo-plugin"\n'
+              '}\n',
+        ),
+      };
+      for (final target in PluginTarget.values) {
+        final parent = '/sandbox/project/pkg-${target.name}';
+        fs.directory(parent).createSync(recursive: true);
+        questions.clear();
+        confirmations.clear();
+        answers.clear();
+        confirmAnswers.clear();
+        scriptMinimalSession(publish: true);
+
+        final result = expectSuccess(
+          await executor.execute([
+            'plugin',
+            'scaffold',
+            '--target',
+            target.name,
+            '--name',
+            'demo-plugin',
+            '--parent',
+            parent,
+          ]),
+        );
+
+        expect(
+          result.output,
+          contains('plugin scaffold: published'),
+          reason: target.name,
+        );
+        final root = '$parent/demo-plugin';
+        final files = <String>[
+          for (final entity in fs
+              .directory(root)
+              .listSync(recursive: true, followLinks: false))
+            if (fs.typeSync(entity.path, followLinks: false) ==
+                FileSystemEntityType.file)
+              fs.path.relative(entity.path, from: root),
+        ]..sort();
+        expect(files, <String>[expected[target]!.manifest], reason: target.name);
+        expect(
+          fs
+              .file('$root/${expected[target]!.manifest}')
+              .readAsStringSync(),
+          expected[target]!.body,
+          reason: target.name,
+        );
+      }
     });
 
     test('--yes on a plan run confirms publication and publishes', () async {

@@ -476,36 +476,56 @@ void main() {
     }
 
     test('corrupted golden variants produce their diagnostic codes', () async {
+      // Each corrupted variant is run with --format json so the exact,
+      // ordered diagnostic code list is asserted — not just presence.
+      Future<List<Object?>> diagnosticCodes(
+        String root,
+        List<String> args,
+      ) async {
+        final failure = expectFailure(
+          await run([root, '--format', 'json', ...args]),
+          exitCode: 2,
+        );
+        final envelope = jsonDecode(failure.message) as Map<String, Object?>;
+        expect(envelope['outcome'], 'invalid');
+        final data = envelope['data']! as Map<String, Object?>;
+        expect(data['valid'], isFalse);
+        return (data['diagnostics']! as List)
+            .map((d) => (d as Map<String, Object?>)['code'])
+            .toList();
+      }
+
       // A manifest without $schema is undetectable, so the explicit
       // --target is what reaches the validator verdict.
       final portable = _emitPackage(fs, target: PluginTarget.portable);
       _writeJson(fs, '$portable/plugin.json', <String, Object?>{
         'name': 'demo-plugin',
       });
-      final portableFailure = expectFailure(
-        await run([portable, '--target', 'portable']),
-        exitCode: 2,
+      expect(
+        await diagnosticCodes(portable, const <String>[
+          '--target',
+          'portable',
+        ]),
+        <Object?>['PLUGIN_SCHEMA_MISSING'],
       );
-      expect(portableFailure.message, contains('PLUGIN_SCHEMA_MISSING'));
 
       final claude = _emitPackage(fs, target: PluginTarget.claude);
       _writeJson(fs, '$claude/.claude-plugin/plugin.json', <String, Object?>{
         r'$schema': _claudeSchema,
         'name': 'Not_Kebab',
       });
-      final claudeFailure = expectFailure(await run([claude]), exitCode: 2);
-      expect(claudeFailure.message, contains('PLUGIN_NAME_INVALID'));
+      expect(await diagnosticCodes(claude, const <String>[]), <Object?>[
+        'PLUGIN_NAME_INVALID',
+      ]);
 
       final antigravity = _emitPackage(fs, target: PluginTarget.antigravity);
       _writeJson(fs, '$antigravity/plugin.json', <String, Object?>{
         r'$schema': _antigravitySchema,
         'name': 'demo.plugin',
       });
-      final antigravityFailure = expectFailure(
-        await run([antigravity]),
-        exitCode: 2,
-      );
-      expect(antigravityFailure.message, contains('PLUGIN_NAME_INVALID'));
+      expect(await diagnosticCodes(antigravity, const <String>[]), <Object?>[
+        'PLUGIN_NAME_INVALID',
+      ]);
     });
   });
 

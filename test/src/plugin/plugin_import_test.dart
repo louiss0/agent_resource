@@ -78,6 +78,9 @@ void main() {
     fs
         .file('/sandbox/imports/reviewer/notes.md')
         .writeAsStringSync('# Notes\n');
+    fs
+        .file('/sandbox/imports/reviewer/draft.md')
+        .writeAsStringSync('# Draft\n');
     // Component decision, source kind, source path, selection identity.
     answers.addAll(<String?>[
       'imports',
@@ -88,6 +91,7 @@ void main() {
     confirmAnswers.addAll(<bool>[
       true, // add a local import source
       true, // import Skills from the source
+      false, // refuse the additional draft.md path
       true, // include the additional notes.md path
       false, // no more sources
       false, // no optional metadata
@@ -118,11 +122,41 @@ void main() {
     expect(
       fields.any(
         (field) =>
+            field['sourcePath'] == 'draft.md' &&
+            field['decision'] == 'operator:refuse:draft.md',
+      ),
+      isTrue,
+    );
+    expect(
+      fields.any(
+        (field) =>
             field['sourcePath'] == 'references/api.md' &&
             field['decision'] == 'portable-tree',
       ),
       isTrue,
     );
+    // The merged tree is exact: the preserved portable tree and the
+    // approved additional path appear byte-for-byte; the refused path
+    // appears nowhere.
+    final files = <String, List<int>>{
+      for (final file in outcome.plan.package.files) file.path: file.bytes,
+    };
+    expect(files.keys.toList()..sort(), <String>[
+      'plugin.json',
+      'skills/reviewer/SKILL.md',
+      'skills/reviewer/notes.md',
+      'skills/reviewer/references/api.md',
+    ]);
+    expect(
+      utf8.decode(files['skills/reviewer/SKILL.md']!),
+      '---\nname: reviewer\ndescription: The reviewer skill.\n---\n',
+    );
+    expect(utf8.decode(files['skills/reviewer/notes.md']!), '# Notes\n');
+    expect(
+      utf8.decode(files['skills/reviewer/references/api.md']!),
+      '# API\n',
+    );
+    expect(files.containsKey('skills/reviewer/draft.md'), isFalse);
     final paths = outcome.plan.files.map((file) => file.path).toList();
     expect(
       paths,
@@ -158,6 +192,21 @@ void main() {
 
     final outcome = await service.scaffold(request());
 
+    // The preserved tree is exact: only the portable files survive, each
+    // byte-identical to the source.
+    final files = <String, List<int>>{
+      for (final file in outcome.plan.package.files) file.path: file.bytes,
+    };
+    expect(files.keys.toList()..sort(), <String>[
+      'plugin.json',
+      'skills/reviewer/SKILL.md',
+      'skills/reviewer/references/api.md',
+    ]);
+    expect(
+      utf8.decode(files['skills/reviewer/SKILL.md']!),
+      '---\nname: reviewer\ndescription: The reviewer skill.\n---\n',
+    );
+    expect(utf8.decode(files['skills/reviewer/references/api.md']!), '# API\n');
     final paths = outcome.plan.files.map((file) => file.path).toList();
     expect(paths, contains('skills/reviewer/SKILL.md'));
     expect(paths, isNot(contains('skills/reviewer/notes.md')));

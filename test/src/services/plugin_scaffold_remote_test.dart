@@ -696,6 +696,31 @@ void main() {
         final outcome = await service.scaffold(request());
 
         expect(outcome.outcome, 'planned');
+        // The merged tree is exact: one plugin.json plus each selected
+        // Skill's preserved files, byte-identical to their sources, with
+        // no duplication across the two sources.
+        final files = <String, List<int>>{
+          for (final file in outcome.plan.package.files)
+            file.path: file.bytes,
+        };
+        expect(files.keys.toList()..sort(), <String>[
+          'plugin.json',
+          'skills/alpha/SKILL.md',
+          'skills/reviewer/SKILL.md',
+          'skills/reviewer/references/api.md',
+        ]);
+        expect(
+          utf8.decode(files['skills/alpha/SKILL.md']!),
+          '---\nname: alpha\ndescription: The alpha skill.\n---\n',
+        );
+        expect(
+          utf8.decode(files['skills/reviewer/SKILL.md']!),
+          '---\nname: reviewer\ndescription: The reviewer skill.\n---\n',
+        );
+        expect(
+          utf8.decode(files['skills/reviewer/references/api.md']!),
+          '# API\n',
+        );
         final paths = outcome.plan.files.map((file) => file.path).toList();
         expect(paths, contains('skills/alpha/SKILL.md'));
         expect(paths, contains('skills/reviewer/SKILL.md'));
@@ -752,6 +777,47 @@ void main() {
         await expectLater(
           service.scaffold(request()),
           throwsA(isA<MambaException>()),
+        );
+      },
+    );
+
+    test(
+      'refuses an unsafe MCP path inside a remote source',
+      () async {
+        githubRepository();
+        acquisition.next = repositoryWorkspace(
+          root: '/tmp/acq-unsafe-mcp',
+          resolvedCommit: commitA,
+        );
+        answers.addAll(<String?>[
+          'imports',
+          'repository',
+          'github-com',
+          'octo/kit',
+          'branch',
+          'main',
+          'skill:src1:reviewer',
+          '../escape',
+        ]);
+        confirmAnswers.addAll(<bool>[
+          true, // add an import source
+          false, // no credential variable
+          true, // authorize acquisition
+          true, // import Skills
+          true, // yes, import an MCP file from the remote source
+        ]);
+
+        await expectLater(
+          service.scaffold(request()),
+          throwsA(
+            isA<MambaException>()
+                .having((error) => error.exitCode, 'exit code', 2)
+                .having(
+                  (error) => error.message,
+                  'message',
+                  contains('not a safe path inside the remote source'),
+                ),
+          ),
         );
       },
     );
