@@ -28,6 +28,7 @@ import 'src/services/mcp_validation_service.dart';
 import 'src/services/pack_lifecycle_service.dart';
 import 'src/services/parent_config_service.dart';
 import 'src/services/prompt_read_service.dart';
+import 'src/crt_help_formatter.dart';
 import 'src/services/skill_lifecycle_service.dart';
 
 import 'context.dart';
@@ -79,6 +80,7 @@ Executor createExecutor({
   InstallationApprovalComponent? contextInjectApproval,
   ContextTemplateSelection? contextTemplateSelection,
   bool Function()? contextHasTerminal,
+  HelpPresentation? helpPresentation,
   Map<String, String>? configurationEnvironment,
   String? configurationOperatingSystem,
 }) {
@@ -93,6 +95,10 @@ Executor createExecutor({
     'agent_resource',
     'Manage resources consumed by AI coding harnesses.',
     applicationVersion,
+    helpFormatter: CrtHelpFormatter(
+      version: applicationVersion,
+      presentation: helpPresentation,
+    ),
     longDescription: '''
 Manage resources consumed by AI coding harnesses.
 
