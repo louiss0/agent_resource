@@ -5,7 +5,9 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:mamba/mamba.dart';
 import 'package:path/path.dart' as p;
+import 'package:logsmith/logsmith.dart';
 
+import '../diagnostics/app_diagnostics.dart';
 import 'lifecycle_models.dart';
 import 'lifecycle_validation.dart';
 import 'management_documents.dart';
@@ -133,14 +135,21 @@ final class CanonicalJournalChange {
 /// trusted engine output and deliberately do not schema-validate; validation
 /// happens at the scan and recovery read seams.
 final class TransactionJournal {
-  TransactionJournal({required this.io, required this.decodeRouteJournal})
-    : documents = ManagementDocuments(io);
+  TransactionJournal({
+    required this.io,
+    required this.decodeRouteJournal,
+    AppDiagnostics? log,
+  }) : log = log ?? AppDiagnostics.sharedSilent,
+       documents = ManagementDocuments(io);
 
   /// The filesystem seam every journal operation flows through.
   final LifecycleIO io;
 
   /// The strict cross-route evidence decoder, injected by the facade.
   final RouteJournalDecoder decodeRouteJournal;
+
+  /// The opt-in diagnostic side channel. It is silent by default.
+  final AppDiagnostics log;
 
   /// The management-document primitives shared with the engine facade.
   final ManagementDocuments documents;
@@ -160,6 +169,25 @@ final class TransactionJournal {
   /// deliberately does not schema-validate.
   void writeDocument(String path, TransactionDocument value) {
     documents.write(path, value);
+    final transactionId = value['transactionId'];
+    if (value['phase'] == 'prepared') {
+      log.trace(
+        'lifecycle transaction created',
+        attrs: <String, Object?>{
+          'event': 'lifecycle.transaction.created',
+          if (transactionId is String) 'transaction_id': transactionId,
+          if (value['operation'] is String) 'operation': value['operation'],
+        },
+      );
+    }
+    log.trace(
+      'lifecycle transaction evidence written',
+      attrs: <String, Object?>{
+        'event': 'lifecycle.transaction.evidence_written',
+        if (transactionId is String) 'transaction_id': transactionId,
+        'evidence_kind': 'journal',
+      },
+    );
   }
 
   /// The manager-owned transaction journal directory under [state].
@@ -198,10 +226,20 @@ final class TransactionJournal {
   });
 
   /// Advances one journal to [phase] by state root and transaction identity.
-  void advanceDocument(String state, String transactionId, String phase) =>
-      updateDocumentById(state, transactionId, <String, Object?>{
-        'phase': phase,
-      });
+  void advanceDocument(String state, String transactionId, String phase) {
+    final current = readDocumentById(state, transactionId);
+    final previous = current['phase'];
+    updateDocumentById(state, transactionId, <String, Object?>{'phase': phase});
+    log.trace(
+      'lifecycle transaction phase advanced',
+      attrs: <String, Object?>{
+        'event': 'lifecycle.transaction.phase_advanced',
+        'transaction_id': transactionId,
+        if (previous is String) 'from_phase': previous,
+        'to_phase': phase,
+      },
+    );
+  }
 
   /// Merges [updates] into the journal document at [path].
   ///
@@ -215,7 +253,19 @@ final class TransactionJournal {
   /// Advances one journal to [phase], merging the phase into the existing
   /// document so no other evidence is replaced.
   void advance(String path, String phase) {
+    final current = readDocument(path);
+    final previous = current['phase'];
     updateDocument(path, <String, Object?>{'phase': phase});
+    final transactionId = current['transactionId'];
+    log.trace(
+      'lifecycle transaction phase advanced',
+      attrs: <String, Object?>{
+        'event': 'lifecycle.transaction.phase_advanced',
+        if (transactionId is String) 'transaction_id': transactionId,
+        if (previous is String) 'from_phase': previous,
+        'to_phase': phase,
+      },
+    );
   }
 
   /// Reads every transaction journal under [state] whose artifact kind is in
@@ -458,6 +508,14 @@ final class TransactionJournal {
       }
       return transaction;
     } on FormatException catch (error) {
+      log.warning(
+        'lifecycle transaction transition refused',
+        attrs: <String, Object?>{
+          'event': 'lifecycle.transaction.transition_refused',
+          'transaction_id': expectedId,
+          'failure_category': 'invalid_evidence',
+        },
+      );
       throw MambaException(
         'Unsafe or unsupported transaction $expectedId: ${error.message}',
         exitCode: 4,

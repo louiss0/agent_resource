@@ -1,23 +1,17 @@
-import 'package:interact2/interact2.dart' as interact;
-
-import 'prompt_support.dart';
+import 'trelis_prompt_session.dart';
 
 /// Text input for an omitted installation source. Blank cancels.
 final class InstallationSourceComponent {
-  const InstallationSourceComponent({
+  InstallationSourceComponent({
     this.label = 'Resource source (Ctrl+C to cancel)',
-    this.input,
-  });
+    TrelisPromptSession? session,
+  }) : session = session ?? TrelisPromptSession();
 
   final String label;
-  final String Function(interact.Input)? input;
+  final TrelisPromptSession session;
 
   Future<String?> render() async {
-    final prompt = interact.Input(prompt: label);
-    final value = runPrompt(
-      () => input == null ? prompt.interact() : input!(prompt),
-    );
-    final trimmed = value.trim();
-    return trimmed.isEmpty ? null : trimmed;
+    final value = session.valueOrNull(await session.textInput(label));
+    return value == null || value.trim().isEmpty ? null : value.trim();
   }
 }

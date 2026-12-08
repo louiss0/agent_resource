@@ -3,7 +3,11 @@ import 'dart:io';
 
 import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
+import 'package:logsmith/logsmith.dart';
 import 'package:mamba/mamba.dart';
+
+import 'acquisition_service.dart';
+import '../diagnostics/app_diagnostics.dart';
 
 import '../authoring/authoring_receipt.dart';
 import '../mcp/mcp_types.dart';
@@ -148,6 +152,8 @@ interface class PluginScaffoldService {
     RemoteProviderHttpClient? remoteHttp,
     PluginPublicationService? publication,
     Map<String, String>? environment,
+    AppDiagnostics? log,
+    AcquisitionService? acquisition,
   }) {
     final http = remoteHttp ?? const RemoteProviderHttp();
     final env = environment ?? Platform.environment;
@@ -163,11 +169,16 @@ interface class PluginScaffoldService {
             fileSystem: fileSystem,
             http: http,
             environment: env,
+            log: log,
+            acquisition:
+                acquisition ??
+                AcquisitionService(fileSystem: fileSystem, log: log),
           ),
-      remoteSnapshots ?? RemoteSnapshotStore(fileSystem: fileSystem),
+      remoteSnapshots ?? RemoteSnapshotStore(fileSystem: fileSystem, log: log),
       http,
-      publication ?? PluginPublicationService(fileSystem: fileSystem),
+      publication ?? PluginPublicationService(fileSystem: fileSystem, log: log),
       env,
+      log ?? AppDiagnostics.sharedSilent,
     );
   }
 
@@ -183,6 +194,7 @@ interface class PluginScaffoldService {
     this._remoteHttp,
     this._publication,
     this._environment,
+    this._log,
   );
 
   final fslib.FileSystem _fileSystem;
@@ -196,6 +208,7 @@ interface class PluginScaffoldService {
   final RemoteProviderHttpClient _remoteHttp;
   final PluginPublicationService _publication;
   final Map<String, String> _environment;
+  final AppDiagnostics _log;
   LifecycleContext? _remoteContext;
 
   /// The file system of the scaffold flow.
@@ -227,6 +240,61 @@ interface class PluginScaffoldService {
   /// the consumed snapshots; an uncertain placement is reported as
   /// `recovery-required`, never as success.
   Future<PluginScaffoldOutcome> scaffold(PluginScaffoldRequest request) async {
+    final started = Stopwatch()..start();
+    _log.info(
+      'plugin scaffold started',
+      attrs: {
+        'event': 'plugin.scaffold.started',
+        'operation': request.apply ? 'apply' : 'scaffold',
+        'dry_run': request.dryRun,
+        if (request.name != null) 'plugin': request.name,
+        if (request.target != null) 'harness': request.target!.name,
+      },
+    );
+    try {
+      final outcome = await _scaffold(request);
+      final recovery = outcome.outcome == 'recovery-required';
+      final record = outcome.outcome == 'published'
+          ? _log.success
+          : recovery
+          ? _log.warning
+          : _log.info;
+      record(
+        'plugin scaffold ${outcome.outcome}',
+        attrs: {
+          'event': recovery
+              ? 'plugin.scaffold.recovery_required'
+              : 'plugin.scaffold.completed',
+          'plugin': _fileSystem.path.basename(outcome.plan.destination),
+          'harness': outcome.plan.target.name,
+          'operation': outcome.outcome == 'published' ? 'publish' : 'scaffold',
+          'plan_id': outcome.plan.planId,
+          'outcome': outcome.outcome,
+          'duration_ms': started.elapsedMilliseconds,
+        },
+      );
+      return outcome;
+    } on Object catch (error) {
+      final refused = error is MambaException;
+      final record = refused ? _log.warning : _log.failure;
+      record(
+        'plugin scaffold ${refused ? 'refused' : 'failed'}',
+        attrs: {
+          'event': refused
+              ? 'plugin.scaffold.refused'
+              : 'plugin.scaffold.failed',
+          'operation': request.apply ? 'apply' : 'scaffold',
+          if (request.name != null) 'plugin': request.name,
+          if (request.target != null) 'harness': request.target!.name,
+          'failure_category': _pluginFailureCategory(error),
+          'duration_ms': started.elapsedMilliseconds,
+        },
+      );
+      rethrow;
+    }
+  }
+
+  Future<PluginScaffoldOutcome> _scaffold(PluginScaffoldRequest request) async {
     if (!hasTerminal) {
       throw MambaException(
         'plugin scaffold requires a usable terminal; there is no '
@@ -252,6 +320,18 @@ interface class PluginScaffoldService {
       apply: request.apply,
     );
     final package = _emitter.emit(collected.source, target);
+    _log.success(
+      'plugin package created',
+      attrs: {
+        'event': 'plugin.package.created',
+        'plugin': name,
+        'harness': target.name,
+        'operation': 'scaffold',
+        'file_count': package.files.length,
+        'skill_count': collected.source.skills.length,
+        'mcp_server_count': collected.source.mcpServers.length,
+      },
+    );
     final plan = PluginScaffoldPlan.build(
       destination: _fileSystem.path.join(parent, name),
       target: target,
@@ -279,12 +359,35 @@ interface class PluginScaffoldService {
     // --yes skips only the confirmation question; the value-free review
     // summary is still disclosed before publication.
     final bool confirmed;
+    _log.info(
+      'plugin publication approval requested',
+      attrs: {
+        'event': 'plugin.publication.approval_requested',
+        'plugin': name,
+        'harness': target.name,
+        'operation': 'publish',
+        'plan_id': plan.planId,
+        'publication_unit': 'plugin_package',
+      },
+    );
     if (request.yes) {
       _presentReview?.call(_reviewSummary(plan, collected, descriptor));
       confirmed = true;
     } else {
       confirmed = await _confirmPublication(plan, collected, descriptor);
     }
+    _log.info(
+      'plugin publication approval decided',
+      attrs: {
+        'event': 'plugin.publication.approval_decided',
+        'plugin': name,
+        'harness': target.name,
+        'operation': 'publish',
+        'plan_id': plan.planId,
+        'publication_unit': 'plugin_package',
+        'approved': confirmed,
+      },
+    );
     if (!confirmed) {
       if (request.apply) {
         throw MambaException(
@@ -496,6 +599,14 @@ interface class PluginScaffoldService {
     for (final observation in plan.remote) {
       try {
         await _remoteSnapshots.remove(context, observation.snapshotId);
+        _log.debug(
+          'plugin remote snapshot released',
+          attrs: {
+            'event': 'plugin.snapshot.cleanup_completed',
+            'snapshot_id': observation.snapshotId,
+            'outcome': 'removed',
+          },
+        );
         cleanup.add(<String, Object?>{
           'snapshotId': observation.snapshotId,
           'removed': true,
@@ -534,6 +645,15 @@ interface class PluginScaffoldService {
         observation.snapshotId,
       );
       if (snapshot.document.digest != observation.digest) {
+        _log.warning(
+          'plugin remote snapshot evidence changed',
+          attrs: {
+            'event': 'plugin.snapshot.changed_refused',
+            'snapshot_id': observation.snapshotId,
+            'outcome': 'changed_evidence',
+            'failure_category': 'changed_upstream_evidence',
+          },
+        );
         throw MambaException(
           'The reviewed remote snapshot ${observation.snapshotId} changed '
           'since the plan was reviewed; a fresh review is required.',
@@ -552,6 +672,16 @@ interface class PluginScaffoldService {
   /// Validation never executes package content and makes no compatibility
   /// claim.
   void _validateStagedPackage(String stagedRoot, PluginScaffoldPlan plan) {
+    _log.info(
+      'plugin validation started',
+      attrs: {
+        'event': 'plugin.validation.started',
+        'harness': plan.target.name,
+        'operation': 'publish',
+        'plan_id': plan.planId,
+        'phase': 'staged',
+      },
+    );
     final report = PluginPackageValidator(fileSystem: _fileSystem)
         .validate(stagedRoot, plan.target);
     final errors = <ValidationDiagnostic>[
@@ -559,12 +689,36 @@ interface class PluginScaffoldService {
         if (diagnostic.severity == DiagnosticSeverity.error) diagnostic,
     ];
     if (errors.isNotEmpty) {
+      _log.warning(
+        'plugin validation refused',
+        attrs: {
+          'event': 'plugin.validation.refused',
+          'harness': plan.target.name,
+          'operation': 'publish',
+          'plan_id': plan.planId,
+          'phase': 'staged',
+          'failure_category': 'specification',
+          'finding_count': errors.length,
+          'outcome': 'invalid',
+        },
+      );
       throw MambaException(
         'The staged package fails ${plan.target.name} package '
         'validation: ${errors.map((diagnostic) => diagnostic.code).join(', ')}.',
         exitCode: 2,
       );
     }
+    _log.success(
+      'plugin validation completed',
+      attrs: {
+        'event': 'plugin.validation.completed',
+        'harness': plan.target.name,
+        'operation': 'publish',
+        'plan_id': plan.planId,
+        'phase': 'staged',
+        'outcome': 'valid',
+      },
+    );
   }
 
   // -------------------------------------------------------------------------
@@ -939,7 +1093,51 @@ interface class PluginScaffoldService {
       );
     }
     final context = _lifecycleContext();
-    final review = await _remoteImports.review(context, reviewed);
+    final reviewStarted = Stopwatch()..start();
+    final reviewAttrs = <String, Object?>{
+      'event': 'plugin.remote.review.started',
+      'provider': profile.provider.name,
+      'profile': profile.id,
+      'source_kind': isRepository ? 'repository' : 'artifact',
+      'credential_present': credentialVariable != null,
+      'operation': 'remote_review',
+    };
+    _log.info('plugin remote review started', attrs: reviewAttrs);
+    final RemoteImportReview review;
+    try {
+      review = await _remoteImports.review(context, reviewed);
+    } on Object catch (error) {
+      final refused = error is MambaException;
+      final record = refused ? _log.warning : _log.failure;
+      record(
+        'plugin remote review ${refused ? 'refused' : 'failed'}',
+        attrs: {
+          ...reviewAttrs,
+          'event': refused
+              ? 'plugin.remote.review.refused'
+              : 'plugin.remote.review.failed',
+          'failure_category': _pluginFailureCategory(error),
+          'duration_ms': reviewStarted.elapsedMilliseconds,
+        },
+      );
+      rethrow;
+    }
+    _log.success(
+      'plugin remote review completed',
+      attrs: {
+        ...reviewAttrs,
+        'event': 'plugin.remote.review.completed',
+        'snapshot_id': review.snapshotId,
+        'outcome': 'persisted',
+        'bytes': review.downloadedBytes,
+        'source_digest': review.provenance.downloadDigest,
+        'pinned_ref': review.sourceEvidence['resolvedCommit'],
+        'artifact_digest': review.sourceEvidence['artifact'] is Map
+            ? (review.sourceEvidence['artifact']! as Map)['expectedSha256']
+            : null,
+        'duration_ms': reviewStarted.elapsedMilliseconds,
+      },
+    );
     if (!review.persisted || review.snapshotId == null) {
       throw MambaException(
         'The remote review did not retain a snapshot.',
@@ -948,6 +1146,27 @@ interface class PluginScaffoldService {
     }
     // Read the snapshot back through the fail-closed store: expired,
     // missing or changed staging is a refusal, never a partial inventory.
+    _log.success(
+      'plugin remote snapshot persisted',
+      attrs: {
+        'event': 'plugin.snapshot.persisted',
+        'snapshot_id': review.snapshotId,
+        'outcome': 'persisted',
+        'source_digest': review.provenance.downloadDigest,
+        'bytes': review.downloadedBytes,
+        'operation': 'remote_import',
+      },
+    );
+    _log.info(
+      'plugin remote snapshot reused',
+      attrs: {
+        'event': 'plugin.snapshot.reused',
+        'snapshot_id': review.snapshotId,
+        'outcome': 'reused',
+        'source_digest': review.provenance.downloadDigest,
+        'operation': 'remote_import',
+      },
+    );
     final snapshot = await _remoteSnapshots.read(context, review.snapshotId!);
     draft.remoteSnapshots.add(snapshot.document);
     await _admitSnapshotSources(
@@ -1044,6 +1263,7 @@ interface class PluginScaffoldService {
         processWorkingDirectory: _fileSystem.currentDirectory.path,
         environment: _environment,
         scope: LifecycleScope.project,
+        log: _log,
       ),
       fileSystem: _fileSystem,
     );
@@ -1921,6 +2141,19 @@ final class _ImportCollection {
   /// none.
   final List<RemoteSnapshotDocument> remoteSnapshots;
 }
+
+/// Stable categories for existing refusals; raw exception text is never logged.
+String _pluginFailureCategory(Object error) => switch (error) {
+  MambaException(:final exitCode) => switch (exitCode) {
+    2 => 'invalid_input',
+    3 => 'constraint',
+    4 => 'invalid_input',
+    6 => 'cleanup_pending',
+    7 => 'cancelled',
+    _ => 'operational',
+  },
+  _ => 'operational',
+};
 
 /// Whether the session of the process has a usable terminal.
 bool _processHasTerminal() {

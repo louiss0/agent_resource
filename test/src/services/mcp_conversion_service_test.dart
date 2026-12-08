@@ -1,11 +1,13 @@
 import 'dart:convert';
 
+import 'package:agent_resource/src/diagnostics/app_diagnostics.dart';
 import 'package:agent_resource/src/mcp/mcp_native.dart';
 import 'package:agent_resource/src/mcp/mcp_ownership_ledger.dart';
 import 'package:agent_resource/src/mcp/mcp_types.dart';
 import 'package:agent_resource/src/services/mcp_conversion_service.dart';
 import 'package:file/file.dart' as fslib;
 import 'package:file/memory.dart';
+import 'package:logsmith/logsmith.dart';
 import 'package:mamba/mamba.dart';
 import 'package:test/test.dart';
 
@@ -138,13 +140,24 @@ void main() {
         ),
       );
 
+      final records = <Record>[];
       try {
-        McpConversionService(fileSystem: fs).plan(request());
+        McpConversionService(
+          fileSystem: fs,
+          log: AppDiagnostics.capturing(records.add, verbosity: 1),
+        ).plan(request());
         fail('an unsanitizable endpoint must be refused');
       } on MambaException catch (error) {
         expect(error.message, contains('MCP_CONVERSION_UNREPRESENTABLE'));
         expect(error.message, isNot(contains(unusableUrl)));
       }
+      final refusal = records.singleWhere(
+        (record) =>
+            record.attrs['event'] == 'mcp.conversion.compatibility_refused',
+      );
+      expect(refusal.attrs['outcome'], 'unrepresentable');
+      expect(refusal.attrs['refused_fields'], greaterThan(0));
+      expect(records.toString(), isNot(contains(unusableUrl)));
       expect(fs.file('/sandbox/project/.pi/mcp.json').existsSync(), isFalse);
     });
 

@@ -1,108 +1,96 @@
 import 'package:agent_resource/components/agent_profile.dart';
 import 'package:agent_resource/components/installation_approval.dart';
 import 'package:agent_resource/components/installation_source.dart';
-import 'package:agent_resource/components/prompt_support.dart';
 import 'package:agent_resource/components/resource_selector.dart';
 import 'package:agent_resource/components/skill_target_selector.dart';
+import 'package:agent_resource/components/trelis_prompt_session.dart';
 import 'package:test/test.dart';
+import 'package:trelis/trelis.dart';
 
 void main() {
-  test('profile maps selected index and cancellation', () async {
+  TrelisPromptSession sessionFor(String input) => TrelisPromptSession(
+    theme: RailTheme(
+      io: IoRecipe.scripted(input: Stream.value(input), output: StringBuffer()),
+      interaction: const InteractionPreferences(mode: PromptMode.linear),
+    ),
+  );
+
+  test('profile maps accepted selection and cancellation', () async {
     expect(
-      await AgentProfileComponent(
-        select: (p) {
-          expect(p.options, ['claude', 'codex', 'pi-common', 'antigravity']);
-          return 1;
-        },
-      ).render(),
+      await AgentProfileComponent(session: sessionFor('2\r')).render(),
       'codex',
     );
-    expect(await AgentProfileComponent(select: (_) => -1).render(), isNull);
+    expect(
+      await AgentProfileComponent(session: sessionFor('/cancel\n')).render(),
+      isNull,
+    );
   });
-  test('approval uses safe default and waits for enter', () async {
+
+  test('approval preserves affirmative and unavailable results', () async {
     expect(
       await InstallationApprovalComponent(
         hasTerminal: () => true,
-        confirm: (p) {
-          expect(p.defaultValue, isFalse);
-          expect(p.waitForNewLine, isTrue);
-          return true;
-        },
+        session: sessionFor('y\r'),
       ).render(),
       isTrue,
     );
-  });
-  test('approval fails closed without a terminal', () async {
     expect(
       await InstallationApprovalComponent(
         hasTerminal: () => false,
-        confirm: (_) => fail('prompt must not run'),
+        session: sessionFor(''),
       ).render(),
       isFalse,
     );
   });
-  test('source trims and treats blank as cancellation', () async {
-    expect(
-      await InstallationSourceComponent(input: (_) => '  path  ').render(),
-      'path',
-    );
-    expect(
-      await InstallationSourceComponent(input: (_) => '  ').render(),
-      isNull,
-    );
-  });
-  test('resource selection passes options and avoids empty prompt', () async {
+
+  test(
+    'source trims accepted input and treats blank as cancellation',
+    () async {
+      expect(
+        await InstallationSourceComponent(session: sessionFor('  path  \n'))
+            .render(),
+        'path',
+      );
+      expect(
+        await InstallationSourceComponent(session: sessionFor('  \n')).render(),
+        isNull,
+      );
+    },
+  );
+
+  test('resource selection preserves defaults and empty options', () async {
     expect(
       await ResourceSelectorComponent(
-        options: ['a'],
-        select: (p) {
-          expect(p.options, ['a']);
-          return [0];
-        },
+        options: const ['a'],
+        defaults: const [0],
+        session: sessionFor('/done\r'),
       ).render(),
       [0],
     );
     expect(
       await ResourceSelectorComponent(
-        options: [],
-        select: (_) => fail('called'),
+        options: const [],
+        session: sessionFor(''),
       ).render(),
       isEmpty,
     );
   });
-  test('target defaults are converted to a boolean mask', () async {
+
+  test('target defaults survive the Trelis selection contract', () async {
     expect(
       await SkillTargetSelectorComponent(
-        options: ['a', 'b', 'c'],
-        defaults: [0, 2],
-        select: (p) {
-          expect(p.defaults, [true, false, true]);
-          return [2];
-        },
+        options: const ['a', 'b', 'c'],
+        defaults: const [0, 2],
+        session: sessionFor('/done\r'),
       ).render(),
-      [2],
+      [0, 2],
     );
     expect(
       await SkillTargetSelectorComponent(
-        options: [],
-        select: (_) => fail('called'),
+        options: const [],
+        session: sessionFor(''),
       ).render(),
       isEmpty,
     );
-  });
-  test('reset failure does not mask the original prompt failure', () {
-    final failure = StateError('prompt');
-    var resetCalled = false;
-    expect(
-      () => runPrompt(
-        () => throw failure,
-        reset: () {
-          resetCalled = true;
-          throw StateError('reset');
-        },
-      ),
-      throwsA(same(failure)),
-    );
-    expect(resetCalled, isTrue);
   });
 }

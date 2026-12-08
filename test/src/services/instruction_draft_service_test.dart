@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:agent_resource/src/diagnostics/app_diagnostics.dart';
 import 'package:agent_resource/src/authoring/authoring_inputs.dart';
 import 'package:agent_resource/src/authoring/instruction_draft.dart';
 import 'package:agent_resource/src/authoring/instruction_draft_document.dart';
@@ -8,6 +9,7 @@ import 'package:agent_resource/src/services/instruction_draft_service.dart';
 import 'package:agent_resource/src/services/lifecycle_state_service.dart';
 import 'package:file/file.dart';
 import 'package:file/memory.dart';
+import 'package:logsmith/logsmith.dart';
 import 'package:mamba/mamba.dart';
 import 'package:test/test.dart';
 
@@ -22,6 +24,20 @@ void main() {
   late InstructionDraftService service;
 
   const body = 'First line\nSecond line\n';
+
+  LifecycleOptions withLog(LifecycleOptions base, AppDiagnostics log) =>
+      LifecycleOptions(
+        processWorkingDirectory: base.processWorkingDirectory,
+        environment: base.environment,
+        scope: base.scope,
+        cwd: base.cwd,
+        projectRoot: base.projectRoot,
+        home: base.home,
+        stateDir: base.stateDir,
+        dryRun: base.dryRun,
+        approved: base.approved,
+        log: log,
+      );
 
   setUp(() {
     fs = MemoryFileSystem();
@@ -117,6 +133,36 @@ void main() {
   );
 
   group('preparation', () {
+    test('draft lifecycle events redact instruction content', () async {
+      final records = <Record>[];
+      final loggedOptions = withLog(
+        options,
+        AppDiagnostics.capturing(records.add, verbosity: 1),
+      );
+      final draft = await service.prepare(loggedOptions, createInputs());
+      await service.updateIntent(loggedOptions, draft.draftId, createInputs());
+      await service.prepareWorkingCopy(loggedOptions, draft.draftId);
+      final cleanup = await service.discard(
+        loggedOptions.copyWith(approved: true),
+        draft.draftId,
+      );
+
+      expect(cleanup.cleaned, isTrue);
+      expect(
+        records.map((record) => record.attrs['event']),
+        containsAll(<String>[
+          'authoring.draft.created',
+          'authoring.draft.updated',
+          'authoring.draft.protected_copy_retained',
+          'authoring.draft.discarded',
+        ]),
+      );
+      final rendered = records.map((record) => record.toString()).join('\n');
+      expect(rendered, isNot(contains('First line')));
+      expect(rendered, isNot(contains('Second line')));
+      expect(rendered, isNot(contains(draft.path)));
+    });
+
     test('a prepared draft retains the exact multiline body', () async {
       final draft = await service.prepare(options, createInputs());
 

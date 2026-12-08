@@ -7,7 +7,6 @@ import 'package:mamba/mamba.dart';
 
 import 'interactive_prompts.dart';
 
-
 import 'conversion.dart';
 import 'lifecycle.dart' show LifecycleOutputFormat;
 import 'prompt_create_command.dart';

@@ -1,68 +1,64 @@
 import 'package:agent_resource/components/acquisition_progress.dart';
-import 'package:interact2/interact2.dart';
+import 'package:agent_resource/components/trelis_prompt_session.dart';
 import 'package:test/test.dart';
+import 'package:trelis/trelis.dart';
 
 void main() {
-  test('completes interact2 progress and returns the work result', () async {
-    final events = <String>[];
+  TrelisPromptSession sessionFor(StringBuffer output) => TrelisPromptSession(
+    theme: RailTheme(
+      io: IoRecipe.scripted(
+        input: const Stream<String>.empty(),
+        output: output,
+      ),
+      interaction: const InteractionPreferences(mode: PromptMode.linear),
+    ),
+  );
+
+  test('completes Trelis progress and returns the work result', () async {
+    final output = StringBuffer();
     final component = AcquisitionProgressComponent(
-      label: 'Acquiring test source',
-      start: (spinner) {
-        expect(
-          spinner.rightPrompt(SpinnerStateType.inProgress),
-          'Acquiring test source',
-        );
-        expect(spinner.icon, '✓');
-        return SpinnerState(
-          done: () {
-            events.add('done');
-            return () {};
-          },
-          failed: () {
-            events.add('failed');
-            return () {};
-          },
-        );
-      },
+      label: 'Acquiring',
+      session: sessionFor(output),
     );
-    final result = await component.render(() async {
-      events.add('work');
-      return 42;
-    });
-    expect(result, 42);
-    expect(events, ['work', 'done']);
+
+    expect(await component.render(() async => 42), 42);
+    expect(output.toString(), contains('Acquiring'));
   });
 
-  test('fails interact2 progress and preserves the work exception', () async {
-    final failure = StateError('fetch failed');
-    var failed = 0;
+  test('fails Trelis progress and preserves the work exception', () async {
+    final output = StringBuffer();
     final component = AcquisitionProgressComponent(
-      start: (_) => SpinnerState(
-        done: () => throw StateError('must not complete'),
-        failed: () {
-          failed++;
-          return () {};
-        },
-      ),
+      label: 'Acquiring',
+      session: sessionFor(output),
     );
+    final failure = StateError('acquisition failed');
+
     await expectLater(
-      component.render<int>(() => throw failure),
+      component.render<void>(() async => throw failure),
       throwsA(same(failure)),
     );
-    expect(failed, 1);
+    expect(output.toString(), contains('Acquiring'));
   });
 
-  test('cleanup failure does not hide the original work exception', () async {
-    final failure = StateError('fetch failed');
-    final component = AcquisitionProgressComponent(
-      start: (_) => SpinnerState(
-        done: () => throw StateError('must not complete'),
-        failed: () => throw StateError('cleanup failed'),
-      ),
-    );
-    await expectLater(
-      component.render<int>(() => throw failure),
-      throwsA(same(failure)),
-    );
-  });
+  test(
+    'non-terminal suppression performs work without progress output',
+    () async {
+      final output = StringBuffer();
+      final component = AcquisitionProgressComponent(
+        label: 'Acquiring',
+        session: TrelisPromptSession(
+          theme: RailTheme(
+            io: IoRecipe.scripted(
+              input: const Stream<String>.empty(),
+              output: output,
+            ),
+          ),
+          hasTerminal: () => false,
+        ),
+      );
+
+      expect(await component.render(() async => 7), 7);
+      expect(output.toString(), isEmpty);
+    },
+  );
 }

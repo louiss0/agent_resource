@@ -4,8 +4,10 @@ import 'dart:io';
 
 import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
+import 'package:logsmith/logsmith.dart';
 import 'package:mamba/mamba.dart';
 
+import '../diagnostics/app_diagnostics.dart';
 import '../configuration/effective_configuration.dart';
 import 'prompt_inspection_service.dart';
 import 'configuration_workflow_service.dart';
@@ -59,10 +61,12 @@ interface class PackLifecycleService {
     this._state,
     this._mcpValidation,
     this.prompts = const PackPrompts(),
+    AppDiagnostics? diagnostics,
   }) : _fileSystem = fileSystem,
        _acquisition = null,
        _admission = SkillAdmission(fileSystem: fileSystem),
        _releaseResolver = null,
+       _log = diagnostics,
        operatingSystem = Platform.operatingSystem;
 
   PackLifecycleService.withDependencies({
@@ -74,9 +78,11 @@ interface class PackLifecycleService {
     this.prompts = const PackPrompts(),
     this.operatingSystem,
     this._mcpValidation,
+    AppDiagnostics? diagnostics,
   }) : _fileSystem = fileSystem,
        _acquisition = acquisition ?? AcquisitionService(fileSystem: fileSystem),
-       _admission = admission ?? SkillAdmission(fileSystem: fileSystem);
+       _admission = admission ?? SkillAdmission(fileSystem: fileSystem),
+       _log = diagnostics;
 
   final fslib.FileSystem _fileSystem;
   final AcquisitionService? _acquisition;
@@ -86,12 +92,15 @@ interface class PackLifecycleService {
   final PackPrompts prompts;
   final String? operatingSystem;
   final McpValidationService? _mcpValidation;
+  final AppDiagnostics? _log;
 
   late final LifecycleStateService _lifecycleState =
       _state ?? LifecycleStateService(io: LifecycleIO(fs: _fileSystem));
   late final SkillLifecycleService _skills = SkillLifecycleService(
     state: _lifecycleState,
     fileSystem: _fileSystem,
+    log: _log,
+    acquisition: _acquisition,
   );
   late final PackStateSerializer _packStateSerializer = PackStateSerializer(
     fileSystem: _fileSystem,
@@ -141,8 +150,60 @@ interface class PackLifecycleService {
       );
 
   Future<PackOperationResult> execute(PackLifecycleRequest request) async {
-    var result = await _execute(request);
-    result = await _registerAdHocPack(request, result);
+    final started = DateTime.now();
+    try {
+      var result = await _execute(request);
+      result = await _registerAdHocPack(request, result);
+      _logPackOutcomes(request, result, started);
+      final plan = result.plan;
+      if (plan != null) {
+        (_log ?? AppDiagnostics.sharedSilent).info(
+          'pack plan built',
+          attrs: {
+            'event': 'pack.plan.built',
+            'operation': request.operation.name,
+            'plan_id': plan.planId,
+            'resource_count': plan.resources.length,
+            'harness': request.target,
+            'scope': result.context['scope'],
+            'dry_run': request.dryRun,
+            'duration_ms': DateTime.now().difference(started).inMilliseconds,
+          },
+        );
+        if (request.dryRun) {
+          (_log ?? AppDiagnostics.sharedSilent).info(
+            'pack dry run selected',
+            attrs: {
+              'event': 'pack.plan.dry_run',
+              'operation': request.operation.name,
+              'plan_id': plan.planId,
+              'resource_count': plan.resources.length,
+              'scope': result.context['scope'],
+            },
+          );
+        }
+      }
+      return await _saveInstallationPreferences(request, result);
+    } on MambaException catch (error) {
+      (_log ?? AppDiagnostics.sharedSilent).warning(
+        'pack operation refused',
+        attrs: {
+          'event': 'pack.operation.refused',
+          'operation': request.operation.name,
+          'dry_run': request.dryRun,
+          'failure_category': _packFailureCategory(error.exitCode),
+          'exit_code': error.exitCode,
+          'duration_ms': DateTime.now().difference(started).inMilliseconds,
+        },
+      );
+      rethrow;
+    }
+  }
+
+  Future<PackOperationResult> _saveInstallationPreferences(
+    PackLifecycleRequest request,
+    PackOperationResult result,
+  ) async {
     if (request.operation != PackOperation.install ||
         !request.interactive ||
         request.yes ||
@@ -228,6 +289,88 @@ interface class PackLifecycleService {
         plan: result.plan,
       );
     }
+  }
+
+  String _packFailureCategory(int exitCode) => switch (exitCode) {
+    3 => 'cancelled',
+    2 => 'invalid_input',
+    4 => 'recovery_required',
+    130 => 'interrupted',
+    _ => 'operation_failed',
+  };
+
+  void _logPackOutcomes(
+    PackLifecycleRequest request,
+    PackOperationResult result,
+    DateTime started,
+  ) {
+    final log = _log ?? AppDiagnostics.sharedSilent;
+    final duration = DateTime.now().difference(started).inMilliseconds;
+    final succeeded = result.resources
+        .where(
+          (resource) => const {
+            'installed',
+            'updated',
+            'removed',
+            'rolledBack',
+            'validated',
+          }.contains(resource.disposition.wireName),
+        )
+        .length;
+    final skipped = result.resources
+        .where(
+          (resource) => const {
+            'unchanged',
+            'keptLocal',
+            'observed',
+            'notAttempted',
+          }.contains(resource.disposition.wireName),
+        )
+        .length;
+    final failed = result.resources
+        .where((resource) => resource.disposition == PackDisposition.failed)
+        .length;
+    for (final resource in result.resources) {
+      log.info(
+        'pack resource outcome recorded',
+        attrs: {
+          'event': 'pack.resource.outcome',
+          'operation': request.operation.name,
+          'resource_kind': resource.type,
+          'harness': request.target,
+          'scope': result.context['scope'],
+          'outcome': _packOutcomeName(resource.disposition),
+          'dry_run': request.dryRun,
+          'duration_ms': duration,
+        },
+      );
+    }
+    final counts = <String, Object?>{
+      'event': failed > 0
+          ? 'pack.operation.partially_failed'
+          : 'pack.operation.completed',
+      'operation': request.operation.name,
+      'resource_count': result.resources.length,
+      'attempted_count': succeeded + failed,
+      'succeeded_count': succeeded,
+      'skipped_count': skipped,
+      'failed_count': failed,
+      'dry_run': request.dryRun,
+      'duration_ms': duration,
+    };
+    if (failed > 0) {
+      log.warning('pack operation partially failed', attrs: counts);
+    } else {
+      log.success('pack operation completed', attrs: counts);
+    }
+  }
+
+  String _packOutcomeName(PackDisposition disposition) {
+    return switch (disposition.wireName) {
+      'rolledBack' => 'rolled_back',
+      'keptLocal' || 'observed' || 'notAttempted' => 'skipped',
+      final value => value,
+    };
   }
 
   Future<PackOperationResult> _execute(PackLifecycleRequest request) async {
@@ -489,25 +632,14 @@ interface class PackLifecycleService {
       }
 
       if (!request.yes && !request.dryRun) {
-        final review = request.planReview;
-        if (review != null) {
-          final approved = await review(plan);
-          if (!approved) {
-            throw MambaException(
-              'Operation cancelled; no pack or installation state was '
-              'published.',
-              exitCode: PackProcessStatus.cancelled.code,
-            );
-          }
-        } else if (!request.interactive) {
+        if (request.planReview == null && !request.interactive) {
           throw MambaException(
             'An MCP pack install requires --yes or an interactive reviewed '
             'plan; nothing was written.',
             exitCode: PackProcessStatus.invalidInput.code,
           );
-        } else {
-          await _confirmPlan(request, plan);
         }
+        await _confirmPlan(request, plan);
       }
       final List<PackChangedPath> changedPaths = await _publishPackMutation(
         request,
@@ -882,9 +1014,30 @@ interface class PackLifecycleService {
           cleanupRefs: [for (final plan in plans) ...plan.cleanupRefs],
         );
         stdout.writeln(reviewPlan.renderText());
-        if (!await _promptYesNo(
+        (_log ?? AppDiagnostics.sharedSilent).info(
+          'pack plan review presented',
+          attrs: {
+            'event': 'pack.plan.presented',
+            'operation': request.operation.name,
+            'plan_id': reviewPlan.planId,
+            'resource_count': reviewPlan.resources.length,
+            'scope': request.scope?.name,
+          },
+        );
+        final approved = await _promptYesNo(
           'Apply this reviewed pack ${request.operation.name}?',
-        )) {
+        );
+        (_log ?? AppDiagnostics.sharedSilent).info(
+          'pack plan approval decided',
+          attrs: {
+            'event': 'pack.plan.approval_decided',
+            'operation': request.operation.name,
+            'plan_id': reviewPlan.planId,
+            'resource_count': reviewPlan.resources.length,
+            'approved': approved,
+          },
+        );
+        if (!approved) {
           await cancelPending();
           throw MambaException(
             'Operation cancelled; no pack or installation state was published.',
@@ -4313,15 +4466,50 @@ interface class PackLifecycleService {
   }
 
   Future<void> _confirmPlan(PackLifecycleRequest request, PackPlan plan) async {
-    if (!request.interactive || request.yes || request.dryRun) return;
     final review = request.planReview;
+    if (request.yes ||
+        request.dryRun ||
+        (review == null && !request.interactive)) {
+      return;
+    }
     if (review == null) stdout.writeln(plan.renderText());
+    final log = _log ?? AppDiagnostics.sharedSilent;
+    log.info(
+      'pack plan review presented',
+      attrs: {
+        'event': 'pack.plan.presented',
+        'operation': request.operation.name,
+        'plan_id': plan.planId,
+        'resource_count': plan.resources.length,
+        'scope': request.scope?.name,
+        'harness': request.target,
+      },
+    );
     final approved =
         await (review?.call(plan) ??
             _promptYesNo(
               'Apply this reviewed pack ${request.operation.name}?',
             ));
+    log.info(
+      'pack plan approval decided',
+      attrs: {
+        'event': 'pack.plan.approval_decided',
+        'operation': request.operation.name,
+        'plan_id': plan.planId,
+        'resource_count': plan.resources.length,
+        'approved': approved,
+      },
+    );
     if (!approved) {
+      log.info(
+        'pack plan cancelled',
+        attrs: {
+          'event': 'pack.plan.cancelled',
+          'operation': request.operation.name,
+          'plan_id': plan.planId,
+          'resource_count': plan.resources.length,
+        },
+      );
       throw MambaException(
         'Operation cancelled; no pack or installation state was published.',
         exitCode: PackProcessStatus.cancelled.code,

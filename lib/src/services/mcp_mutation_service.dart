@@ -3,7 +3,10 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
+import 'package:logsmith/logsmith.dart';
 import 'package:mamba/mamba.dart';
+
+import '../diagnostics/app_diagnostics.dart';
 
 import '../harness/harness_catalog.dart';
 import '../mcp/mcp_envelope.dart';
@@ -13,6 +16,7 @@ import '../mcp/mcp_ownership_ledger.dart';
 import '../mcp/mcp_redaction.dart';
 import '../mcp/mcp_types.dart';
 import 'lifecycle_state_service.dart';
+import 'mcp_diagnostics.dart';
 import 'mcp_validation_service.dart';
 
 /// The reviewed MCP lifecycle mutations.
@@ -171,18 +175,97 @@ interface class McpMutationService {
     fslib.FileSystem fileSystem = const local.LocalFileSystem(),
     McpValidationService? validation,
     this.approve,
+    AppDiagnostics? log,
   }) : fs = fileSystem,
-       validation = validation ?? McpValidationService(fileSystem: fileSystem);
+       validation =
+           validation ?? McpValidationService(fileSystem: fileSystem, log: log),
+       _log = mcpDiagnostics(log);
 
   final fslib.FileSystem fs;
   final McpValidationService validation;
   final McpPlanApproval? approve;
+  final AppDiagnostics _log;
 
   static const McpNativeResolver _resolver = McpNativeResolver();
 
   Future<McpEnvelope> execute(McpMutationRequest request) async {
+    final started = Stopwatch()..start();
+    final attrs = mcpDiagnosticAttrs(
+      harness: request.harness,
+      scope: request.scope,
+      server: request.name,
+      transport:
+          request.type ??
+          (request.command != null
+              ? 'stdio'
+              : request.url != null
+              ? 'http'
+              : 'unknown'),
+      operation: request.operation.wireName,
+      planId: request.planId,
+    );
+    _log.info(
+      'MCP mutation started',
+      attrs: {
+        'event': 'mcp.mutation.started',
+        ...attrs,
+        'dry_run': request.dryRun,
+      },
+    );
+    try {
+      final result = await _execute(request, attrs, started);
+      if (request.dryRun) {
+        _log.info(
+          'MCP redacted plan disclosed',
+          attrs: {
+            'event': 'mcp.plan.disclosed',
+            ...attrs,
+            'entry_count': 1,
+            'redacted': true,
+            'duration_ms': started.elapsedMilliseconds,
+          },
+        );
+      } else {
+        _log.success(
+          'MCP mutation committed',
+          attrs: {
+            'event': 'mcp.mutation.committed',
+            ...attrs,
+            'plan_id': result.data['planId'],
+            'duration_ms': started.elapsedMilliseconds,
+          },
+        );
+      }
+      return result;
+    } on Object catch (error) {
+      final refused = error is MambaException;
+      final event = refused ? 'mcp.mutation.refused' : 'mcp.mutation.failed';
+      final record = refused ? _log.warning : _log.failure;
+      record(
+        'MCP mutation ${refused ? 'refused' : 'failed'}',
+        attrs: {
+          'event': event,
+          ...attrs,
+          'failure_category': mcpFailureCategory(error),
+          'duration_ms': started.elapsedMilliseconds,
+        },
+      );
+      rethrow;
+    }
+  }
+
+  Future<McpEnvelope> _execute(
+    McpMutationRequest request,
+    Map<String, Object?> attrs,
+    Stopwatch started,
+  ) async {
     _checkWritable(request);
     final first = _prepare(_snapshot(request), request);
+    final preparedAttrs = <String, Object?>{
+      ...attrs,
+      'transport': first.transport,
+      'plan_id': first.planId,
+    };
 
     // Dry-run plans only: disclose the plan identity and drift, write nothing,
     // require no approval or risk acknowledgment.
@@ -223,6 +306,14 @@ interface class McpMutationService {
       final review = approve;
       final approved =
           review != null && await review(first.planEnvelope.renderText());
+      _log.info(
+        'MCP mutation approval decided',
+        attrs: {
+          'event': 'mcp.mutation.approval_decided',
+          ...preparedAttrs,
+          'approved': approved,
+        },
+      );
       if (!approved) {
         throw MambaException(
           'Operation cancelled; everything is unchanged.',
@@ -241,12 +332,28 @@ interface class McpMutationService {
       }
     } else {
       if (!request.ackMcpRisk) {
+        _log.info(
+          'MCP mutation approval decided',
+          attrs: {
+            'event': 'mcp.mutation.approval_decided',
+            ...preparedAttrs,
+            'approved': false,
+          },
+        );
         throw MambaException(
           'Unattended MCP mutations require the dedicated --ack-mcp-risk flag, '
           'so automation cannot silently consent to running an executable.',
           exitCode: 2,
         );
       }
+      _log.info(
+        'MCP mutation approval decided',
+        attrs: {
+          'event': 'mcp.mutation.approval_decided',
+          ...preparedAttrs,
+          'approved': true,
+        },
+      );
     }
 
     return _apply(first, request);

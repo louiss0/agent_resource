@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
+import 'package:logsmith/logsmith.dart';
 import 'package:mamba/mamba.dart';
 
 import '../authoring/authoring_inputs.dart';
@@ -160,6 +161,17 @@ interface class InstructionDraftService {
     }
     final draftId = _newId();
     _requireDraftId(draftId);
+    context.log.info(
+      'instruction draft creation started',
+      attrs: {
+        'event': 'authoring.draft.creation_started',
+        'operation': inputs.operation.name,
+        'resource_kind': inputs.kind.name,
+        'scope': context.scope.name,
+        'draft_id': draftId,
+        'body_origin': resolved.origin.name,
+      },
+    );
     final document = InstructionDraftDocument(
       draftId: draftId,
       createdAt: DateTime.now().toUtc().toIso8601String(),
@@ -208,7 +220,7 @@ interface class InstructionDraftService {
       _fileSystem.path.join(directory, instructionDraftBodyFileName),
       bytes,
     );
-    return InstructionDraft(
+    final prepared = InstructionDraft(
       draftId: draftId,
       intent: document.intent,
       bodyOrigin: document.bodyOrigin,
@@ -219,6 +231,17 @@ interface class InstructionDraftService {
       metadataSha256: document.digest,
       createdAt: document.createdAt,
     );
+    context.log.success(
+      'instruction draft created',
+      attrs: {
+        'event': 'authoring.draft.created',
+        'draft_id': draftId,
+        'operation': inputs.operation.name,
+        'scope': context.scope.name,
+        'body_bytes': document.bodyByteLength,
+      },
+    );
+    return prepared;
   }
 
   /// Resolves one instruction body without creating a draft.
@@ -284,7 +307,7 @@ interface class InstructionDraftService {
       _fileSystem.path.join(draft.path, instructionDraftMetadataFileName),
       encoded,
     );
-    return InstructionDraft(
+    final updatedDraft = InstructionDraft(
       draftId: draft.draftId,
       intent: updated.intent,
       bodyOrigin: updated.bodyOrigin,
@@ -296,6 +319,17 @@ interface class InstructionDraftService {
       createdAt: updated.createdAt,
       hasWorkingCopy: draft.hasWorkingCopy,
     );
+    context.log.info(
+      'instruction draft intent updated',
+      attrs: {
+        'event': 'authoring.draft.updated',
+        'draft_id': draftId,
+        'operation': inputs.operation.name,
+        'scope': context.scope.name,
+        'working_copy_present': draft.hasWorkingCopy,
+      },
+    );
+    return updatedDraft;
   }
 
   /// Lists the retained drafts of the selected scope.
@@ -421,6 +455,14 @@ interface class InstructionDraftService {
     }
     _readBytes(bodyPath, draft.bodySha256);
     _io.copyFile(bodyPath, workingPath);
+    context.log.info(
+      'instruction draft working copy retained',
+      attrs: {
+        'event': 'authoring.draft.protected_copy_retained',
+        'draft_id': draftId,
+        'scope': context.scope.name,
+      },
+    );
     return workingPath;
   }
 
@@ -450,6 +492,17 @@ interface class InstructionDraftService {
       );
     }
     final plan = await service.plan(inputs, planOptions ?? options);
+    context.log.info(
+      'instruction draft resumed',
+      attrs: {
+        'event': 'authoring.draft.resumed',
+        'draft_id': draftId,
+        'operation': inputs.operation.name,
+        'scope': context.scope.name,
+        'plan_id': plan.planId,
+        'ready': plan.ready,
+      },
+    );
     return InstructionDraftResume(
       draft: draft,
       body: body,
@@ -484,7 +537,9 @@ interface class InstructionDraftService {
       );
     }
     final context = LifecycleContext.resolve(options, fileSystem: _fileSystem);
-    return _removeOwned(context, draftId);
+    final cleanup = await _removeOwned(context, draftId);
+    _logDraftCleanup(context, cleanup, 'discard');
+    return cleanup;
   }
 
   /// Removes one retained draft after a verified publication.
@@ -504,14 +559,47 @@ interface class InstructionDraftService {
       );
     }
     final context = LifecycleContext.resolve(options, fileSystem: _fileSystem);
+    final InstructionDraftCleanup cleanup;
     try {
-      return await _removeOwned(context, draftId);
+      cleanup = await _removeOwned(context, draftId);
     } on Exception catch (error) {
+      context.log.warning(
+        'instruction draft cleanup failed',
+        attrs: {
+          'event': 'authoring.draft.cleanup_failed',
+          'draft_id': draftId,
+          'scope': context.scope.name,
+          'failure_category': 'mamba_failure',
+        },
+      );
       return InstructionDraftCleanup(
         draftId: draftId,
         cleaned: false,
         reason: '$error',
       );
+    }
+    _logDraftCleanup(context, cleanup, 'post_publication');
+    return cleanup;
+  }
+
+  void _logDraftCleanup(
+    LifecycleContext context,
+    InstructionDraftCleanup cleanup,
+    String reason,
+  ) {
+    final attrs = <String, Object?>{
+      'event': cleanup.cleaned
+          ? 'authoring.draft.discarded'
+          : 'authoring.draft.cleanup_refused',
+      'draft_id': cleanup.draftId,
+      'scope': context.scope.name,
+      'cleanup_reason': reason,
+      'cleaned': cleanup.cleaned,
+    };
+    if (cleanup.cleaned) {
+      context.log.info('instruction draft discarded', attrs: attrs);
+    } else {
+      context.log.warning('instruction draft cleanup refused', attrs: attrs);
     }
   }
 

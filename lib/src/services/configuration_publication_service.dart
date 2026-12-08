@@ -7,7 +7,10 @@ import 'package:crypto/crypto.dart' show sha256;
 import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart' show MambaException;
+import 'package:logsmith/logsmith.dart';
 import 'package:path/path.dart' as p;
+
+import '../diagnostics/app_diagnostics.dart';
 
 import 'lifecycle_state_service.dart'
     show
@@ -18,6 +21,7 @@ import 'lifecycle_state_service.dart'
         LifecycleStateService;
 
 const maxConfigurationDocumentBytes = 8 * 1024 * 1024;
+final _configurationDiagnosticZone = Object();
 
 typedef ConfigurationProposal = String Function(String currentSource);
 
@@ -60,20 +64,76 @@ interface class ConfigurationPublicationService {
 
   Future<ConfigurationPublicationResult> publish(
     ConfigurationPublicationRequest request,
-  ) {
+  ) async {
+    final started = Stopwatch()..start();
     final path = _io.fs.path;
     final target = path.normalize(
       path.isAbsolute(request.targetPath)
           ? request.targetPath
           : path.join(_io.fs.currentDirectory.path, request.targetPath),
     );
-    return _state.runMutation(
-      context: request.context,
-      locations: [target],
-      body: () =>
-          _withTargetLock(target, () async => _publishLocked(request, target)),
+    request.context.log.info(
+      'configuration publication started',
+      attrs: <String, Object?>{
+        'event': 'configuration.publication.started',
+        'operation': 'publish',
+        'owned_unit': 'configuration_file',
+        'scope': request.context.scope.name,
+      },
     );
+    try {
+      final result = await _state.runMutation(
+        context: request.context,
+        locations: [target],
+        body: () => _withTargetLock(
+          target,
+          () async => runZoned(
+            () => _publishLocked(request, target),
+            zoneValues: <Object, Object?>{
+              _configurationDiagnosticZone: request.context.log,
+            },
+          ),
+        ),
+      );
+      request.context.log.success(
+        'configuration publication committed',
+        attrs: <String, Object?>{
+          'event': 'configuration.publication.committed',
+          'operation': 'publish',
+          'owned_unit': 'configuration_file',
+          'scope': request.context.scope.name,
+          'transaction_id': result.transactionId,
+          'duration_ms': started.elapsedMilliseconds,
+        },
+      );
+      return result;
+    } on MambaException catch (error) {
+      final refusal =
+          error.exitCode == 2 || error.exitCode == 4 || error.exitCode == 7;
+      (refusal ? request.context.log.warning : request.context.log.failure)(
+        'configuration publication ${refusal ? 'refused' : 'failed'}',
+        attrs: <String, Object?>{
+          'event': refusal
+              ? 'configuration.publication.refused'
+              : 'configuration.publication.failed',
+          'operation': 'publish',
+          'owned_unit': 'configuration_file',
+          'scope': request.context.scope.name,
+          'failure_category': _failureCategory(error),
+          'duration_ms': started.elapsedMilliseconds,
+        },
+      );
+      rethrow;
+    }
   }
+
+  String _failureCategory(MambaException error) => switch (error.exitCode) {
+    2 => 'invalid_input',
+    4 => 'refused',
+    6 => 'recovery_required',
+    7 => 'cancelled',
+    _ => 'operational',
+  };
 
   /// Inventories evidence only for the explicitly selected configuration target.
   Future<LifecycleResult> inspectRecovery({
@@ -690,6 +750,19 @@ interface class ConfigurationPublicationService {
     required bool targetChanged,
     required MambaException original,
   }) {
+    final log = Zone.current[_configurationDiagnosticZone];
+    final transactionId = transaction['transactionId'];
+    if (log is AppDiagnostics) {
+      log.warning(
+        'configuration publication rollback started',
+        attrs: <String, Object?>{
+          'event': 'configuration.publication.rollback_started',
+          'operation': 'publish',
+          'owned_unit': 'configuration_file',
+          if (transactionId is String) 'transaction_id': transactionId,
+        },
+      );
+    }
     final targetType = _io.type(target, followLinks: false);
     if (!targetChanged &&
         quarantined &&
@@ -698,9 +771,32 @@ interface class ConfigurationPublicationService {
             FileSystemEntityType.file) {
       _io.rename(quarantinePath, target);
       _advance(transactionPath, transaction, 'failedRestored');
+      if (log is AppDiagnostics) {
+        log.warning(
+          'configuration publication rollback completed',
+          attrs: <String, Object?>{
+            'event': 'configuration.publication.rollback_completed',
+            'operation': 'publish',
+            'owned_unit': 'configuration_file',
+            if (transactionId is String) 'transaction_id': transactionId,
+          },
+        );
+      }
       throw original;
     }
     _advance(transactionPath, transaction, 'recoveryRequired');
+    if (log is AppDiagnostics) {
+      log.warning(
+        'configuration publication requires recovery',
+        attrs: <String, Object?>{
+          'event': 'configuration.publication.recovery_required',
+          'operation': 'publish',
+          'owned_unit': 'configuration_file',
+          if (transactionId is String) 'transaction_id': transactionId,
+          'failure_category': 'recovery_required',
+        },
+      );
+    }
     throw MambaException(
       'Cannot safely publish configuration $target: target changed before '
       'staged rename; recovery evidence $transactionPath.',
@@ -952,6 +1048,20 @@ interface class ConfigurationPublicationService {
         jsonEncode(<String, Object?>{...transaction, 'phase': phase}),
       ),
     );
+    final log = Zone.current[_configurationDiagnosticZone];
+    final transactionId = transaction['transactionId'];
+    if (log is AppDiagnostics && transactionId is String) {
+      log.trace(
+        'configuration publication phase advanced',
+        attrs: <String, Object?>{
+          'event': 'configuration.publication.phase_advanced',
+          'operation': 'publish',
+          'owned_unit': 'configuration_file',
+          'transaction_id': transactionId,
+          'to_phase': phase,
+        },
+      );
+    }
   }
 
   fslib.Directory? _validatedStage(

@@ -3,7 +3,10 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
+import 'package:logsmith/logsmith.dart';
 import 'package:mamba/mamba.dart';
+
+import '../diagnostics/app_diagnostics.dart';
 
 import '../installation/resource_catalog.dart';
 import '../lifecycle/lifecycle_context.dart';
@@ -81,15 +84,17 @@ interface class RemoteImportAcquisitionService {
     AcquisitionService? acquisition,
     RemoteSnapshotStore? snapshots,
     Map<String, String>? environment,
+    AppDiagnostics? log,
   }) {
     final resolvedAcquisition =
-        acquisition ?? AcquisitionService(fileSystem: fileSystem);
+        acquisition ?? AcquisitionService(fileSystem: fileSystem, log: log);
     return RemoteImportAcquisitionService._(
       fileSystem,
       http ?? const RemoteProviderHttp(),
       resolvedAcquisition,
-      snapshots ?? RemoteSnapshotStore(fileSystem: fileSystem),
+      snapshots ?? RemoteSnapshotStore(fileSystem: fileSystem, log: log),
       environment ?? Platform.environment,
+      log,
     );
   }
 
@@ -99,6 +104,7 @@ interface class RemoteImportAcquisitionService {
     this._acquisition,
     this._snapshots,
     this._environment,
+    this._log,
   );
 
   final fslib.FileSystem _fileSystem;
@@ -106,6 +112,9 @@ interface class RemoteImportAcquisitionService {
   final AcquisitionService _acquisition;
   final RemoteSnapshotStore _snapshots;
   final Map<String, String> _environment;
+  final AppDiagnostics? _log;
+
+  AppDiagnostics get _diagnostics => _log ?? AppDiagnostics.sharedSilent;
 
   /// Runs one remote review and, unless the context is a dry run,
   /// publishes the reviewed snapshot into private storage.
@@ -115,6 +124,63 @@ interface class RemoteImportAcquisitionService {
     CatalogResourceType resourceType = CatalogResourceType.skill,
   }) async {
     final clock = Stopwatch()..start();
+    final profile = source.profile;
+    final sourceKind = source is RemoteRepositorySource
+        ? 'repository'
+        : 'artifact';
+    _diagnostics.info(
+      'remote review started',
+      attrs: {
+        'event': 'remote.review.started',
+        'provider': profile.provider.name,
+        'profile': profile.id,
+        'source_kind': sourceKind,
+      },
+    );
+    try {
+      final review = await _review(context, source, resourceType: resourceType);
+      _diagnostics.success(
+        'remote review completed',
+        attrs: {
+          'event': 'remote.review.completed',
+          'provider': profile.provider.name,
+          'profile': profile.id,
+          'source_kind': sourceKind,
+          'outcome': review.persisted ? 'persisted' : 'dry_run',
+          'bytes': review.downloadedBytes,
+          'files': review.content.files.length,
+          'snapshot_id': review.snapshotId,
+          'duration_ms': clock.elapsedMilliseconds,
+        },
+      );
+      return review;
+    } on MambaException catch (error) {
+      _diagnostics.failure(
+        'remote review failed',
+        attrs: {
+          'event': 'remote.review.failed',
+          'provider': profile.provider.name,
+          'profile': profile.id,
+          'source_kind': sourceKind,
+          'failure_category': error.exitCode == 6
+              ? 'cleanup_pending'
+              : error.exitCode == 3 || error.exitCode == 4
+              ? 'invalid_input'
+              : 'operational',
+          'duration_ms': clock.elapsedMilliseconds,
+        },
+      );
+      rethrow;
+    }
+  }
+
+  Future<RemoteImportReview> _review(
+    LifecycleContext context,
+    RemoteImportSource source, {
+    required CatalogResourceType resourceType,
+  }) async {
+    final clock = Stopwatch()..start();
+    final profile = source.profile;
     Duration remaining() {
       final left = remoteReviewDeadline - clock.elapsed;
       if (left <= Duration.zero) {
@@ -131,8 +197,8 @@ interface class RemoteImportAcquisitionService {
       environment: _environment,
       deadline: remoteReviewDeadline,
       clock: clock,
+      log: _diagnostics,
     );
-    final profile = source.profile;
     final credential = resolver.credentialFor(source);
     final AcquisitionWorkspace workspace;
     final Map<String, Object?> sourceEvidence;
@@ -142,6 +208,18 @@ interface class RemoteImportAcquisitionService {
     switch (source) {
       case RemoteRepositorySource repository:
         final resolved = await resolver.resolveRepository(profile, repository);
+        _diagnostics.info(
+          'remote repository resolved',
+          attrs: {
+            'event': 'remote.provider.resolved',
+            'provider': profile.provider.name,
+            'profile': profile.id,
+            'outcome': 'resolved',
+            'source_kind': 'repository',
+            'ref': resolved.requestedRef,
+            'commit': resolved.resolvedCommit,
+          },
+        );
         sourceEvidence = _repositoryEvidence(profile, repository, resolved);
         workspace = await _acquisition.acquire(
           AcquisitionRequest(
@@ -160,6 +238,17 @@ interface class RemoteImportAcquisitionService {
         final fetched = workspace.provenance.resolvedCommit;
         if (fetched == null ||
             fetched.toLowerCase() != resolved.resolvedCommit.toLowerCase()) {
+          _diagnostics.warning(
+            'remote ref pinning refused',
+            attrs: {
+              'event': 'remote.ref.changed_refused',
+              'provider': profile.provider.name,
+              'profile': profile.id,
+              'outcome': 'changed_ref',
+              'expected_commit': resolved.resolvedCommit,
+              'actual_commit': fetched,
+            },
+          );
           throw MambaException(
             'The remote ref moved between resolution and acquisition.',
             exitCode: 3,
@@ -167,6 +256,17 @@ interface class RemoteImportAcquisitionService {
         }
       case RemoteArtifactSource artifact:
         final resolved = await resolver.resolveArtifact(profile, artifact);
+        _diagnostics.info(
+          'remote artifact resolved',
+          attrs: {
+            'event': 'remote.provider.resolved',
+            'provider': profile.provider.name,
+            'profile': profile.id,
+            'outcome': 'resolved',
+            'source_kind': 'artifact',
+            'sha256': resolved.expectedSha256,
+          },
+        );
         sourceEvidence = _artifactEvidence(profile, artifact, resolved);
         workspace = await _acquisition.acquire(
           AcquisitionRequest(
@@ -186,12 +286,33 @@ interface class RemoteImportAcquisitionService {
             ? digest.substring('sha256:'.length)
             : digest;
         if (bare == null || bare.toLowerCase() != resolved.expectedSha256) {
+          _diagnostics.warning(
+            'remote artifact digest refused',
+            attrs: {
+              'event': 'remote.digest.refused',
+              'provider': profile.provider.name,
+              'profile': profile.id,
+              'outcome': 'digest_mismatch',
+              'expected_sha256': resolved.expectedSha256,
+              'actual_sha256': bare,
+            },
+          );
           throw MambaException(
             'The artifact payload does not match its expected SHA-256.',
             exitCode: 3,
           );
         }
         expectedArtifactSha256 = resolved.expectedSha256;
+        _diagnostics.success(
+          'remote artifact digest bound',
+          attrs: {
+            'event': 'remote.digest.bound',
+            'provider': profile.provider.name,
+            'profile': profile.id,
+            'outcome': 'verified',
+            'sha256': resolved.expectedSha256,
+          },
+        );
     }
 
     try {
@@ -204,6 +325,17 @@ interface class RemoteImportAcquisitionService {
         );
       }
       final staged = _stagePayload(workspace);
+      _diagnostics.info(
+        'remote payload staged',
+        attrs: {
+          'event': 'remote.payload.staged',
+          'provider': profile.provider.name,
+          'profile': profile.id,
+          'bytes': staged.content.totalBytes,
+          'files': staged.content.files.length,
+          'direct_file': staged.payloadFileName != null,
+        },
+      );
       // A direct-file artifact's staged bytes are the payload itself: the
       // digest bound before download must match the bytes actually kept,
       // not only the digest the acquisition layer reported. Archive
@@ -215,6 +347,17 @@ interface class RemoteImportAcquisitionService {
       if (expectedDigest != null && stagedName != null) {
         final stagedDigest = staged.content.files[stagedName]?.sha256;
         if (stagedDigest != expectedDigest) {
+          _diagnostics.warning(
+            'remote staged artifact digest refused',
+            attrs: {
+              'event': 'remote.digest.refused',
+              'provider': profile.provider.name,
+              'profile': profile.id,
+              'outcome': 'staged_digest_mismatch',
+              'expected_sha256': expectedDigest,
+              'actual_sha256': stagedDigest,
+            },
+          );
           throw MambaException(
             'The artifact payload does not match its expected SHA-256.',
             exitCode: 3,
@@ -257,6 +400,15 @@ interface class RemoteImportAcquisitionService {
       } on Exception {
         // The temporary workspace is best-effort cleanup; a retained
         // staging directory never leaks into the snapshot store.
+        _diagnostics.warning(
+          'remote acquisition cleanup pending',
+          attrs: {
+            'event': 'remote.cleanup.failed',
+            'provider': profile.provider.name,
+            'profile': profile.id,
+            'failure_category': 'cleanup_pending',
+          },
+        );
       }
     }
   }

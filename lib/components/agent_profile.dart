@@ -1,22 +1,21 @@
-import 'package:interact2/interact2.dart' as interact;
+import 'package:trelis/trelis.dart';
 
-import 'prompt_support.dart';
+import 'trelis_prompt_session.dart';
 
 final class AgentProfileComponent {
-  const AgentProfileComponent({
+  AgentProfileComponent({
     this.label = 'Native agent profile (Ctrl+C to cancel)',
-    this.select,
-  });
+    TrelisPromptSession? session,
+  }) : session = session ?? TrelisPromptSession();
 
   final String label;
-  final int Function(interact.Select)? select;
+  final TrelisPromptSession session;
 
   Future<String?> render() async {
     const options = ['claude', 'codex', 'pi-common', 'antigravity'];
-    final prompt = interact.Select(prompt: label, options: options);
-    final index = runPrompt(
-      () => select == null ? prompt.interact() : select!(prompt),
-    );
-    return index < 0 ? null : options[index];
+    final result = await session.select<String>(label, [
+      for (final option in options) Choice<String>(option, option),
+    ]);
+    return session.valueOrNull(result);
   }
 }

@@ -206,6 +206,54 @@ Future<void> main() async {
       });
     });
 
+    test('verbose acquisition diagnostics stay on stderr', () async {
+      await _withSandbox((sandbox) async {
+        final source = Directory(p.join(sandbox.root.path, 'verbose-skill'))
+          ..createSync();
+        File(p.join(source.path, 'SKILL.md')).writeAsStringSync(
+          '---\nname: review\ndescription: Reviews.\n---\nBody.\n',
+        );
+        final project = p.join(sandbox.work.path, 'verbose-project');
+        Directory(project).createSync();
+
+        final result = await _runCli(sandbox, [
+          'pack',
+          'install',
+          source.path,
+          '--type',
+          'skill',
+          '--target',
+          'claude',
+          '--method',
+          'copy',
+          '--scope',
+          'project',
+          '--cwd',
+          '$project${Platform.pathSeparator}',
+          '--project-root',
+          '$project${Platform.pathSeparator}',
+          '--home',
+          '${sandbox.home.path}${Platform.pathSeparator}',
+          '--format',
+          'json',
+          '--yes',
+          '-V',
+        ]);
+
+        expect(result.exitCode, 0, reason: result.stderr);
+        final envelope = jsonDecode(result.stdout) as Map<String, Object?>;
+        expect(envelope['operation'], 'pack.install');
+        expect(envelope['outcome'], 'completed');
+        expect(result.stderr, contains('acquisition.started'));
+        expect(result.stderr, contains('acquisition.completed'));
+        expect(result.stderr, isNot(contains('Body.')));
+        for (final line in const LineSplitter().convert(result.stderr)) {
+          expect(line, isNot(contains('\n')));
+          expect(line, isNot(contains('\r')));
+        }
+      });
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
     test(
       'the informational and rejected sequence does not mutate sentinels',
       () async {
@@ -361,8 +409,8 @@ Future<void> main() async {
             ...contextArgs,
           ], standardInput: 'n\n');
           expect(cancelled.exitCode, isNot(0));
-          // Raw-key interact2 prompts never read redirected stdin. Without a
-          // usable terminal approval fails closed after the read-only preview.
+          // Raw-key prompts never read redirected stdin. Without a usable
+          // terminal approval fails closed after the read-only preview.
           // No resource or management mutation is permitted by declining.
           expect(cancelled.stdout, isEmpty);
           expect(liveMarker.existsSync(), isTrue);

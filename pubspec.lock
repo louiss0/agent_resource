@@ -89,14 +89,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.2.0"
-  clock:
-    dependency: transitive
-    description:
-      name: clock
-      sha256: e51d50bca3217c9a9fa2b41a30e4a38971133f5f9ec7a3d57bae095007f1d28e
-      url: "https://pub.dev"
-    source: hosted
-    version: "1.1.3"
   collection:
     dependency: transitive
     description:
@@ -129,14 +121,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.0.7"
-  dart_console:
-    dependency: transitive
-    description:
-      name: dart_console
-      sha256: bf62b8016530fef83557c1f01867c281d0937dceb84204128819e6e925ddf73f
-      url: "https://pub.dev"
-    source: hosted
-    version: "4.1.4"
   dart_style:
     dependency: transitive
     description:
@@ -177,6 +161,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.2.0"
+  http:
+    dependency: transitive
+    description:
+      name: http
+      sha256: "87721a4a50b19c7f1d49001e51409bddc46303966ce89a65af4f4e6004896412"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.6.0"
   http_multi_server:
     dependency: transitive
     description:
@@ -193,22 +185,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "4.1.2"
-  interact2:
-    dependency: "direct main"
-    description:
-      name: interact2
-      sha256: "06034a9d0893477f55c5f890bc5625b04cc9062c17349daad1362bfae57184bc"
-      url: "https://pub.dev"
-    source: hosted
-    version: "4.0.0"
-  intl:
-    dependency: transitive
-    description:
-      name: intl
-      sha256: "1ca20c894b1717686a2319b8548763d812bc0aabdac580420a44c5178c57a867"
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.20.3"
   io:
     dependency: transitive
     description:
@@ -233,6 +209,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.3.0"
+  logsmith:
+    dependency: "direct main"
+    description:
+      name: logsmith
+      sha256: f75e6363c85055ee72ed391bceb561d5b4e2bdab1ff81c08211e8425e92758d4
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.0.0"
   mamba:
     dependency: "direct main"
     description:
@@ -409,6 +393,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.2.2"
+  termunicode:
+    dependency: transitive
+    description:
+      name: termunicode
+      sha256: "5fc14204c867d31f70effde2305fc0a598d696d4525c724528abe5d03bbfc625"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.3.0"
   test:
     dependency: "direct dev"
     description:
@@ -433,14 +425,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.6.21"
-  tint:
+  timezone:
     dependency: transitive
     description:
-      name: tint
-      sha256: "9652d9a589f4536d5e392cf790263d120474f15da3cf1bee7f1fdb31b4de5f46"
+      name: timezone
+      sha256: "9f4e5a1a0e4fef7dd3424842c0575db01bfb7a11730e8d55753fcd5c5c98767b"
       url: "https://pub.dev"
     source: hosted
-    version: "2.0.1"
+    version: "0.11.2"
   toml:
     dependency: "direct main"
     description:
@@ -449,6 +441,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.18.0"
+  trelis:
+    dependency: "direct main"
+    description:
+      name: trelis
+      sha256: b0fcb05b7f2fa6d9069971f80d0163d5d8a4f57015057c0de32c1f1bc27abdff
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.0.3"
   typed_data:
     dependency: transitive
     description:
@@ -505,14 +505,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.2.1"
-  win32:
-    dependency: transitive
-    description:
-      name: win32
-      sha256: d7cb55e04cd34096cd3a79b3330245f54cb96a370a1c27adb3c84b917de8b08e
-      url: "https://pub.dev"
-    source: hosted
-    version: "5.15.0"
   yaml:
     dependency: "direct main"
     description:

@@ -38,16 +38,20 @@ Future<bool> _defaultConfirmation(String prompt) =>
 
 /// Shared backup group registered below both native resource groups.
 final class LifecycleBackupCommand extends GroupCommand {
-  LifecycleBackupCommand.skill(SkillLifecycleService service)
-    : this._(_Resource.skill, service, null);
+  LifecycleBackupCommand.skill(
+    SkillLifecycleService service, {
+    LifecycleConfirmation? confirmation,
+  }) : this._(_Resource.skill, service, null, confirmation);
   LifecycleBackupCommand.agent(
     AgentLifecycleService service, {
     ParentConfigService? parentConfig,
     BoundRoleService? boundRole,
+    LifecycleConfirmation? confirmation,
   }) : this._(
          _Resource.agent,
          null,
          service,
+         confirmation,
          parentConfig ?? ParentConfigService(fileSystem: service.fileSystem),
          boundRole ?? BoundRoleService(fileSystem: service.fileSystem),
        );
@@ -56,6 +60,7 @@ final class LifecycleBackupCommand extends GroupCommand {
     _Resource resource,
     SkillLifecycleService? skill,
     AgentLifecycleService? agent, [
+    LifecycleConfirmation? confirmation,
     ParentConfigService? parentConfig,
     BoundRoleService? boundRole,
   ]) : super([
@@ -64,7 +69,7 @@ final class LifecycleBackupCommand extends GroupCommand {
            _Operation.backupList,
            skill,
            agent,
-           _defaultConfirmation,
+           confirmation ?? _defaultConfirmation,
            parentConfig,
            boundRole,
          ),
@@ -73,7 +78,7 @@ final class LifecycleBackupCommand extends GroupCommand {
            _Operation.restore,
            skill,
            agent,
-           _defaultConfirmation,
+           confirmation ?? _defaultConfirmation,
            parentConfig,
            boundRole,
          ),
@@ -82,7 +87,7 @@ final class LifecycleBackupCommand extends GroupCommand {
            _Operation.cleanup,
            skill,
            agent,
-           _defaultConfirmation,
+           confirmation ?? _defaultConfirmation,
            parentConfig,
            boundRole,
          ),
@@ -110,9 +115,11 @@ final class LifecycleActionCommand extends Command {
     AgentLifecycleService service, {
     ParentConfigService? parentConfig,
     BoundRoleService? boundRole,
+    LifecycleConfirmation? confirmation,
   }) => LifecycleActionCommand._agent(
     _Operation.adopt,
     service,
+    confirmation: confirmation,
     parentConfig: parentConfig,
     boundRole: boundRole,
   );
@@ -120,9 +127,11 @@ final class LifecycleActionCommand extends Command {
     AgentLifecycleService service, {
     ParentConfigService? parentConfig,
     BoundRoleService? boundRole,
+    LifecycleConfirmation? confirmation,
   }) => LifecycleActionCommand._agent(
     _Operation.replace,
     service,
+    confirmation: confirmation,
     parentConfig: parentConfig,
     boundRole: boundRole,
   );
@@ -130,9 +139,11 @@ final class LifecycleActionCommand extends Command {
     AgentLifecycleService service, {
     ParentConfigService? parentConfig,
     BoundRoleService? boundRole,
+    LifecycleConfirmation? confirmation,
   }) => LifecycleActionCommand._agent(
     _Operation.remove,
     service,
+    confirmation: confirmation,
     parentConfig: parentConfig,
     boundRole: boundRole,
   );
@@ -140,9 +151,11 @@ final class LifecycleActionCommand extends Command {
     AgentLifecycleService service, {
     ParentConfigService? parentConfig,
     BoundRoleService? boundRole,
+    LifecycleConfirmation? confirmation,
   }) => LifecycleActionCommand._agent(
     _Operation.recover,
     service,
+    confirmation: confirmation,
     parentConfig: parentConfig,
     boundRole: boundRole,
   );
@@ -155,7 +168,7 @@ final class LifecycleActionCommand extends Command {
   LifecycleActionCommand._agent(
     _Operation operation,
     AgentLifecycleService service, {
-    LifecycleConfirmation confirmation = _defaultConfirmation,
+    LifecycleConfirmation? confirmation,
     ParentConfigService? parentConfig,
     BoundRoleService? boundRole,
   }) : this._(
@@ -163,7 +176,7 @@ final class LifecycleActionCommand extends Command {
          operation,
          null,
          service,
-         confirmation,
+         confirmation ?? _defaultConfirmation,
          parentConfig ?? ParentConfigService(fileSystem: service.fileSystem),
          boundRole ?? BoundRoleService(fileSystem: service.fileSystem),
        );
@@ -173,10 +186,11 @@ final class LifecycleActionCommand extends Command {
     this._operation,
     this._skill,
     this._agent, [
-    this._confirmation = _defaultConfirmation,
+    LifecycleConfirmation confirmation = _defaultConfirmation,
     ParentConfigService? parentConfig,
     BoundRoleService? boundRole,
-  ]) : _parentConfig = parentConfig,
+  ]) : _confirmation = confirmation,
+       _parentConfig = parentConfig,
        _boundRole = boundRole,
        super(
          mandatoryPositionals: [

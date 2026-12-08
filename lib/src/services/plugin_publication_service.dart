@@ -1,7 +1,10 @@
 import 'package:crypto/crypto.dart';
 import 'package:file/file.dart';
 import 'package:file/local.dart' as local;
+import 'package:logsmith/logsmith.dart';
 import 'package:mamba/mamba.dart';
+
+import '../diagnostics/app_diagnostics.dart';
 
 import '../lifecycle/management_documents.dart';
 import '../plugin/no_replace_directory_move.dart';
@@ -104,20 +107,23 @@ interface class PluginPublicationService {
     LifecycleIO? io,
     ManagementDocuments? documents,
     NoReplaceDirectoryMove? move,
+    AppDiagnostics? log,
   }) {
     final resolvedIo = io ?? LifecycleIO(fs: fileSystem);
     return PluginPublicationService._(
       resolvedIo,
       documents ?? ManagementDocuments(resolvedIo),
       move ?? const NativeNoReplaceDirectoryMove(),
+      log ?? AppDiagnostics.sharedSilent,
     );
   }
 
-  PluginPublicationService._(this._io, this._documents, this._move);
+  PluginPublicationService._(this._io, this._documents, this._move, this._log);
 
   final LifecycleIO _io;
   final ManagementDocuments _documents;
   final NoReplaceDirectoryMove _move;
+  final AppDiagnostics _log;
 
   /// Publishes [request] or refuses.
   ///
@@ -129,6 +135,70 @@ interface class PluginPublicationService {
   Future<PluginPublicationResult> publish(
     PluginPublicationRequest request,
   ) async {
+    final started = Stopwatch()..start();
+    final plugin = _io.fs.path.basename(request.destination);
+    final attrs = <String, Object?>{
+      'plugin': plugin,
+      'operation': 'publish',
+      'publication_unit': 'plugin_package',
+      'file_count': request.package.files.length,
+      'bytes': request.package.files.fold<int>(
+        0,
+        (total, file) => total + file.bytes.length,
+      ),
+    };
+    _log.info(
+      'plugin publication started',
+      attrs: {'event': 'plugin.publication.started', ...attrs},
+    );
+    try {
+      final result = await _publish(request, attrs, started);
+      if (result.status == PluginPublicationStatus.published) {
+        _log.success(
+          'plugin publication completed',
+          attrs: {
+            'event': 'plugin.publication.completed',
+            ...attrs,
+            'outcome': 'published',
+            'duration_ms': started.elapsedMilliseconds,
+          },
+        );
+      } else {
+        _log.warning(
+          'plugin publication recovery required',
+          attrs: {
+            'event': 'plugin.publication.recovery_required',
+            ...attrs,
+            'outcome': 'uncertain',
+            'failure_category': 'placement_unverified',
+            'duration_ms': started.elapsedMilliseconds,
+          },
+        );
+      }
+      return result;
+    } on Object catch (error) {
+      final refused = error is MambaException;
+      final record = refused ? _log.warning : _log.failure;
+      record(
+        'plugin publication ${refused ? 'refused' : 'failed'}',
+        attrs: {
+          'event': refused
+              ? 'plugin.publication.refused'
+              : 'plugin.publication.failed',
+          ...attrs,
+          'failure_category': refused ? 'publication_refused' : 'operational',
+          'duration_ms': started.elapsedMilliseconds,
+        },
+      );
+      rethrow;
+    }
+  }
+
+  Future<PluginPublicationResult> _publish(
+    PluginPublicationRequest request,
+    Map<String, Object?> attrs,
+    Stopwatch started,
+  ) async {
     _requireSafeDestination(request.destination);
     final expected = _expectedMap(request.expected);
     _requireSafePackage(request.package, expected);
@@ -137,6 +207,10 @@ interface class PluginPublicationService {
 
     final staged = _stagingPath(request.destination);
     _documents.requireAbsent(staged);
+    _log.trace(
+      'plugin package staging started',
+      attrs: {'event': 'plugin.package.staging_started', ...attrs},
+    );
 
     try {
       _io.createDirectory(staged);
@@ -149,7 +223,25 @@ interface class PluginPublicationService {
         _io.write(target, file.bytes);
       }
       _requireTreeMatches(staged, expected);
+      _log.success(
+        'plugin staged package validated',
+        attrs: {
+          'event': 'plugin.validation.completed',
+          ...attrs,
+          'outcome': 'valid',
+          'phase': 'staged',
+          'duration_ms': started.elapsedMilliseconds,
+        },
+      );
       await request.validateStaged?.call(staged);
+      _log.info(
+        'plugin package staged',
+        attrs: {
+          'event': 'plugin.package.staged',
+          ...attrs,
+          'duration_ms': started.elapsedMilliseconds,
+        },
+      );
       // Narrow the race window; the no-replace primitive remains the
       // authoritative guarantee.
       _requireDestinationAbsent(request.destination);

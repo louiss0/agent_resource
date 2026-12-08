@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:agent_resource/src/diagnostics/app_diagnostics.dart';
+import 'package:logsmith/logsmith.dart';
 import 'package:agent_resource/src/installation/resource_catalog.dart';
 import 'package:archive/archive.dart';
 import 'package:agent_resource/src/services/acquisition_service.dart';
@@ -76,6 +78,89 @@ void main() {
               .readAsStringSync(),
           'unchanged',
         );
+      },
+    );
+
+    test('captures a value-free acquisition envelope', () async {
+      final records = <Record>[];
+      final log = AppDiagnostics.capturing(records.add, verbosity: 1);
+      fileSystem.directory('/sandbox/collection').createSync();
+      final workspace = await AcquisitionService(
+        fileSystem: fileSystem,
+        log: log,
+      ).acquire(request('collection'));
+      await workspace.close();
+
+      expect(records.map((record) => record.attrs['event']), [
+        'acquisition.started',
+        'acquisition.source.classified',
+        'acquisition.local.validation_completed',
+        'acquisition.completed',
+      ]);
+      expect(records.first.attrs['operation'], 'install');
+      expect(records.first.attrs['source_kind'], 'unknown');
+      expect(records.last.attrs['source_kind'], 'local');
+      expect(records.last.attrs['duration_ms'], isNonNegative);
+      expect(records.toString(), isNot(contains('sentinel')));
+    });
+
+    test('captures sanitized acquisition failure categories', () async {
+      final records = <Record>[];
+      final log = AppDiagnostics.capturing(records.add, verbosity: 1);
+
+      await expectLater(
+        AcquisitionService(
+          fileSystem: fileSystem,
+          log: log,
+        ).acquire(request('./missing/private-source')),
+        throwsA(isA<MambaException>()),
+      );
+
+      expect(records.map((record) => record.attrs['event']), [
+        'acquisition.started',
+        'acquisition.source.classified',
+        'acquisition.local.validation_refused',
+        'acquisition.failed',
+      ]);
+      expect(records.last.level, Level.error);
+      expect(records.last.attrs['failure_category'], 'invalid_input');
+      expect(records.last.attrs['duration_ms'], isNonNegative);
+      expect(records.toString(), isNot(contains('private-source')));
+    });
+
+    test(
+      'captures local staging and cleanup without resource content',
+      () async {
+        final records = <Record>[];
+        final log = AppDiagnostics.capturing(records.add, verbosity: 2);
+        final marker = fileSystem.file('/sandbox/private-resource.md')
+          ..writeAsStringSync('secret resource body');
+        final workspace = await AcquisitionService(
+          fileSystem: fileSystem,
+          log: log,
+        ).acquire(request(marker.path));
+        final staged = workspace.selectedFile!;
+        await workspace.close();
+
+        final stagedEvent = records.singleWhere(
+          (record) =>
+              record.attrs['event'] == 'acquisition.local.staging_completed',
+        );
+        expect(stagedEvent.level, Level.debug);
+        expect(stagedEvent.attrs['bytes'], 'secret resource body'.length);
+        expect(stagedEvent.attrs['duration_ms'], isNonNegative);
+        expect(
+          records
+              .singleWhere(
+                (record) =>
+                    record.attrs['event'] == 'acquisition.cleanup.completed',
+              )
+              .attrs['location_kind'],
+          'temporary',
+        );
+        expect(fileSystem.file(staged).existsSync(), isFalse);
+        expect(records.toString(), isNot(contains('secret resource body')));
+        expect(records.toString(), isNot(contains('private-resource')));
       },
     );
 
@@ -279,9 +364,10 @@ void main() {
         await fixture.serve();
         addTearDown(fixture.dispose);
 
-        final workspace = await AcquisitionService().acquire(
-          request(fixture.locator, ref: commit),
-        );
+        final records = <Record>[];
+        final log = AppDiagnostics.capturing(records.add, verbosity: 2);
+        final workspace = await AcquisitionService(log: log)
+            .acquire(request(fixture.locator, ref: commit));
         addTearDown(workspace.close);
 
         expect(
@@ -296,6 +382,45 @@ void main() {
         expect(
           Directory(p.join(workspace.selectedRoot, '.git')).existsSync(),
           isFalse,
+        );
+        final events = records.map((record) => record.attrs['event']).toList();
+        expect(
+          events,
+          containsAllInOrder([
+            'acquisition.git.staging_started',
+            'acquisition.git.fetch_completed',
+            'acquisition.git.commit_resolved',
+            'acquisition.git.archive_completed',
+            'acquisition.archive.extraction_completed',
+            'acquisition.git.validation_completed',
+            'acquisition.selection.completed',
+          ]),
+        );
+        final extraction = records.singleWhere(
+          (record) =>
+              record.attrs['event'] ==
+              'acquisition.archive.extraction_completed',
+        );
+        expect(extraction.attrs['bytes'], isNonNegative);
+        expect(extraction.attrs['omitted_entries'], 0);
+        expect(records.toString(), isNot(contains('selected revision')));
+        expect(records.toString(), isNot(contains('--depth=1')));
+
+        await expectLater(
+          AcquisitionService(log: log)
+              .acquire(request(fixture.locator, ref: 'missing-ref')),
+          throwsA(isA<MambaException>()),
+        );
+        final failure = records.singleWhere(
+          (record) => record.attrs['event'] == 'acquisition.git.fetch_failed',
+        );
+        expect(failure.attrs['phase'], 'fetch');
+        expect(failure.attrs['failure_category'], 'process_exit');
+        expect(failure.attrs['exit_code'], isNot(0));
+        expect(failure.attrs['duration_ms'], isNonNegative);
+        expect(
+          records.map((record) => record.attrs['event']),
+          contains('acquisition.cleanup.completed'),
         );
       },
       timeout: const Timeout(Duration(seconds: 30)),
@@ -672,6 +797,85 @@ void main() {
         );
       },
     );
+
+    test('captures HTTP status, digest, bytes and URL redaction', () async {
+      final records = <Record>[];
+      final log = AppDiagnostics.capturing(records.add, verbosity: 2);
+      final bytes = utf8.encode('private response body');
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) {
+        request.response
+          ..statusCode = HttpStatus.ok
+          ..add(bytes)
+          ..close();
+      });
+      final uri = Uri(
+        scheme: 'http',
+        host: '127.0.0.1',
+        port: server.port,
+        path: '/payload.bin',
+        userInfo: 'user:password',
+        queryParameters: const {'token': 'query-secret'},
+      );
+      // HTTPS is required for userinfo; use the query alone on loopback HTTP.
+      final locator = uri.replace(userInfo: '').toString();
+      final workspace = await AcquisitionService(log: log)
+          .acquire(request(locator));
+      addTearDown(workspace.close);
+
+      final response = records.singleWhere(
+        (record) =>
+            record.attrs['event'] == 'acquisition.http.response_completed',
+      );
+      expect(response.level, Level.debug);
+      expect(response.attrs['status'], HttpStatus.ok);
+      final completed = records.singleWhere(
+        (record) =>
+            record.attrs['event'] == 'acquisition.http.download_completed',
+      );
+      expect(completed.attrs['bytes'], bytes.length);
+      expect(completed.attrs['sha256'], sha256.convert(bytes).toString());
+      expect(
+        records.map((record) => record.attrs['event']),
+        contains('acquisition.http.digest_verified'),
+      );
+      expect(records.toString(), isNot(contains('query-secret')));
+      expect(records.toString(), isNot(contains('private response body')));
+    });
+
+    test('captures a byte-budget refusal without a response body', () async {
+      final records = <Record>[];
+      final log = AppDiagnostics.capturing(records.add, verbosity: 2);
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) async {
+        try {
+          const chunk = 1024 * 1024;
+          for (var sent = 0; sent <= 64 * chunk; sent += chunk) {
+            request.response.add(List<int>.filled(chunk, 0));
+            await request.response.flush();
+          }
+          await request.response.close();
+        } on HttpException {
+          // The client deliberately closes at the byte budget.
+        }
+      });
+
+      await expectLater(
+        AcquisitionService(log: log)
+            .acquire(request('http://127.0.0.1:${server.port}/oversized.bin')),
+        throwsA(isA<MambaException>()),
+      );
+      final refusal = records.singleWhere(
+        (record) =>
+            record.attrs['event'] == 'acquisition.http.download_refused',
+      );
+      expect(refusal.level, Level.warning);
+      expect(refusal.attrs['failure_category'], 'byte_budget');
+      expect(refusal.attrs['byte_limit'], 64 * 1024 * 1024);
+      expect(records.toString(), isNot(contains('oversized.bin')));
+    });
 
     test('applies the deadline across a trickling HTTP response', () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

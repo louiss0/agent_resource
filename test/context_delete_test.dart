@@ -6,6 +6,7 @@ import 'package:mamba/executor.dart';
 import 'package:test/test.dart';
 
 import 'support/context_test_support.dart';
+import 'support/trelis_prompt.dart';
 
 void main() {
   group('agent_resource', () {
@@ -27,6 +28,12 @@ void main() {
       group('delete', () {
         late fslib.FileSystem fs;
         late InstallationApprovalComponent approval;
+
+        InstallationApprovalComponent approvalFor(bool accepted) =>
+            InstallationApprovalComponent(
+              hasTerminal: () => true,
+              session: trelisSession(accepted ? 'y\r' : '/cancel\n'),
+            );
 
         const templateDir = '/sandbox/state/context-templates';
         const alphaDigest =
@@ -79,10 +86,7 @@ void main() {
 
         setUp(() {
           fs = MemoryFileSystem(style: FileSystemStyle.posix);
-          approval = InstallationApprovalComponent(
-            hasTerminal: () => false,
-            confirm: (_) => false,
-          );
+          approval = InstallationApprovalComponent(hasTerminal: () => false);
           for (final directory in [
             '/sandbox/project',
             '/sandbox/home',
@@ -95,10 +99,7 @@ void main() {
         test('selects and deletes a stored template interactively', () async {
           writeTemplate('alpha', 'one');
           writeTemplate('beta', 'beta rules\n');
-          approval = InstallationApprovalComponent(
-            hasTerminal: () => true,
-            confirm: (_) => true,
-          );
+          approval = approvalFor(true);
 
           final result = await execSelecting('beta', <String>['--interactive']);
 
@@ -124,10 +125,7 @@ void main() {
         });
 
         test('refuses selection when no templates are stored', () async {
-          approval = InstallationApprovalComponent(
-            hasTerminal: () => true,
-            confirm: (_) => true,
-          );
+          approval = approvalFor(true);
 
           expectFailure(
             await execSelecting('alpha', <String>['--interactive']),
@@ -139,10 +137,7 @@ void main() {
 
         test('cancels with exit 7 when the selector is dismissed', () async {
           writeTemplate('alpha', 'one');
-          approval = InstallationApprovalComponent(
-            hasTerminal: () => true,
-            confirm: (_) => true,
-          );
+          approval = approvalFor(true);
 
           expectFailure(
             await execSelecting(null, <String>['--interactive']),
@@ -154,10 +149,7 @@ void main() {
 
         test('refuses an omitted name in unattended mode', () async {
           writeTemplate('alpha', 'one');
-          approval = InstallationApprovalComponent(
-            hasTerminal: () => true,
-            confirm: (_) => true,
-          );
+          approval = approvalFor(true);
 
           expectFailure(
             await execSelecting('alpha', <String>[
@@ -176,10 +168,7 @@ void main() {
           () async {
             writeTemplate('alpha', 'alpha rules\n');
             writeTemplate('beta', 'beta rules\n');
-            approval = InstallationApprovalComponent(
-              hasTerminal: () => true,
-              confirm: (_) => true,
-            );
+            approval = approvalFor(true);
 
             final result = await exec(deleteCommand(['alpha']));
 
@@ -197,6 +186,7 @@ void main() {
                       contains('diagnostics:'),
                     ),
                   ),
+              reason: result is MambaFailureResult ? result.message : '',
             );
             expect(fs.file('$templateDir/alpha.md').existsSync(), isFalse);
             expect(
@@ -210,10 +200,7 @@ void main() {
           'declining interactive confirmation cancels with exit 7',
           () async {
             writeTemplate('alpha', 'alpha rules\n');
-            approval = InstallationApprovalComponent(
-              hasTerminal: () => true,
-              confirm: (_) => false,
-            );
+            approval = approvalFor(false);
 
             expectFailure(
               await exec(deleteCommand(['alpha'])),
@@ -371,10 +358,7 @@ void main() {
         });
 
         test('requires an explicit name even on a usable terminal', () async {
-          approval = InstallationApprovalComponent(
-            hasTerminal: () => true,
-            confirm: (_) => true,
-          );
+          approval = approvalFor(true);
 
           expectFailure(
             await exec(deleteCommand(['--format', 'json'])),

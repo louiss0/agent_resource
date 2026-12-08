@@ -6,6 +6,7 @@ import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
 import '../authoring/authoring_inputs.dart';
+import '../diagnostics/app_diagnostics.dart';
 import 'authoring_plan_service.dart';
 import 'authoring_publication_service.dart';
 import 'editor_interaction_service.dart';
@@ -117,30 +118,38 @@ interface class GuidedAuthoringService {
     GuidedValueRequest? ask,
     GuidedConfirmationRequest? confirm,
     bool Function()? terminal,
+    AppDiagnostics? diagnostics,
+    LifecycleStateService? state,
   }) {
     final io = LifecycleIO(fs: fileSystem);
-    final state = LifecycleStateService(io: io);
+    final resolvedState = state ?? LifecycleStateService(io: io);
     final draftService =
         drafts ??
         InstructionDraftService(
           fileSystem: fileSystem,
-          state: state,
+          state: resolvedState,
           standardInput: standardInput,
         );
     final planService =
-        plans ?? AuthoringPlanService(fileSystem: fileSystem, state: state);
+        plans ??
+        AuthoringPlanService(fileSystem: fileSystem, state: resolvedState);
     final editorService =
         editor ??
         EditorInteractionService(drafts: draftService, fileSystem: fileSystem);
     return GuidedAuthoringService._(
       planService,
-      publication ?? AuthoringPublicationService(fileSystem: fileSystem),
+      publication ??
+          AuthoringPublicationService(
+            fileSystem: fileSystem,
+            state: resolvedState,
+          ),
       draftService,
       editorService,
       ask,
       confirm,
       fileSystem,
       terminal,
+      diagnostics,
     );
   }
 
@@ -153,6 +162,7 @@ interface class GuidedAuthoringService {
     this._confirm,
     this._fileSystem,
     this._terminal,
+    this._diagnostics,
   );
 
   final AuthoringPlanService _plans;
@@ -163,6 +173,7 @@ interface class GuidedAuthoringService {
   final GuidedConfirmationRequest? _confirm;
   final fslib.FileSystem _fileSystem;
   final bool Function()? _terminal;
+  final AppDiagnostics? _diagnostics;
 
   /// The file system of the guided flow.
   fslib.FileSystem get fileSystem => _fileSystem;
@@ -192,6 +203,7 @@ interface class GuidedAuthoringService {
     GuidedAuthoringRequest request,
     LifecycleOptions options,
   ) async {
+    options = options.copyWith(log: _diagnostics ?? options.log);
     var inputs = request.inputs;
     _DraftReference? draft;
 
