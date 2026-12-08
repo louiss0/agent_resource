@@ -7,8 +7,6 @@ import 'package:mamba/mamba.dart';
 
 import 'interactive_prompts.dart';
 
-import 'src/resource_lifecycle_boundaries.dart';
-
 import 'src/skill_files.dart';
 import 'src/services/guided_authoring_service.dart';
 import 'src/services/prompt_read_service.dart';
@@ -42,7 +40,14 @@ final class SkillCommand extends GroupCommand {
            guided,
            fileSystem,
          ),
-         longDescription: renderBoundaryHelp(BoundaryResource.skill),
+         longDescription:
+             'Skills are reusable instruction packages that a coding harness '
+             'invokes when their description matches the task at hand. Use '
+             'these commands to author, inspect, validate, install, update, '
+             'and retire them across the supported harnesses. Mutating '
+             'commands always present a reviewed plan before anything is '
+             'written. Run `agent_resource support` for the operations '
+             'available to each resource.',
        );
 
   static List<Command> _children(
@@ -135,13 +140,11 @@ final class SkillListCommand(
         ],
         flags: [_verify],
         longDescription:
-            'Read-only management-aware Skill inventory. Scope defaults to '
-            'project. Project inventory includes the bounded cwd-to-project-root '
-            'ancestor chain. Destination filters presentation only. Managed '
-            'occurrences, tracked-missing records, unmanaged candidates, and '
-            'ownership-unverified states remain distinct. --verify performs a '
-            'fresh complete baseline comparison; without it modification is '
-            'notVerified. No management artifacts are created.',
+            'Inventory the skills visible at project or user scope, with '
+            'their destinations and management states. Managed, unmanaged, '
+            'and ownership-unverified occurrences are reported distinctly. '
+            'Pass --verify for a fresh comparison against the recorded '
+            'baselines. The inventory is read-only.',
       );
 
   final GuidedAuthoringService _guided;
@@ -225,11 +228,11 @@ final class InspectCommand extends Command {
          options: [_inspectSkill, _target],
          flags: [_content],
          longDescription:
-             'Inspect SKILL.md native views without instruction content by default. '
-             'Native validity is reported separately from source-only '
-             'installation admission and its per-method diagnostics. '
-             '--content returns the verbatim marker (up to 1,048,576 bytes); '
-             'it is not validation and cannot be combined with --target.',
+             'Examine one skill directory: how each consuming harness sees '
+             'its SKILL.md marker, whether it passes validation, and whether '
+             'it can be installed. The instruction content stays out of the '
+             'report unless you pass --content. Use it to understand a skill '
+             'before installing or editing it.',
        );
 
   final InspectOperation _inspect;
@@ -346,11 +349,10 @@ final class ValidateCommand extends Command {
        super(
          options: [_validateSkill, _target],
          longDescription:
-             'Validate SKILL.md per native consumer using native Skill or Prompt rules. '
-             'Without --target each view is reported separately. '
-             'Source-only installation admission is reported separately; '
-             'destination and ownership checks still apply. '
-             'Invalid or unclassified native views fail with status 2.',
+             'Check the SKILL.md of one skill directory against the native '
+             'rules of each consuming harness. Invalid or unclassified views fail with '
+             'status 2. Use it as a gate before installing or distributing a '
+             'skill. Validation is read-only.',
        );
   final PromptReadService _read;
   final SkillLifecycleService _lifecycle;

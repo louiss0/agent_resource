@@ -44,15 +44,11 @@ final class AuthoringActionCommand extends Command {
             'apply': const ['dry-run'],
         },
         longDescription:
-            'Offline transaction evidence only; no harness execution. '
-            'Inspection and default recovery/cleanup planning write nothing. '
-            'Apply requires --apply --yes --plan-id from a fresh review. '
-            'The recovery direction is fixed by the protected transaction '
-            'document. Completed inverse restore and the public authoring '
-            'apply remain gated. '
-            'Cleanup removes only the verified terminal private payload, '
-            'retaining the audit receipt; it forfeits the payload based '
-            'restore and it is not secure erasure.',
+            'Inspect the recorded evidence of one authoring transaction, or '
+            'complete, reverse, or clean up after an interrupted publication. '
+            'Nothing is written until you apply a freshly reviewed plan. Use '
+            'it when a publication was interrupted or when you want to audit '
+            'exactly what was published.',
       );
 
   final AuthoringRecoveryService _recovery;

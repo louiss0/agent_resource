@@ -38,9 +38,11 @@ final class AgentEditCommand extends Command {
            'apply': ['dry-run'],
          },
          longDescription:
-             'Edit an unchanged managed Agent through its recorded identity. '
-             'Unmanaged occurrences require explicit adoption. Planning is '
-             'read-only; publication uses retained lifecycle backups.',
+             'Edit the instructions of a managed agent through a reviewed '
+             'plan. The command verifies the recorded installation is '
+             'unchanged before touching it, so edits you made outside the tool '
+             'are never silently overwritten. Use it to evolve an agent the '
+             'tool already manages; unmanaged agents must be adopted first.',
        );
 
   final AgentAuthoringService _service;

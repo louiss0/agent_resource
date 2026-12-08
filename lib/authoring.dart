@@ -12,14 +12,22 @@ final class AuthoringCommand extends GroupCommand {
     AuthoringRecoveryService recovery, {
     InstructionDraftService? drafts,
     fslib.FileSystem fileSystem = const local.LocalFileSystem(),
-  }) : super([
-         for (final action in AuthoringAction.values)
-           AuthoringActionCommand(recovery, action),
-         AuthoringDraftCommand(
-           drafts ?? InstructionDraftService(fileSystem: fileSystem),
-           fileSystem: fileSystem,
-         ),
-       ]);
+  }) : super(
+         [
+           for (final action in AuthoringAction.values)
+             AuthoringActionCommand(recovery, action),
+           AuthoringDraftCommand(
+             drafts ?? InstructionDraftService(fileSystem: fileSystem),
+             fileSystem: fileSystem,
+           ),
+         ],
+         longDescription:
+             'Authoring operations create or edit native resources through '
+             'reviewed plans. Use these commands to inspect the evidence they '
+             'leave behind: transactions you can complete, reverse, or clean '
+             'up, and retained instruction drafts you can resume or discard. '
+             'Nothing is written until you apply a freshly reviewed plan.',
+       );
 
   @override
   String get name => 'authoring';

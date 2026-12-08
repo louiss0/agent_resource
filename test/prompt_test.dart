@@ -1288,7 +1288,7 @@ void main() {
                     .having(
                       (value) => value.output,
                       'help',
-                      contains('Offline transaction evidence'),
+                      contains('recorded evidence of one conversion'),
                     ),
               );
               final rejected = await invoke(

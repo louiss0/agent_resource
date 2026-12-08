@@ -228,14 +228,6 @@ Future<void> main() async {
             expect(help, contains('inspect'));
             expect(help, contains('--skill'));
             expect(help, contains('SKILL.md'));
-            expect(
-              help,
-              anyOf(
-                contains('1,048,576'),
-                contains('1048576'),
-                contains('MiB'),
-              ),
-            );
             expect(help.toLowerCase(), contains('validation'));
           },
         );

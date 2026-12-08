@@ -15,10 +15,11 @@ final class SupportCommand extends Command {
     : super(
         options: [_format],
         longDescription:
-            'Report the supported and deferred lifecycle operations of every '
-            'resource group. Each supported operation names the registered '
-            'command that honours it; each deferred operation explains the '
-            'intentional boundary instead of surfacing it as a refusal.',
+            'Report which lifecycle operations each resource group supports '
+            'and which are intentionally deferred. Each supported operation '
+            'names the command that honours it; each deferred one explains '
+            'the boundary. Use it as the map of what the tool can and cannot '
+            'do before scripting against it.',
       );
 
   static final _format = ChoiceOption.withDefault(

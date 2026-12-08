@@ -263,13 +263,12 @@ final class LifecycleActionCommand extends Command {
            ],
          ],
          longDescription:
-             'Offline local lifecycle management. Relative paths resolve against '
-             '--cwd. Dry-run is read-only and creates no management artifacts. '
-             'Destructive apply requires --yes or explicit --interactive '
-             'confirmation. No prompt occurs by default. Managed replacement '
-             'and removal require an unchanged baseline; no implicit rebaseline, '
-             'link conversion, registration, parent-setting, or network operation '
-             'is performed.',
+             'Manage the lifecycle of an installed resource: update, replace, '
+             'adopt, or remove it. Every change is previewed first, and '
+             'destructive application requires explicit confirmation. Managed '
+             'resources are only mutated while their recorded baseline is '
+             'unchanged, so edits you made outside the tool are never silently '
+             'overwritten.',
        );
 
   final _Resource _resource;

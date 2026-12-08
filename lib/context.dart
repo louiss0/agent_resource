@@ -4,7 +4,6 @@ import 'package:mamba/mamba.dart';
 
 import 'interactive_prompts.dart';
 
-import 'src/resource_lifecycle_boundaries.dart';
 
 import 'context_inject.dart';
 import 'context_read_commands.dart';
@@ -39,7 +38,12 @@ final class ContextCommand extends GroupCommand {
            templateSelection,
            hasTerminal,
          ),
-         longDescription: renderBoundaryHelp(BoundaryResource.context),
+         longDescription:
+             'Context templates are reusable Markdown bodies you inject into '
+             'the context files a coding harness reads. Use these commands to '
+             'create, edit, list, inspect, and delete templates, and to inject '
+             'them where you work. Injecting writes only the harness-native '
+             'context file you select.',
        );
 
   static List<Command> _children(

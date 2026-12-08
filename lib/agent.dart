@@ -8,7 +8,6 @@ import 'package:mamba/mamba.dart';
 
 import 'interactive_prompts.dart';
 
-import 'src/resource_lifecycle_boundaries.dart';
 
 import 'src/agent_inspection.dart';
 import 'src/agent_inventory.dart';
@@ -68,7 +67,13 @@ final class AgentCommand extends GroupCommand {
            conversion,
            guided,
          ),
-         longDescription: renderBoundaryHelp(BoundaryResource.agent),
+         longDescription:
+             'Agents are harness-native assistant definitions with their own '
+             'instructions, tools, and model choices. Use these commands to '
+             'discover, inspect, validate, author, convert, and retire them '
+             'across the supported harnesses. Mutating commands always present '
+             'a reviewed plan before anything is written. Run `agent_resource '
+             'support` for the operations available to each resource.',
        );
 
   static List<Command> _children(
@@ -154,22 +159,12 @@ final class AgentInspectCommand(
           'request': ['harness'],
         },
         longDescription:
-            'Read-only inspection of one native agent definition or one '
-            'Codex config-bound role selected by a version-1 request '
-            'envelope. Supply either a native file positional or --request, '
-            'never both. A native file requires an explicit --harness '
-            '(claude, codex, pi, or antigravity); Markdown is never auto-detected '
-            'between Claude and Pi. A request selects a Codex config-bound '
-            'role and cannot be combined with --harness. Relative native and '
-            'request paths resolve against --cwd when supplied. No harness, '
-            'provider, account, model registry, MCP server, hook, '
-            'extension, or credential helper is executed or probed. '
-            'Inspection is a complete analysis and may succeed with '
-            'validation.status failed and ready false; that does not mean '
-            'the candidate passed. Reports omit whole Markdown bodies and '
-            'developer_instructions, and never dump inline MCP/hook '
-            'configurations or sensitive values; --show-instructions adds '
-            'the exact instruction text only here on inspect.',
+            'Examine one native agent definition or one Codex config-bound '
+            'role without changing anything. The report covers structure, '
+            'validity, and readiness, keeping instruction bodies and '
+            'sensitive values out of view unless you pass '
+            '--show-instructions. Use it to understand exactly what an agent '
+            'declares before trusting, editing, or converting it.',
       );
 
   static final _nativeFile = FilePathPositional.optional(
@@ -264,23 +259,11 @@ final class AgentValidateCommand(
           'request': ['harness'],
         },
         longDescription:
-            'Explicit correctness gate for one native agent definition or '
-            'one Codex config-bound role selected by a version-1 request '
-            'envelope. Supply either a native file positional or --request, '
-            'never both. A native file requires an explicit --harness '
-            '(claude, codex, pi, or antigravity); Markdown is never auto-detected '
-            'between Claude and Pi. A request selects a Codex config-bound '
-            'role and cannot be combined with --harness. Relative native '
-            'and request paths resolve against --cwd when supplied. No '
-            'harness, provider, account, model registry, MCP server, hook, '
-            'extension, or credential helper is executed or probed. '
-            'Blocking native or product violations fail with status 2 and '
-            'human-readable diagnostics, with no success JSON even when '
-            '--format json was requested. Reports omit whole Markdown '
-            'bodies and developer_instructions, and never dump inline '
-            'MCP/hook configurations or sensitive values. Validation is '
-            'read-only and creates no records, caches, backups, logs, or '
-            'staging files.',
+            'Check one native agent definition or one Codex config-bound role '
+            'against the correctness rules of its harness. Invalid input '
+            'fails with status 2 and human-readable diagnostics. Use it as a '
+            'gate before publishing or converting an agent. Validation is '
+            'read-only.',
       );
 
   static final _nativeFile = FilePathPositional.optional(
@@ -417,28 +400,12 @@ final class AgentListCommand(
         ],
         flags: [_verify],
         longDescription:
-            'Read-only bounded inventory of native Agent occurrences. Scope '
-            'defaults to project; user and all require an explicit or captured '
-            'home context. Optional harness filters presentation. Claude and '
-            'Codex project inventories use the bounded cwd-to-project-root '
-            'ancestor chain; Pi uses the selected project boundary. Codex '
-            'config-declared roles retain binding provenance. Pi immediate '
-            'files are distinguished from deeper provider-specific candidates. '
-            'Additional read roots contribute only Claude project trees. '
-            'Traversal is limited to 64 ancestors, depth 16, 20,000 entries, '
-            '2,000 directories, and 64 MiB of metadata. Linked candidates are '
-            'reported without target reads; linked roots are refused. '
-            'Occurrence IDs are inventory identities, not managed installation '
-            'IDs or mutation selectors. Managed occurrences expose verified '
-            'installation IDs; unmanaged, tracked-missing, and '
-            'ownership-unverified states remain distinct. Without --verify, '
-            'modification is notVerified; verification never invents a missing '
-            'baseline comparison. Inventory makes no native '
-            'activation, runtime precedence, ownership, or uniqueness-winner '
-            'claim. Malformed candidates remain visible; incomplete required '
-            'coverage fails without partial JSON. No harness, agent, hook, MCP '
-            'server, extension, registry, account, or network probe is run, and '
-            'no files or management records are created.',
+            'Inventory the native agent definitions visible at project or '
+            'user scope across the supported harnesses. Each occurrence is '
+            'reported with its harness relationship and its management state: '
+            'managed, unmanaged, or ownership-unverified. Use it to discover '
+            'what exists before inspecting or managing one entry. The '
+            'inventory never executes or probes anything it finds.',
       );
 
   final GuidedAuthoringService _guided;

@@ -54,26 +54,19 @@ final class PluginValidateCommand extends Command {
          mandatoryPositionals: [_packageDirectory],
          options: [_targetOption, _formatOption],
          longDescription: '''
-Validate one plugin package directory against one target shape.
+Check one plugin package directory against the shape of its target format.
 
-The positional is the package root: the directory carrying the root
-plugin.json marker for portable and antigravity, or .claude-plugin/ for
-claude. A missing root, a non-directory, a linked root, or a root with
-no target marker is a usage refusal, never a verdict. When --target is
-omitted the target is detected from the package markers; ambiguous or
-undetectable markers are a usage refusal naming --target.
+The positional is the package root: the directory carrying the manifest
+marker of its format. When --target is omitted the target is detected
+from the package markers; an ambiguous or undetectable package is a
+usage refusal naming --target.
 
-Validation is a read-only static-shape check: it never executes or
-probes package content, never reads outside the package root, writes
-nothing, and makes no runtime, loading, invocation or compatibility
-claim about any harness. Harness-exclusive content — Claude commands,
-agents, hooks and userConfig; Antigravity rules, hooks and presentation
-metadata; portable extensions — is inventoried and reported as not
-assessed, never an error and never silently validated.
-
-Exit status is 0 for an intact package, 2 when the package carries error
-diagnostics (every diagnostic is enumerated, never truncated), 4 for
-usage refusals, and 1 for operational failures.''',
+Validation is read-only and enumerates every problem it finds: exit
+status 0 means intact, 2 means invalid, 4 means the invocation itself
+was refused. Content owned exclusively by one harness is reported as
+not assessed rather than silently validated. Validation is a static
+shape check: it makes no runtime, loading, or compatibility claim
+about any harness.''',
        );
 
   final fslib.FileSystem _fileSystem;

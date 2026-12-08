@@ -22,21 +22,29 @@ final class PackCommand extends GroupCommand {
        );
 
   PackCommand._(PackLifecycleService service, fslib.FileSystem fileSystem)
-    : super([
-        ...packLifecycleCommands(
-          PackResourceType.skill,
-          service,
-          canonical: true,
-          fileSystem: fileSystem,
-        ),
-        PackSourceCommand(
-          PackResourceType.skill,
-          service,
-          canonical: true,
-          fileSystem: fileSystem,
-        ),
-        PackDiscoverCommand(service, fileSystem: fileSystem),
-      ]);
+    : super(
+        [
+          ...packLifecycleCommands(
+            PackResourceType.skill,
+            service,
+            canonical: true,
+            fileSystem: fileSystem,
+          ),
+          PackSourceCommand(
+            PackResourceType.skill,
+            service,
+            canonical: true,
+            fileSystem: fileSystem,
+          ),
+          PackDiscoverCommand(service, fileSystem: fileSystem),
+        ],
+        longDescription:
+            'Packs are configured collections of resources you install as a '
+            'unit. Use these commands to install a pack, discover what it '
+            'contributes, and manage its source association. Installation '
+            'flows through the same reviewed safety machinery as individual '
+            'resources.',
+      );
 
   @override
   String get name => 'pack';

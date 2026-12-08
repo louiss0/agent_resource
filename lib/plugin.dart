@@ -26,13 +26,10 @@ final class PluginCommand extends GroupCommand {
            ),
            PluginValidateCommand(fileSystem: fileSystem),
          ],
-         longDescription: '''
-Create and validate plugin packages.
-
-`plugin scaffold` is the interactive authoring workflow: it asks the
-required questions, collects fresh Skills, MCP servers and opt-in metadata,
-and reports a read-only plan. `plugin validate` verifies one package
-directory against one target shape without writing anything.''',
+         longDescription: '''Plugins are portable packages of skills and MCP servers conforming to the Agent Plugins specification.
+Use `plugin scaffold` to author one interactively and `plugin validate` to check a package directory against its target shape.
+Scaffolding always produces a reviewed plan before anything is written.
+''',
        );
 
   @override

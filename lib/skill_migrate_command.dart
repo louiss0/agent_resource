@@ -28,10 +28,11 @@ final class SkillMigrateCommand extends Command {
         ],
         flags: [_dryRun, _yes, _dropPromptTargets],
         longDescription:
-            'Preview with --dry-run, then confirm the unchanged plan with '
-            '--reviewed-plan <planId> --yes. Specify --target to review a '
-            'canonical target change. Copy and source-link method changes at '
-            'the recorded target are also supported.',
+            'Move a managed skill between installation methods or '
+            'destinations, for example from a direct copy to the canonical '
+            'shared layout. Preview with --dry-run, then confirm the '
+            'unchanged plan to apply it. The skill content itself is '
+            'untouched.',
       );
 
   final SkillLifecycleService _service;

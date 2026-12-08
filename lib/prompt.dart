@@ -7,7 +7,6 @@ import 'package:mamba/mamba.dart';
 
 import 'interactive_prompts.dart';
 
-import 'src/resource_lifecycle_boundaries.dart';
 
 import 'conversion.dart';
 import 'lifecycle.dart' show LifecycleOutputFormat;
@@ -29,29 +28,38 @@ final class PromptCommand extends GroupCommand {
     GuidedAuthoringService? guided,
     ConversionRestoreService? restore,
     fslib.FileSystem fileSystem = const local.LocalFileSystem(),
-  }) : super([
-         PromptCreateCommand(
-           guided:
-               guided ??
-               GuidedAuthoringService(
-                 fileSystem: fileSystem,
-                 ask: interactiveGuidedValue,
-                 confirm: interactiveGuidedConfirmation,
-               ),
-         ),
-         ConversionCommand(coordinator, restore: restore),
-         PromptInspectCommand(
-           read ?? PromptReadService(fileSystem: fileSystem),
-         ),
-         PromptValidateCommand(
-           read ?? PromptReadService(fileSystem: fileSystem),
-         ),
-         PromptListCommand(
-           read ?? PromptReadService(fileSystem: fileSystem),
-           fileSystem: fileSystem,
-           guided: guided,
-         ),
-       ], longDescription: renderBoundaryHelp(BoundaryResource.prompt));
+  }) : super(
+         [
+           PromptCreateCommand(
+             guided:
+                 guided ??
+                 GuidedAuthoringService(
+                   fileSystem: fileSystem,
+                   ask: interactiveGuidedValue,
+                   confirm: interactiveGuidedConfirmation,
+                 ),
+           ),
+           ConversionCommand(coordinator, restore: restore),
+           PromptInspectCommand(
+             read ?? PromptReadService(fileSystem: fileSystem),
+           ),
+           PromptValidateCommand(
+             read ?? PromptReadService(fileSystem: fileSystem),
+           ),
+           PromptListCommand(
+             read ?? PromptReadService(fileSystem: fileSystem),
+             fileSystem: fileSystem,
+             guided: guided,
+           ),
+         ],
+         longDescription:
+             'Prompts are reusable instructions you invoke explicitly rather '
+             'than through automatic model selection. Use these commands to '
+             'author, inspect, validate, and inventory them in the native '
+             'forms each harness understands. Creating a prompt produces a '
+             'plain native file; prompts have no managed installation '
+             'lifecycle.',
+       );
 
   @override
   String get name => 'prompt';
@@ -97,13 +105,12 @@ final class PromptInspectCommand extends Command {
     : super(
         options: [_path, _target, _format],
         longDescription:
-            'Reads one explicit native source and reports its per-consumer '
-            'Prompt views. A directory is inspected as a skill-backed Prompt '
-            'package and a Markdown file as a standalone native template. '
-            'The report distinguishes the native form from the observed '
-            'placement and it never claims one universal classification. '
-            'The report never discloses an instruction body, never creates a '
-            'management artifact and never installs a resource.',
+            'Examine one native prompt source: a skill-backed package '
+            'directory or a standalone Markdown template. The report shows '
+            'how each consuming harness classifies it, since one source can '
+            'be a prompt for one harness and an ordinary skill for another. '
+            'The instruction body is never disclosed. Use it to understand '
+            'how a prompt will behave before distributing or editing it.',
       );
 
   final PromptReadService _read;
@@ -160,12 +167,10 @@ final class PromptValidateCommand extends Command {
     : super(
         options: [_path, _target, _format],
         longDescription:
-            'Validates one explicit native source against the selected '
-            'consuming harness. An invalid or unclassified view fails with '
-            'status 2. Without a selected harness every consumer view is '
-            'reported and every failing view fails the validation. The '
-            'validation is read-only: it never installs, never writes a '
-            'management artifact and never discloses an instruction body.',
+            'Check one native prompt source against the rules of the '
+            'consuming harnesses. Invalid views fail with status 2. Use it as '
+            'a gate before distributing a prompt. Validation is read-only and '
+            'never discloses the instruction body.',
       );
 
   final PromptReadService _read;
@@ -222,12 +227,10 @@ final class PromptListCommand extends Command {
            _piAgentDir,
          ],
          longDescription:
-             'Read-only inventory of the native Prompt surfaces: the Claude, '
-             'Codex, shared and Pi Skill roots and the Pi native template '
-             'root. Every occurrence is reported once with its per-consumer '
-             'Prompt views and its management state. The inventory creates no '
-             'management artifact, enrolls no membership and discloses no '
-             'instruction body.',
+             'Inventory the native prompt surfaces across the supported '
+             'harnesses and scopes. Each occurrence is reported once with its '
+             'per-harness classification and management state. Use it to '
+             'discover what prompts exist before inspecting them.',
        );
 
   final fslib.FileSystem _fileSystem;
