@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:io' as io;
 
+import 'package:agent_resource/src/diagnostics/app_diagnostics.dart';
 import 'package:agent_resource/src/lifecycle/backup_store.dart';
 import 'package:agent_resource/src/lifecycle/lifecycle_models.dart';
 import 'package:agent_resource/src/lifecycle/management_documents.dart';
 import 'package:crypto/crypto.dart';
 import 'package:file/memory.dart';
+import 'package:logsmith/logsmith.dart';
 import 'package:mamba/mamba.dart';
 import 'package:test/test.dart';
 
@@ -590,6 +592,99 @@ void main() {
         () => backup.copyWith(retention: 'unvalidated'),
         throwsA(isA<FormatException>()),
       );
+    });
+  });
+
+  group('diagnostics', () {
+    BackupStore storeWith(List<Record> records, int verbosity) => BackupStore(
+      io: LifecycleIO(fs: fs),
+      computeBaseline: testManifest(fs),
+      copySource: copySource,
+      log: AppDiagnostics.capturing(records.add, verbosity: verbosity),
+    );
+
+    List<String> events(List<Record> records) =>
+        records.map((record) => record.attrs['event']).cast<String>().toList();
+
+    test(
+      'backup creation and verification emit correlated records by verbosity',
+      () {
+        final root = sandbox();
+        final state = '$root/state';
+        final record = recordFor(
+          fs: fs,
+          root: root,
+          kind: ArtifactKind.skillCopy,
+          content: utf8.encode('private-artifact-bytes'),
+        );
+
+        final operational = <Record>[];
+        final operationalStore = storeWith(operational, 1);
+        final backup = operationalStore.createBackup(
+          state,
+          record,
+          'trx_${'3' * 32}',
+        );
+        expect(
+          events(operational),
+          containsAll(<String>[
+            'lifecycle.backup.creation_started',
+            'lifecycle.backup.created',
+          ]),
+        );
+        expect(
+          events(operational),
+          isNot(contains('lifecycle.backup.evidence_written')),
+        );
+        final created = operational.singleWhere(
+          (record) => record.attrs['event'] == 'lifecycle.backup.created',
+        );
+        expect(created.attrs['backup_id'], backup.backupId);
+        expect(created.attrs['transaction_id'], 'trx_${'3' * 32}');
+        expect(
+          operational.toString(),
+          isNot(contains('private-artifact-bytes')),
+        );
+
+        operationalStore.verifyBackup(backup);
+        expect(
+          events(operational),
+          isNot(contains('lifecycle.backup.verified')),
+        );
+
+        final trace = <Record>[];
+        final traced = storeWith(trace, 3);
+        traced.verifyBackup(backup);
+        expect(events(trace), contains('lifecycle.backup.verified'));
+      },
+    );
+
+    test('verification refusal warns with a stable failure category', () {
+      final root = sandbox();
+      final state = '$root/state';
+      final record = recordFor(
+        fs: fs,
+        root: root,
+        kind: ArtifactKind.skillCopy,
+        content: utf8.encode('copy'),
+      );
+      final records = <Record>[];
+      final refusing = storeWith(records, 1);
+      final backup = refusing.createBackup(state, record, 'trx_${'3' * 32}');
+      fs.file(backup.artifactPath).writeAsStringSync('tampered', flush: true);
+
+      expect(
+        () => refusing.verifyBackup(backup),
+        throwsA(isA<MambaException>()),
+      );
+
+      final refusal = records.singleWhere(
+        (record) =>
+            record.attrs['event'] == 'lifecycle.backup.verification_refused',
+      );
+      expect(refusal.attrs['backup_id'], backup.backupId);
+      expect(refusal.attrs['failure_category'], 'evidence_changed');
+      expect(refusal.message, isNot(contains('tampered')));
     });
   });
 
