@@ -559,35 +559,6 @@ List<LifecycleBoundary> boundariesFor(BoundaryResource resource) =>
         lifecycleBoundary(resource, operation),
     ];
 
-/// The text block rendered into resource-group help.
-String renderBoundaryHelp(BoundaryResource resource) {
-  final entries = <LifecycleBoundary>[
-    for (final operation in LifecycleBoundaryOperation.values)
-      lifecycleBoundary(resource, operation),
-  ];
-  final supported = [
-    for (final entry in entries)
-      if (entry.status == LifecycleBoundaryStatus.supported)
-        entry.operation.wireName,
-  ];
-  final lines = <String>[
-    'Lifecycle boundaries:',
-    '  supported: ${supported.join(', ')}',
-  ];
-  for (final entry in entries) {
-    if (entry.status == LifecycleBoundaryStatus.deferred) {
-      lines.add(
-        '  deferred ${entry.operation.wireName}: '
-        '${entry.deferredReason}',
-      );
-    }
-  }
-  for (final note in lifecycleBoundaryNotes[resource] ?? const <String>[]) {
-    lines.add('  note: $note');
-  }
-  return lines.join('\n');
-}
-
 /// The text rendering of the whole support matrix.
 String renderSupportMatrixText() {
   final lines = <String>[];

@@ -44,19 +44,11 @@ final class ConversionActionCommand extends Command {
             'apply': const ['dry-run'],
         },
         longDescription:
-            'Offline transaction evidence only; no harness execution. '
-            'Inspection and default recovery/restore/cleanup planning write '
-            'nothing. Apply requires --apply --yes --plan-id from a fresh '
-            'review. Recovery direction is fixed by the protected commit '
-            'decision. Restore is the inverse of a completed conversion: it '
-            'reinstates the original source from the retained independent '
-            'payload, retires the converted target and preserves the outgoing '
-            'target as evidence. A cleaned payload forfeits the restore. '
-            '--cleanup removes the retained private copies of a terminal '
-            'inverse restore and keeps its evidence document as an audit '
-            'tombstone. '
-            'Cleanup removes only verified terminal private payloads, retaining '
-            'the audit receipt; it forfeits payload-based restore and is not secure erasure.',
+            'Inspect the recorded evidence of one conversion, restore the '
+            'original source, or clean up retained copies after a finished '
+            'conversion. Nothing is written until you apply a freshly '
+            'reviewed plan. Use it to audit a conversion or to undo one you '
+            'no longer want.',
       );
 
   final ConversionCoordinator _coordinator;

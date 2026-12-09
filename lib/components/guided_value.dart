@@ -1,17 +1,18 @@
-import 'package:mamba/mamba.dart';
+import 'trelis_prompt_session.dart';
 
-/// Encapsulates a Clix-backed prompt behind one async `render`.
+/// Encapsulates a Trelis text prompt behind one async `render`.
 final class GuidedValueComponent {
-  const GuidedValueComponent({this.label = 'Project name'});
+  GuidedValueComponent({
+    this.label = 'Project name',
+    TrelisPromptSession? session,
+  }) : session = session ?? TrelisPromptSession();
 
-  /// The question shown to the reader.
   final String label;
+  final TrelisPromptSession session;
 
-  /// Shows the prompt and returns what the reader typed.
-  ///
-  /// Returns `null` when the reader submits a blank line.
+  /// Returns null for blank input and every non-accepted interaction outcome.
   Future<String?> render() async {
-    final value = await ClixInput(prompt: label).interact();
-    return value.isEmpty ? null : value;
+    final value = session.valueOrNull(await session.textInput(label));
+    return value == null || value.trim().isEmpty ? null : value.trim();
   }
 }

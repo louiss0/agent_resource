@@ -203,14 +203,12 @@ final class McpRegisterCommand extends McpMutationCommand {
         service,
         McpMutationOperation.register,
         McpMutationInputs(),
-        'Register one new MCP server registration interactively by default: '
-        'preview a complete redacted plan, require explicit approval, then '
-        'edit only the selected named entry in the shared native file. Stdio '
-        'uses --command/--args/--env; HTTP uses --url/--header. Newly supplied '
-        'credential values must be environment-variable or command references. '
-        'The resulting entry is validated statically before any write. '
-        'Unattended runs require complete explicit inputs, --ack-mcp-risk, '
-        'and a reviewed --plan-id.',
+        'Register a new MCP server for a selected harness and scope. '
+        'Supply a stdio command with its arguments and environment '
+        'references, or an HTTP endpoint with its headers; newly supplied '
+        'credentials must be environment-variable or command references '
+        'rather than literal secrets. You review the complete redacted '
+        'entry before anything is written.',
       );
 
   @override
@@ -227,12 +225,11 @@ final class McpReplaceCommand extends McpMutationCommand {
         service,
         McpMutationOperation.replace,
         McpMutationInputs(),
-        'Replace one managed MCP registration with a complete desired entry. '
-        'Supply exactly one transport and every field to retain; omitted fields '
-        'are removed, including existing credentials. Review shows the redacted '
-        'old and proposed entries before approval. Externally changed state requires reviewed '
-        '--allow-drift resolution with a --plan-id. The resulting entry is '
-        'validated statically before any write.',
+        'Replace one managed MCP server registration with a complete new '
+        'definition. Because the entry is rewritten wholesale, supply '
+        'every field you want to keep: omitted fields, including '
+        'credentials, are dropped. You review the old and new entries '
+        'side by side before anything is written.',
       );
 
   @override
@@ -249,9 +246,11 @@ final class McpAdoptCommand extends McpMutationCommand {
         service,
         McpMutationOperation.adopt,
         McpMutationInputs(),
-        'Adopt one existing untracked MCP registration after a reviewed plan '
-        'and approval. Records the ownership baseline in the Management '
-        'ledger WITHOUT rewriting the native entry.',
+        'Bring an existing untracked MCP registration under management '
+        'without rewriting it. After approval the tool records ownership, '
+        'so future mutations are protected by drift detection. Use it '
+        'when you want lifecycle protection for a registration you '
+        'already have.',
       );
 
   @override
@@ -268,9 +267,10 @@ final class McpUnregisterCommand extends McpMutationCommand {
         service,
         McpMutationOperation.unregister,
         McpMutationInputs(),
-        'Unregister one managed MCP server after a reviewed plan, approval, '
-        'and a drift check. Removes only the selected named entry from the '
-        'shared native file and drops its ownership record.',
+        'Remove one managed MCP server registration after review. Only '
+        'the selected entry is removed from the shared configuration '
+        'file, and its ownership record is dropped. A drift check '
+        'protects edits made outside the tool.',
       );
 
   @override

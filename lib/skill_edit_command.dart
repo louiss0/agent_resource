@@ -10,11 +10,10 @@ final class SkillEditCommand extends GuidedCreateCommand {
         kind: AuthoringKind.skill,
         options: <Option<Object?>>[_source],
         longDescription:
-            'Edit one native Skill through its reviewed authoring plan. '
-            'Select the source Skill directory with --source and the native '
-            'profile with --profile or --harness. A plan is read-only; '
-            'publication requires --apply with the reviewed --plan-id and '
-            '--yes, or an explicit interactive review.',
+            'Edit one native skill through a reviewed plan. You select the '
+            'source directory and target profile, review the proposed '
+            'changes, then publish them explicitly. Use it to iterate on a '
+            'skill with the same safety review as creating one.',
       );
 
   static final _source = StringOption(

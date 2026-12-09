@@ -1,8 +1,10 @@
+import 'package:agent_resource/src/diagnostics/app_diagnostics.dart';
 import 'package:agent_resource/src/lifecycle/management_documents.dart';
 import 'package:agent_resource/src/services/plugin_publication_service.dart';
 import 'package:agent_resource/src/plugin/plugin_target.dart';
 import 'package:agent_resource/src/services/plugin_scaffold_service.dart';
 import 'package:file/memory.dart';
+import 'package:logsmith/logsmith.dart';
 import 'package:mamba/mamba.dart';
 import 'package:test/test.dart';
 
@@ -16,6 +18,7 @@ void main() {
   late List<String> reviews;
   late MemoryNoReplaceMove move;
   late PluginScaffoldService service;
+  late List<Record> records;
 
   setUp(() {
     fs = MemoryFileSystem(style: FileSystemStyle.posix);
@@ -25,6 +28,8 @@ void main() {
     confirmations = <String>[];
     confirmAnswers = <bool>[];
     reviews = <String>[];
+    records = <Record>[];
+    final log = AppDiagnostics.capturing(records.add, verbosity: 1);
     move = MemoryNoReplaceMove(fs);
     service = PluginScaffoldService(
       fileSystem: fs,
@@ -39,7 +44,9 @@ void main() {
         fileSystem: fs,
         io: LifecycleIO(fs: fs),
         move: move,
+        log: log,
       ),
+      log: log,
     );
   });
 
@@ -519,6 +526,11 @@ void main() {
           expect(error.exitCode, 2);
           expect(error.message, contains('validation'));
         }
+        final refusal = records.singleWhere(
+          (record) => record.attrs['event'] == 'plugin.validation.refused',
+        );
+        expect(refusal.attrs['failure_category'], 'specification');
+        expect(refusal.attrs['finding_count'], greaterThan(0));
         expect(
           fs.directory('/sandbox/project/demo-plugin').existsSync(),
           isFalse,

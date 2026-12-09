@@ -38,12 +38,12 @@ final class AgentConvertCommand extends Command {
            'apply': ['dry-run'],
          },
          longDescription:
-             'Preview-first conversion between Claude, Codex standalone or '
-             'config-bound roles, the common Pi profile, and Antigravity. '
-             'Explicit native '
-             'model, tool, effort, reference, and field decisions are required. '
-             'The source and bindings remain unchanged; behavior-lossless or '
-             'runtime-equivalent conversion is never claimed.',
+             'Convert one native agent definition between the supported '
+             'harnesses, previewing every adaptation before anything is '
+             'written. Because harnesses differ, you decide how model, tool, '
+             'and field differences are resolved rather than the tool '
+             'guessing. The source agent remains unchanged. Use it when moving '
+             'an agent from one harness to another.',
        );
 
   final fslib.FileSystem _fileSystem;

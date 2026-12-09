@@ -23,6 +23,7 @@ final class AcquisitionRequest {
     this.archive,
     this.bearerToken,
     this.allowedRedirectHosts,
+    this.operation = 'install',
   });
 
   final String locator;
@@ -49,6 +50,9 @@ final class AcquisitionRequest {
   /// rules; when set, a redirect leaving the documented delivery hosts is
   /// refused.
   final Set<String>? allowedRedirectHosts;
+
+  /// The caller-owned operation identity used in diagnostics.
+  final String operation;
 }
 
 final class AcquisitionProvenance {

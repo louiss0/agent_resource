@@ -6,8 +6,7 @@ import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
 import 'interactive_prompts.dart';
-
-import 'src/resource_lifecycle_boundaries.dart';
+import 'src/diagnostics/app_diagnostics.dart';
 
 import 'mcp_convert.dart';
 import 'mcp_lifecycle_commands.dart';
@@ -32,6 +31,9 @@ final class McpCommand extends GroupCommand {
     McpRecoveryService? recovery,
     McpConversionService? conversion,
     fslib.FileSystem fileSystem = const local.LocalFileSystem(),
+    Future<bool> Function(String)? planApproval,
+    Future<bool> Function(String)? conversionApproval,
+    AppDiagnostics? diagnostics,
   }) : super(
          _children(
            inspection,
@@ -40,8 +42,17 @@ final class McpCommand extends GroupCommand {
            recovery,
            conversion,
            fileSystem,
+           planApproval,
+           conversionApproval,
+           diagnostics,
          ),
-         longDescription: renderBoundaryHelp(BoundaryResource.mcp),
+         longDescription:
+             'MCP server registrations connect a coding harness to external '
+             'tool and data servers. Use these commands to inventory, inspect, '
+             'validate, register, convert, and remove them across the '
+             'supported harnesses. Credential values are redacted in every '
+             'report, and no server is ever contacted. Mutating commands '
+             'present a reviewed plan before anything is written.',
        );
 
   static List<Command> _children(
@@ -51,28 +62,34 @@ final class McpCommand extends GroupCommand {
     McpRecoveryService? recovery,
     McpConversionService? conversion,
     fslib.FileSystem fileSystem,
+    Future<bool> Function(String)? planApproval,
+    Future<bool> Function(String)? conversionApproval,
+    AppDiagnostics? diagnostics,
   ) {
     final service = inspection ?? McpInspectionService(fileSystem: fileSystem);
     final validationService =
-        validation ?? McpValidationService(fileSystem: fileSystem);
+        validation ??
+        McpValidationService(fileSystem: fileSystem, log: diagnostics);
     final mutationService =
         mutation ??
         McpMutationService(
           fileSystem: fileSystem,
-          approve: interactiveMcpPlanApproval,
+          approve: planApproval ?? interactiveMcpPlanApproval,
+          log: diagnostics,
         );
     final recoveryService =
         recovery ??
         McpRecoveryService(
           fileSystem: fileSystem,
           mutation: mutationService,
-          approve: interactiveMcpPlanApproval,
+          approve: planApproval ?? interactiveMcpPlanApproval,
         );
     final conversionService =
         conversion ??
         McpConversionService(
           fileSystem: fileSystem,
-          approve: interactiveMcpConversionApproval,
+          approve: conversionApproval ?? interactiveMcpConversionApproval,
+          log: diagnostics,
         );
     return <Command>[
       McpListCommand(service),
@@ -113,14 +130,11 @@ final class McpListCommand extends Command {
         ],
         flags: [_verify],
         longDescription:
-            'Read-only, management-aware MCP registration inventory across '
-            'Claude Code, Codex, Pi, and Antigravity. Discovers native configuration '
-            'for the selected harnesses and scopes and classifies each entry '
-            'as managed, unmanaged, or ownership-unverified. This is passive '
-            'static discovery: it never launches, connects to, or '
-            'authenticates against a server and never claims runtime '
-            'activation. --verify discloses fresh baseline digests; it never '
-            'verifies runtime activation.',
+            'Inventory the MCP server registrations visible across the '
+            'supported harnesses and scopes. Each entry is classified as '
+            'managed, unmanaged, or ownership-unverified. Use it to see what '
+            'is registered where before operating on one server. Discovery is '
+            'passive: no server is ever contacted.',
       );
 
   static final _harness = ChoiceOption(
@@ -197,11 +211,10 @@ final class McpInspectCommand extends Command {
           _stateDir,
         ],
         longDescription:
-            'Read-only inspection of one MCP registration selected by name '
-            'plus explicit harness and scope. Renders the native shape with '
-            'literal credential values redacted, disclosing references and '
-            'sanitized endpoints only. Never writes to the native file and '
-            'never launches, connects to, or authenticates against a server.',
+            'Examine one MCP server registration selected by name, harness, '
+            'and scope. The report shows the native shape with credential '
+            'values redacted. Use it to review exactly what a harness will '
+            'use before changing or converting the registration.',
       );
 
   static final _name = StringOption(
@@ -281,13 +294,10 @@ final class McpValidateCommand extends Command {
           _stateDir,
         ],
         longDescription:
-            'Statically validates one MCP registration selected by --name '
-            'plus explicit --harness and --scope. Occurrences and paths are '
-            'not selectors: path options only resolve the bounded native '
-            'location. Uses one shared per-harness Zema contract with '
-            'value-free diagnostics and a static schema/reference '
-            'correctness claim. Native configuration is read only; no '
-            'server is launched, connected to, or authenticated.',
+            'Check one MCP server registration against the static contract of '
+            'its harness. Diagnostics never disclose secret values. Use it as '
+            'a gate before trusting or converting a registration. Validation '
+            'is read-only and never contacts the server.',
       );
 
   static final _name = StringOption.required(

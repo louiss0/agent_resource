@@ -56,6 +56,48 @@ List<String> _upperLayerClosureOffenders(Iterable<String> roots) =>
     _dependencyClosure(roots).where(_upperLayerDependency).toList()..sort();
 
 void main() {
+  group('interaction architecture', () {
+    test('production code has no legacy prompt dependency or helpers', () {
+      final offenders = <String>[];
+      for (final entity in Directory('lib').listSync(recursive: true)) {
+        if (entity is! File || !entity.path.endsWith('.dart')) continue;
+        final source = entity.readAsStringSync();
+        for (final token in const [
+          'package:interact2/',
+          'ClixInput(',
+          'ClixSelector(',
+          'runPrompt(',
+        ]) {
+          if (source.contains(token)) offenders.add('${entity.path}: $token');
+        }
+      }
+      expect(
+        File('pubspec.yaml').readAsStringSync(),
+        isNot(contains('interact2:')),
+      );
+      expect(
+        offenders,
+        isEmpty,
+        reason:
+            'Trelis owns prompt interaction and terminal restoration; legacy '
+            'prompt dependencies and adapters must not return',
+      );
+    });
+
+    test('services do not import terminal UI packages', () {
+      final servicesDir = Directory('lib/src/services');
+      final offenders = <String>[];
+      for (final entity in servicesDir.listSync(recursive: true)) {
+        if (entity is! File || !entity.path.endsWith('.dart')) continue;
+        final source = entity.readAsStringSync();
+        for (final token in const ['package:trelis/', 'package:interact2/']) {
+          if (source.contains(token)) offenders.add('${entity.path}: $token');
+        }
+      }
+      expect(offenders, isEmpty);
+    });
+  });
+
   group('service layer boundaries', () {
     final servicesDir = Directory('lib/src/services');
 

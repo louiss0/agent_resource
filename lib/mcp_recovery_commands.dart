@@ -106,10 +106,9 @@ final class McpBackupListCommand extends Command {
           inputs._scope,
         ],
         longDescription:
-            'Lists protected MCP entry backups under the Agent Resource state '
-            'root. Each backup retains only one selected native entry and a '
-            'whole-file fingerprint, never a whole shared configuration file. '
-            'Credential-bearing values are redacted in every output.',
+            'List the protected backups retained for MCP entries, with '
+            'credential values redacted. Use it to find a backup before '
+            'restoring one.',
       );
 
   final McpRecoveryService _service;
@@ -213,10 +212,10 @@ final class McpBackupRestoreCommand extends McpEvidenceCommand {
     : super(
         service,
         McpRecoveryInputs(),
-        'Restores only the selected MCP entry from one retained backup after a '
-        'fresh reviewed plan built from current native bytes and the current '
-        'management baseline. A stale plan or a changed shared file is refused. '
-        'Unrelated keys, comments and bytes survive; no whole file is replaced.',
+        'Restore one retained MCP entry backup into its native '
+        'configuration. Only the selected entry is written; everything '
+        'else in the shared file survives. You review a fresh plan '
+        'against the current state before anything is restored.',
       );
 
   @override
@@ -232,9 +231,9 @@ final class McpBackupCleanupCommand extends McpEvidenceCommand {
     : super(
         service,
         McpRecoveryInputs(),
-        'Removes only the explicitly selected, eligible backup evidence after '
-        'review. Evidence still referenced by a recoverable transaction is '
-        'never erased. No native configuration file is touched.',
+        'Remove retained MCP backup evidence you no longer need, after '
+        'review. Backups still referenced by a recoverable transaction '
+        'are never erased. No native configuration file is touched.',
       );
 
   @override
@@ -261,12 +260,11 @@ final class McpRecoverCommand extends Command {
         ],
         flags: <Flag<Object?>>[...inputs._reviewFlags, inputs._ackMcpRisk],
         longDescription:
-            'Completes or rolls back an interrupted MCP mutation using a '
-            'reviewed action that must be provable from the recorded phase. '
-            'Only the affected native entry is written; unrelated content is '
-            'preserved. Inconsistent or substituted evidence and an '
-            'unprovable decision are refused. Without --transaction-id the '
-            'pending transactions are inspected read-only.',
+            'Complete or roll back an interrupted MCP mutation using the '
+            'recorded transaction evidence. Run without selecting a '
+            'transaction to see what is pending. Only the affected entry is '
+            'ever written, and inconsistent evidence is refused rather than '
+            'guessed at.',
       );
 
   final McpRecoveryService _service;

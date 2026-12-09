@@ -49,29 +49,13 @@ final class AgentCreateCommand extends GuidedCreateCommand {
          ],
          flags: const [_ackClientsStopped],
          longDescription:
-             'Create one native Agent, or one explicit Codex bound-role '
-             'Agent, from named native selections and a plain-text '
-             'instruction body. Select the native profile explicitly with '
-             '--profile; it is never inferred from a file name. The '
-             'instruction body comes from --body-file, --body-stdin or '
-             '--body-text; on a usable terminal the guided flow opens the '
-             'configured editor for the body when no body was supplied. The '
-             'route buffers a piped standard input, and the buffer is used '
-             'only when --body-stdin selects it; an interactive terminal is '
-             'never read. A new output is author-only: no installation '
-             'record is created '
-             'unless --manage selects a supported managed form. The '
-             'reviewed proposal names its target, its ownership and its '
-             'changes before the publication is confirmed. --dry-run plans '
-             'without an editor, without a draft and without a write. A '
-             'published output removes the retained application-owned draft '
-             'and never removes the original body file. The bound-role '
-             'route publishes the reviewed Codex definition of '
-             '--definition-source and registers the role in the declaring '
-             'config only when --ownership selects it; a registration '
-             'requires --ack-clients-stopped and a separate approval. No '
-             'harness, provider or client is executed. The retired JSON '
-             'operation request is refused: $agentCreateMigrationGuidance',
+             'Author one native agent definition, or one explicit Codex bound '
+             'role, from a plain-text instruction body. Supply the body from a '
+             'file, standard input, or inline text, or compose it in your '
+             'editor when running interactively. You review the proposed '
+             'definition, its target, and its ownership before anything is '
+             'published. The result is a plain native file unless you '
+             'explicitly choose a managed installation.',
        );
 
   final BoundRoleAuthoringService _boundRole;

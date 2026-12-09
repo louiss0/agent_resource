@@ -3,12 +3,13 @@ import 'dart:io';
 
 import 'package:mamba/mamba.dart';
 
+import 'diagnostic_executor.dart';
 import 'src/services/lifecycle_state_service.dart';
 import 'src/services/skill_lifecycle_service.dart';
 
 /// Replays the recorded direct Skill installation route.
-final class SkillUpdateCommand extends Command {
-  SkillUpdateCommand(this._service)
+final class SkillUpdateCommand extends AppCommand {
+  SkillUpdateCommand(this._service, {super.recordVerbosity})
     : super(
         mandatoryPositionals: [_id],
         options: [

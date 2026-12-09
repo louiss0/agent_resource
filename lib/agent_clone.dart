@@ -38,11 +38,11 @@ final class AgentCloneCommand extends Command {
            'apply': ['dry-run'],
          },
          longDescription:
-             'Clone a compatible native Agent to a separate definition. '
-             'Dependencies remain references and the source is never modified. '
-             'Planning is read-only and creates no management artifacts. Apply '
-             'requires --apply, the current --plan-id, and --yes, or explicit '
-             'interactive review. Instructions stay private unless explicitly shown.',
+             'Copy one native agent definition into a separate new definition, '
+             'leaving the source untouched. Dependencies remain references to '
+             'what they already point at. You review the plan first; nothing '
+             'is written until you apply it. Use it to fork an agent you want '
+             'to evolve independently.',
        );
 
   final AgentAuthoringService _service;

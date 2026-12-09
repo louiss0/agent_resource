@@ -7,7 +7,9 @@ import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 import 'package:path/path.dart' as p;
+import 'package:logsmith/logsmith.dart';
 
+import '../diagnostics/app_diagnostics.dart';
 import '../conversion/conversion_evidence.dart';
 import '../lifecycle/backup_store.dart';
 import '../lifecycle/ledger_store.dart';
@@ -115,9 +117,10 @@ abstract interface class LifecycleResource {
 }
 
 interface class LifecycleStateService {
-  LifecycleStateService({this.io = const LifecycleIO()});
+  LifecycleStateService({this.io = const LifecycleIO(), this.log});
 
   final LifecycleIO io;
+  final AppDiagnostics? log;
 
   // The management-document and ledger persistence modules, wired from the
   // same IO seam while the facade retains every existing method signature.
@@ -132,6 +135,7 @@ interface class LifecycleStateService {
     io: io,
     computeBaseline: _manifest,
     copySource: _copySource,
+    log: log,
   );
 
   // The transaction-journal persistence and validation store. The strict
@@ -140,6 +144,7 @@ interface class LifecycleStateService {
   // importing the conversion layer itself.
   late final TransactionJournal _transactionJournal = TransactionJournal(
     io: io,
+    log: log,
     decodeRouteJournal: (encoded) =>
         RouteJournalEvidence.decode(encoded, io.fs.path).toJson(),
   );
@@ -154,6 +159,7 @@ interface class LifecycleStateService {
         journal: _transactionJournal,
         ledger: _ledgerStore,
         backups: _backupStore,
+        log: log,
         engine: _LifecycleTransactionCompletionEngine(this),
       );
 
@@ -2515,6 +2521,75 @@ interface class LifecycleStateService {
     required LifecycleContext context,
     required String backupId,
   }) async {
+    final diagnostics = log;
+    if (diagnostics != null) {
+      context = LifecycleContext.resolve(
+        context.options.copyWith(log: diagnostics),
+        fileSystem: context.fs,
+      );
+    }
+    final clock = Stopwatch()..start();
+    context.log.info(
+      'backup restoration started',
+      attrs: <String, Object?>{
+        'event': 'lifecycle.backup.restore_started',
+        'resource_kind': resource.kind.name,
+        'scope': context.scope.name,
+        'backup_id': backupId,
+      },
+    );
+    try {
+      final result = await _restore(
+        resource: resource,
+        context: context,
+        backupId: backupId,
+      );
+      context.log.success(
+        'backup restoration completed',
+        attrs: <String, Object?>{
+          'event': 'lifecycle.backup.restore_completed',
+          'resource_kind': resource.kind.name,
+          'scope': context.scope.name,
+          'backup_id': backupId,
+          'outcome': result.outcome,
+          'duration_ms': clock.elapsedMilliseconds,
+        },
+      );
+      return result;
+    } on MambaException catch (error) {
+      context.log.warning(
+        'backup restoration refused',
+        attrs: <String, Object?>{
+          'event': 'lifecycle.backup.restore_refused',
+          'resource_kind': resource.kind.name,
+          'scope': context.scope.name,
+          'backup_id': backupId,
+          'failure_category': error.exitCode == 2 ? 'invalid_input' : 'refused',
+          'duration_ms': clock.elapsedMilliseconds,
+        },
+      );
+      rethrow;
+    } on Exception {
+      context.log.failure(
+        'backup restoration failed',
+        attrs: <String, Object?>{
+          'event': 'lifecycle.backup.restore_failed',
+          'resource_kind': resource.kind.name,
+          'scope': context.scope.name,
+          'backup_id': backupId,
+          'failure_category': 'operational',
+          'duration_ms': clock.elapsedMilliseconds,
+        },
+      );
+      rethrow;
+    }
+  }
+
+  Future<LifecycleResult> _restore({
+    required LifecycleResource resource,
+    required LifecycleContext context,
+    required String backupId,
+  }) async {
     final state = context.stateRoot();
     final backup = _backupById(state, backupId, resource.kind);
     _verifyBackup(backup);
@@ -2839,6 +2914,75 @@ interface class LifecycleStateService {
   }
 
   Future<LifecycleResult> cleanup({
+    required LifecycleResource resource,
+    required LifecycleContext context,
+    required String backupId,
+  }) async {
+    final diagnostics = log;
+    if (diagnostics != null) {
+      context = LifecycleContext.resolve(
+        context.options.copyWith(log: diagnostics),
+        fileSystem: context.fs,
+      );
+    }
+    final clock = Stopwatch()..start();
+    context.log.info(
+      'backup cleanup started',
+      attrs: <String, Object?>{
+        'event': 'lifecycle.backup.cleanup_started',
+        'resource_kind': resource.kind.name,
+        'scope': context.scope.name,
+        'backup_id': backupId,
+      },
+    );
+    try {
+      final result = await _cleanup(
+        resource: resource,
+        context: context,
+        backupId: backupId,
+      );
+      context.log.success(
+        'backup cleanup completed',
+        attrs: <String, Object?>{
+          'event': 'lifecycle.backup.cleanup_completed',
+          'resource_kind': resource.kind.name,
+          'scope': context.scope.name,
+          'backup_id': backupId,
+          'outcome': result.outcome,
+          'duration_ms': clock.elapsedMilliseconds,
+        },
+      );
+      return result;
+    } on MambaException catch (error) {
+      context.log.warning(
+        'backup cleanup refused',
+        attrs: <String, Object?>{
+          'event': 'lifecycle.backup.cleanup_refused',
+          'resource_kind': resource.kind.name,
+          'scope': context.scope.name,
+          'backup_id': backupId,
+          'failure_category': error.exitCode == 2 ? 'invalid_input' : 'refused',
+          'duration_ms': clock.elapsedMilliseconds,
+        },
+      );
+      rethrow;
+    } on Exception {
+      context.log.failure(
+        'backup cleanup failed',
+        attrs: <String, Object?>{
+          'event': 'lifecycle.backup.cleanup_failed',
+          'resource_kind': resource.kind.name,
+          'scope': context.scope.name,
+          'backup_id': backupId,
+          'failure_category': 'operational',
+          'duration_ms': clock.elapsedMilliseconds,
+        },
+      );
+      rethrow;
+    }
+  }
+
+  Future<LifecycleResult> _cleanup({
     required LifecycleResource resource,
     required LifecycleContext context,
     required String backupId,
@@ -4415,7 +4559,82 @@ interface class LifecycleStateService {
     String location,
     Future<T> Function() body, {
     bool coordinated = false,
+    String operation = 'mutation',
+    String? resourceKind,
   }) async {
+    final diagnostics = log;
+    if (diagnostics != null) {
+      context = LifecycleContext.resolve(
+        context.options.copyWith(log: diagnostics),
+        fileSystem: context.fs,
+      );
+    }
+    final started = Stopwatch()..start();
+    final baseAttributes = <String, Object?>{
+      'event': 'lifecycle.mutation.started',
+      'operation': operation,
+      if (resourceKind != null) 'resource_kind': resourceKind,
+      'scope': context.scope.name,
+      'location_kind': io.fs.path.extension(location).isEmpty
+          ? 'directory_or_extensionless'
+          : 'file',
+    };
+    context.log.info(
+      'managed installation mutation started',
+      attrs: baseAttributes,
+    );
+
+    Future<T> traced() async {
+      try {
+        final result = await body();
+        final transactionId = result is LifecycleResult
+            ? result.data['transactionId']
+            : null;
+        context.log.success(
+          'managed installation mutation completed',
+          attrs: <String, Object?>{
+            'event': 'lifecycle.mutation.completed',
+            'operation': operation,
+            if (resourceKind != null) 'resource_kind': resourceKind,
+            'scope': context.scope.name,
+            if (transactionId is String) 'transaction_id': transactionId,
+            'duration_ms': started.elapsedMilliseconds,
+          },
+        );
+        return result;
+      } on MambaException catch (error) {
+        final refusal =
+            error.exitCode == 2 || error.exitCode == 4 || error.exitCode == 7;
+        (refusal ? context.log.warning : context.log.failure)(
+          'managed installation mutation ${refusal ? 'refused' : 'failed'}',
+          attrs: <String, Object?>{
+            'event': refusal
+                ? 'lifecycle.mutation.refused'
+                : 'lifecycle.mutation.failed',
+            'operation': operation,
+            if (resourceKind != null) 'resource_kind': resourceKind,
+            'scope': context.scope.name,
+            'failure_category': _mutationFailureCategory(error),
+            'duration_ms': started.elapsedMilliseconds,
+          },
+        );
+        rethrow;
+      } on Exception {
+        context.log.failure(
+          'managed installation mutation failed',
+          attrs: <String, Object?>{
+            'event': 'lifecycle.mutation.failed',
+            'operation': operation,
+            if (resourceKind != null) 'resource_kind': resourceKind,
+            'scope': context.scope.name,
+            'failure_category': 'operational',
+            'duration_ms': started.elapsedMilliseconds,
+          },
+        );
+        rethrow;
+      }
+    }
+
     // Uniqueness spans project and user scopes. All cooperating mutations
     // acquire the same stable pair in lexical order; removal/recovery uses
     // this domain as well so aliases cannot bypass a pending operation.
@@ -4426,7 +4645,7 @@ interface class LifecycleStateService {
       if (!coordinated) {
         checkPendingConversions(context, locations: [location]);
       }
-      return body();
+      return traced();
     }
 
     if (held != null && held.isNotEmpty) {
@@ -4552,6 +4771,16 @@ interface class LifecycleStateService {
   }
 
   void _requireAbsent(String path) => _managementDocuments.requireAbsent(path);
+
+  String _mutationFailureCategory(MambaException error) =>
+      switch (error.exitCode) {
+        2 => 'invalid_input',
+        4 => 'refused',
+        5 => 'restored',
+        6 => 'recovery_required',
+        7 => 'cancelled',
+        _ => 'operational',
+      };
 
   void _requireApproval(LifecycleContext context, String operation) {
     if (!context.approved) {

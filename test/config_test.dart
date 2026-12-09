@@ -226,7 +226,7 @@ void main() {
                   (value) => value.output,
                   'output',
                   allOf(
-                    contains('origin of every resolved value'),
+                    contains('where each value came from'),
                     contains('read-only'),
                     contains('--format'),
                     contains('--config'),
@@ -2493,14 +2493,9 @@ void main() {
                   allOf(
                     contains('--apply'),
                     contains('--set'),
-                    contains('Previews'),
-                    contains('rename'),
-                    contains('recovery'),
-                    contains('power-loss'),
-                    allOf(
-                      contains('credentials are'),
-                      contains('refused and never remembered'),
-                    ),
+                    contains('previewed'),
+                    contains('safe preference'),
+                    contains('comments included'),
                   ),
                 ),
           );

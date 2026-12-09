@@ -3,8 +3,11 @@ import 'dart:convert';
 import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
+import 'package:logsmith/logsmith.dart';
 
+import 'diagnostic_executor.dart';
 import 'lifecycle.dart' show LifecycleOutputFormat;
+import 'src/diagnostics/app_diagnostics.dart';
 import 'src/lifecycle/lifecycle_models.dart';
 import 'src/lifecycle/lifecycle_validation.dart' show terminalSafe;
 import 'src/plugin/plugin_package_detection.dart';
@@ -45,39 +48,36 @@ final _formatOption = ChoiceOption.withDefault(
 /// report travels on stderr inside the exception — 4 for usage refusals
 /// (malformed invocation, ineligible root, ambiguous or undetectable
 /// target), and 1 for operational failures.
-final class PluginValidateCommand extends Command {
+final class PluginValidateCommand extends AppCommand {
   PluginValidateCommand({
     fslib.FileSystem fileSystem = const local.LocalFileSystem(),
+    super.recordVerbosity,
+    AppDiagnostics? diagnostics,
   }) : _fileSystem = fileSystem,
        _validator = PluginPackageValidator(fileSystem: fileSystem),
+       _diagnostics = diagnostics ?? AppDiagnostics.sharedSilent,
        super(
          mandatoryPositionals: [_packageDirectory],
          options: [_targetOption, _formatOption],
          longDescription: '''
-Validate one plugin package directory against one target shape.
+Check one plugin package directory against the shape of its target format.
 
-The positional is the package root: the directory carrying the root
-plugin.json marker for portable and antigravity, or .claude-plugin/ for
-claude. A missing root, a non-directory, a linked root, or a root with
-no target marker is a usage refusal, never a verdict. When --target is
-omitted the target is detected from the package markers; ambiguous or
-undetectable markers are a usage refusal naming --target.
+The positional is the package root: the directory carrying the manifest
+marker of its format. When --target is omitted the target is detected
+from the package markers; an ambiguous or undetectable package is a
+usage refusal naming --target.
 
-Validation is a read-only static-shape check: it never executes or
-probes package content, never reads outside the package root, writes
-nothing, and makes no runtime, loading, invocation or compatibility
-claim about any harness. Harness-exclusive content — Claude commands,
-agents, hooks and userConfig; Antigravity rules, hooks and presentation
-metadata; portable extensions — is inventoried and reported as not
-assessed, never an error and never silently validated.
-
-Exit status is 0 for an intact package, 2 when the package carries error
-diagnostics (every diagnostic is enumerated, never truncated), 4 for
-usage refusals, and 1 for operational failures.''',
+Validation is read-only and enumerates every problem it finds: exit
+status 0 means intact, 2 means invalid, 4 means the invocation itself
+was refused. Content owned exclusively by one harness is reported as
+not assessed rather than silently validated. Validation is a static
+shape check: it makes no runtime, loading, or compatibility claim
+about any harness.''',
        );
 
   final fslib.FileSystem _fileSystem;
   final PluginPackageValidator _validator;
+  final AppDiagnostics _diagnostics;
 
   @override
   String get name => 'validate';
@@ -88,6 +88,48 @@ usage refusals, and 1 for operational failures.''',
 
   @override
   String run(ValueOf valueOf, List<String> args) {
+    final clock = Stopwatch()..start();
+    _diagnostics.info(
+      'plugin validation started',
+      attrs: const <String, Object?>{'event': 'plugin.validation.started'},
+    );
+    try {
+      final output = _run(valueOf, args);
+      _diagnostics.success(
+        'plugin validation completed',
+        attrs: <String, Object?>{
+          'event': 'plugin.validation.completed',
+          'valid': true,
+          'duration_ms': clock.elapsedMilliseconds,
+        },
+      );
+      return output;
+    } on MambaException catch (error) {
+      _diagnostics.warning(
+        'plugin validation refused',
+        attrs: <String, Object?>{
+          'event': 'plugin.validation.refused',
+          'failure_category': error.exitCode == 2
+              ? 'invalid_package'
+              : 'invalid_input',
+          'duration_ms': clock.elapsedMilliseconds,
+        },
+      );
+      rethrow;
+    } on Exception {
+      _diagnostics.failure(
+        'plugin validation failed',
+        attrs: <String, Object?>{
+          'event': 'plugin.validation.failed',
+          'failure_category': 'operational',
+          'duration_ms': clock.elapsedMilliseconds,
+        },
+      );
+      rethrow;
+    }
+  }
+
+  String _run(ValueOf valueOf, List<String> args) {
     final root = valueOf(_packageDirectory);
     if (root.trim().isEmpty) {
       throw MambaException(

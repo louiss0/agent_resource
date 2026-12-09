@@ -4,8 +4,6 @@ import 'package:mamba/mamba.dart';
 
 import 'interactive_prompts.dart';
 
-import 'src/resource_lifecycle_boundaries.dart';
-
 import 'context_inject.dart';
 import 'context_read_commands.dart';
 import 'src/services/context_injection_service.dart';
@@ -14,6 +12,7 @@ import 'context_authoring_commands.dart';
 import 'src/services/context_template_authoring_service.dart';
 import 'context_delete_command.dart';
 import 'components/installation_approval.dart';
+import 'components/trelis_prompt_session.dart';
 
 /// The singular `context` group for reusable templates and injection.
 final class ContextCommand extends GroupCommand {
@@ -27,6 +26,7 @@ final class ContextCommand extends GroupCommand {
     InstallationApprovalComponent? injectApproval,
     ContextTemplateSelection? templateSelection,
     bool Function()? hasTerminal,
+    TrelisPromptSession? promptSession,
   }) : super(
          _children(
            contextTemplates,
@@ -38,8 +38,14 @@ final class ContextCommand extends GroupCommand {
            injectApproval,
            templateSelection,
            hasTerminal,
+           promptSession,
          ),
-         longDescription: renderBoundaryHelp(BoundaryResource.context),
+         longDescription:
+             'Context templates are reusable Markdown bodies you inject into '
+             'the context files a coding harness reads. Use these commands to '
+             'create, edit, list, inspect, and delete templates, and to inject '
+             'them where you work. Injecting writes only the harness-native '
+             'context file you select.',
        );
 
   static List<Command> _children(
@@ -52,6 +58,7 @@ final class ContextCommand extends GroupCommand {
     InstallationApprovalComponent? injectApproval,
     ContextTemplateSelection? templateSelection,
     bool Function()? hasTerminal,
+    TrelisPromptSession? promptSession,
   ) {
     final service =
         contextTemplates ?? ContextTemplateService(fileSystem: fileSystem);
@@ -86,6 +93,7 @@ final class ContextCommand extends GroupCommand {
             selectTemplate: templateSelection,
             hasTerminal: hasTerminal,
             approval: injectApproval,
+            promptSession: promptSession,
           ),
     ];
   }

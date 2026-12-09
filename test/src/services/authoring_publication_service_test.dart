@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:io' show FileSystemException;
 
+import 'package:agent_resource/src/diagnostics/app_diagnostics.dart';
 import 'package:agent_resource/src/authoring/authoring_inputs.dart';
 import 'package:agent_resource/src/services/authoring_plan_service.dart';
 import 'package:agent_resource/src/services/authoring_publication_service.dart';
 import 'package:agent_resource/src/services/lifecycle_state_service.dart';
 import 'package:file/memory.dart';
+import 'package:logsmith/logsmith.dart';
 import 'package:mamba/mamba.dart';
 import 'package:test/test.dart';
 
@@ -32,6 +34,20 @@ void main() {
   late AuthoringPlanService plans;
   late AuthoringPublicationService publication;
   late LifecycleOptions options;
+
+  LifecycleOptions withLog(LifecycleOptions base, AppDiagnostics log) =>
+      LifecycleOptions(
+        processWorkingDirectory: base.processWorkingDirectory,
+        environment: base.environment,
+        scope: base.scope,
+        cwd: base.cwd,
+        projectRoot: base.projectRoot,
+        home: base.home,
+        stateDir: base.stateDir,
+        dryRun: base.dryRun,
+        approved: base.approved,
+        log: log,
+      );
 
   setUp(() {
     fs = MemoryFileSystem();
@@ -119,6 +135,67 @@ void main() {
   }
 
   group('authoring publication', () {
+    test(
+      'publication events expose receipt identity but not content',
+      () async {
+        final records = <Record>[];
+        final loggedOptions = withLog(
+          options,
+          AppDiagnostics.capturing(records.add, verbosity: 1),
+        );
+        final inputs = parseAuthoringInputs(
+          operation: AuthoringOperation.create,
+          kind: AuthoringKind.skill,
+          profile: AuthoringProfile.claude,
+          scope: LifecycleScope.project,
+          bodyText: 'Private publication body',
+          fields: const <String, Object?>{
+            'name': 'demo',
+            'description': 'Demo',
+          },
+        );
+        final reviewed = await plan(inputs, selected: loggedOptions);
+        final outcome = await publish(reviewed, selected: loggedOptions);
+
+        final event = records.singleWhere(
+          (record) =>
+              record.attrs['event'] == 'authoring.publication.completed',
+        );
+        expect(event.attrs['plan_id'], reviewed.planId);
+        expect(event.attrs['receipt_id'], outcome.receiptId);
+        expect(event.attrs['ownership'], 'authorOnly');
+        final rendered = records.map((record) => record.toString()).join('\n');
+        expect(rendered, isNot(contains('Private publication body')));
+        expect(rendered, isNot(contains(outcome.targetPath)));
+      },
+    );
+
+    test('unapproved publication emits a refusal category', () async {
+      final records = <Record>[];
+      final loggedOptions = withLog(
+        options,
+        AppDiagnostics.capturing(records.add, verbosity: 1),
+      );
+      final inputs = parseAuthoringInputs(
+        operation: AuthoringOperation.create,
+        kind: AuthoringKind.skill,
+        profile: AuthoringProfile.claude,
+        scope: LifecycleScope.project,
+        bodyText: 'Private body',
+        fields: const <String, Object?>{'name': 'demo', 'description': 'Demo'},
+      );
+      final reviewed = await plan(inputs, selected: loggedOptions);
+      await expectLater(
+        publish(reviewed, approved: false, selected: loggedOptions),
+        throwsA(isA<MambaException>()),
+      );
+      final event = records.singleWhere(
+        (record) => record.attrs['event'] == 'authoring.publication.refused',
+      );
+      expect(event.attrs['approved'], isFalse);
+      expect(event.attrs['failure_category'], 'refused');
+    });
+
     test(
       'publishes an author-only Skill package without an installation record',
       () async {

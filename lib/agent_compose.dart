@@ -38,12 +38,11 @@ final class AgentComposeCommand extends Command {
            'apply': ['dry-run'],
          },
          longDescription:
-             'Compose a native Agent from explicit declarations, an optional '
-             'compatible base, and ordered instruction parts. Planning is '
-             'read-only by default and creates no management artifacts. Apply '
-             'requires --apply, the current --plan-id, and --yes, or explicit '
-             '--interactive confirmation. Instruction bodies are omitted '
-             'unless --show-instructions is selected.',
+             'Assemble a new native agent from explicit declarations, an '
+             'optional compatible base, and ordered instruction parts. You '
+             'review the composed plan first; nothing is written until you '
+             'apply it. Use it when building an agent out of reusable pieces '
+             'rather than cloning a single source.',
        );
 
   final AgentAuthoringService _service;

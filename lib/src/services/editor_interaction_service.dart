@@ -2,8 +2,10 @@ import 'dart:io';
 
 import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
+import 'package:logsmith/logsmith.dart';
 import 'package:mamba/mamba.dart';
 
+import '../diagnostics/app_diagnostics.dart';
 import '../authoring/editor_interaction.dart';
 import '../authoring/editor_process.dart';
 import '../authoring/editor_platform.dart';
@@ -120,6 +122,14 @@ interface class EditorInteractionService {
     String? editorChoice,
   }) async {
     if (options.dryRun) {
+      (options.log ?? AppDiagnostics.sharedSilent).warning(
+        'editor session refused',
+        attrs: {
+          'event': 'authoring.editor.refused',
+          'reason': 'dry_run',
+          'draft_id': draftId,
+        },
+      );
       throw MambaException(
         'An editor session prepares protected storage and launches a program; '
         'it is not available in dry-run mode.',
@@ -127,6 +137,14 @@ interface class EditorInteractionService {
       );
     }
     if (!_environment.hasTerminal) {
+      (options.log ?? AppDiagnostics.sharedSilent).warning(
+        'editor session refused',
+        attrs: {
+          'event': 'authoring.editor.refused',
+          'reason': 'noninteractive',
+          'draft_id': draftId,
+        },
+      );
       throw MambaException(
         'An editor session needs an interactive session; supply the '
         'instructions as a body file instead.',
@@ -143,6 +161,18 @@ interface class EditorInteractionService {
       selection = selectEditor(
         explicitChoice: editorChoice,
         environment: options.environment,
+      );
+      (options.log ?? AppDiagnostics.sharedSilent).info(
+        'editor selected',
+        attrs: {
+          'event': 'authoring.editor.selected',
+          'editor_kind': selection.command == null
+              ? 'platform_default'
+              : editorProgramKind(selection.command!).name,
+          'selection_source': selection.source.name,
+          'completion_mode': selection.completion.name,
+          'draft_id': draftId,
+        },
       );
     } on MambaException catch (error) {
       // A broken configuration is not a missing configuration: it never
@@ -272,6 +302,16 @@ interface class EditorInteractionService {
     final terminal = kind == EditorProgramKind.terminal;
     final documentedWait =
         selection.completion == EditorCompletionMode.documentedWait;
+    final watch = Stopwatch()..start();
+    (options.log ?? AppDiagnostics.sharedSilent).debug(
+      'editor process launching',
+      attrs: {
+        'event': 'authoring.editor.launching',
+        'editor_kind': kind.name,
+        'completion_mode': selection.completion.name,
+        'draft_id': draftId,
+      },
+    );
     final outcome = await _processRunner(
       EditorProcessRequest(
         executable: program,
@@ -281,6 +321,17 @@ interface class EditorInteractionService {
         inheritTerminal: terminal,
         awaitCompletion: documentedWait || terminal,
       ),
+    );
+    (options.log ?? AppDiagnostics.sharedSilent).debug(
+      'editor process exited',
+      attrs: {
+        'event': 'authoring.editor.exited',
+        'editor_kind': kind.name,
+        'exit_code': outcome.exitCode,
+        'started': outcome.started,
+        'duration_ms': watch.elapsedMilliseconds,
+        'draft_id': draftId,
+      },
     );
     if (!outcome.started) {
       return _recoverFrom(
@@ -307,6 +358,16 @@ interface class EditorInteractionService {
         );
       }
       if (exitCode != 0) {
+        (options.log ?? AppDiagnostics.sharedSilent).warning(
+          'editor process failed',
+          attrs: {
+            'event': 'authoring.editor.process_failed',
+            'editor_kind': kind.name,
+            'exit_code': exitCode,
+            'failure_category': 'nonzero_exit',
+            'draft_id': draftId,
+          },
+        );
         return _recoverFrom(
           options,
           draftId,
@@ -378,6 +439,14 @@ interface class EditorInteractionService {
         EditorCompletionMode.savedAndFinishedAcknowledgement) {
       final acknowledged = await _askForAcknowledgement(draftId, workingPath);
       if (!acknowledged) {
+        (options.log ?? AppDiagnostics.sharedSilent).info(
+          'editor acknowledgement declined',
+          attrs: {
+            'event': 'authoring.editor.acknowledgement_decided',
+            'outcome': 'unfinished',
+            'draft_id': draftId,
+          },
+        );
         return EditorEditNotFinished(
           draftId: draftId,
           path: workingPath,
@@ -388,6 +457,15 @@ interface class EditorInteractionService {
       }
     }
     final body = await _drafts.read(options, draftId);
+    (options.log ?? AppDiagnostics.sharedSilent).success(
+      'editor session completed',
+      attrs: {
+        'event': 'authoring.editor.completed',
+        'outcome': 'saved_and_finished',
+        'completion_mode': selection.completion.name,
+        'draft_id': draftId,
+      },
+    );
     return EditorEditCompleted(
       draftId: draftId,
       path: workingPath,
@@ -430,6 +508,14 @@ interface class EditorInteractionService {
   }) async {
     final ask = _recover;
     if (ask == null) {
+      (options.log ?? AppDiagnostics.sharedSilent).info(
+        'editor session cancelled',
+        attrs: {
+          'event': 'authoring.editor.cancelled',
+          'outcome': 'recovery_unavailable',
+          'draft_id': draftId,
+        },
+      );
       return EditorEditCancelled(draftId: draftId, reason: reason);
     }
     final EditorRecoveryChoice choice;
@@ -443,8 +529,25 @@ interface class EditorInteractionService {
         ),
       );
     } on Exception {
+      (options.log ?? AppDiagnostics.sharedSilent).info(
+        'editor session cancelled',
+        attrs: {
+          'event': 'authoring.editor.cancelled',
+          'outcome': 'recovery_interrupted',
+          'draft_id': draftId,
+        },
+      );
       return EditorEditCancelled(draftId: draftId, reason: reason);
     }
+    (options.log ?? AppDiagnostics.sharedSilent).info(
+      'editor recovery choice decided',
+      attrs: {
+        'event': 'authoring.editor.recovery_decided',
+        'outcome': _editorRecoveryName(choice),
+        'attempts': attempts,
+        'draft_id': draftId,
+      },
+    );
     switch (choice) {
       case EditorRecoveryRetry():
         if (attempts + 1 >= maxEditorSessionAttempts) {
@@ -474,6 +577,14 @@ interface class EditorInteractionService {
           editorChoice: editorChoice,
         );
       case EditorRecoveryOtherEditor(:final editor):
+        (options.log ?? AppDiagnostics.sharedSilent).info(
+          'editor selected',
+          attrs: {
+            'event': 'authoring.editor.selected',
+            'selection_source': 'recovery_choice',
+            'draft_id': draftId,
+          },
+        );
         if (attempts + 1 >= maxEditorSessionAttempts) {
           return EditorEditCancelled(
             draftId: draftId,
@@ -517,6 +628,13 @@ interface class EditorInteractionService {
   }
 
   /// The selection of one editor, when the configuration is usable.
+  String _editorRecoveryName(EditorRecoveryChoice choice) => switch (choice) {
+    EditorRecoveryRetry() => 'retry',
+    EditorRecoveryOtherEditor() => 'other_editor',
+    EditorRecoveryBodyFile() => 'hand_over',
+    EditorRecoveryCancel() => 'cancel',
+  };
+
   EditorSelection? _select(LifecycleOptions options, String? editorChoice) {
     try {
       return selectEditor(

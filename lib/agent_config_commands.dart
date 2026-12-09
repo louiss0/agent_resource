@@ -334,17 +334,10 @@ final class AgentConfigDrainMcpCommand extends Command {
         ],
         flags: const [_yes],
         longDescription:
-            'Reviewed retirement of in-flight MCP parent-unit plans and '
-            'evidence. With no flags this only inventories the legacy '
-            'MCP-owned records, backups, and transactions and reports a '
-            'redacted account (no writes). Add --yes to apply the reviewed '
-            'drain. The drain refuses while any MCP parent transaction is '
-            'in a non-terminal/recoverable phase, naming the pending IDs '
-            'and pointing to the parent-config recovery/restore/cleanup '
-            'path. It never deletes unrelated parent evidence, never '
-            'rewrites a native harness file, and never prints credential '
-            'values. MCP operations now live under the singular `mcp` '
-            'command group (for example: mcp list, mcp register, mcp replace).',
+            'Review and retire leftover evidence of the legacy MCP '
+            'parent-configuration workflow. Run without flags to inventory '
+            'what remains; add --yes to remove it. Current MCP operations '
+            'live under the `mcp` command group.',
       );
 
   final McpParentRetirementService _service;

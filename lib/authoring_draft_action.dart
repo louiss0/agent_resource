@@ -35,14 +35,11 @@ final class AuthoringDraftActionCommand extends Command {
              'apply': const ['dry-run'],
          },
          longDescription:
-             'Drafts are protected instruction text, not published resources or '
-             'transaction recovery payloads. List/inspect and resume are '
-             'read-only. Resume rebuilds a fresh plan against current source, '
-             'destination and ownership observations; it never reuses consent '
-             'or publishes. No instruction body is printed. Discard previews '
-             'by default and requires --apply --yes to remove only a verified '
-             'application-owned draft. Original body files are never removed. '
-             'There is no automatic expiry or secure-erasure claim.',
+             'Find, inspect, resume, or discard retained instruction drafts. '
+             'Resuming a draft rebuilds a fresh plan against the current state '
+             'rather than reusing old decisions. Drafts are protected editing '
+             'copies, not published resources, and discarding one never '
+             'touches your original files.',
        );
 
   final InstructionDraftService _drafts;

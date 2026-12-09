@@ -4,9 +4,11 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
+import 'package:logsmith/logsmith.dart';
 import 'package:mamba/mamba.dart';
 
 import '../authoring/instruction_draft_privacy.dart';
+import '../diagnostics/app_diagnostics.dart';
 import '../lifecycle/lifecycle_context.dart';
 import '../lifecycle/management_documents.dart';
 import 'remote_contract.dart';
@@ -111,6 +113,7 @@ interface class RemoteSnapshotStore {
     RemoteSnapshotPrivacyVerifier? verifier,
     RemoteSnapshotIdFactory? newSnapshotId,
     DateTime Function()? clock,
+    AppDiagnostics? log,
   }) {
     final resolvedIo = io ?? LifecycleIO(fs: fileSystem);
     final documents = ManagementDocuments(resolvedIo);
@@ -126,6 +129,7 @@ interface class RemoteSnapshotStore {
       verifier ?? (path) => verifyPrivateDirectory(fileSystem, path),
       newSnapshotId ?? (() => ManagementDocuments.newId('prs')),
       clock ?? DateTime.now,
+      log,
     );
   }
 
@@ -137,6 +141,7 @@ interface class RemoteSnapshotStore {
     this._verifier,
     this._newSnapshotId,
     this._clock,
+    this._log,
   );
 
   final fslib.FileSystem _fileSystem;
@@ -146,6 +151,7 @@ interface class RemoteSnapshotStore {
   final RemoteSnapshotPrivacyVerifier _verifier;
   final RemoteSnapshotIdFactory _newSnapshotId;
   final DateTime Function() _clock;
+  final AppDiagnostics? _log;
 
   /// The snapshot storage directory of one resolved state root.
   String snapshotsDirectory(LifecycleContext context) =>
@@ -168,6 +174,7 @@ interface class RemoteSnapshotStore {
     String? payloadFileName,
     DateTime? now,
   }) async {
+    final started = Stopwatch()..start();
     final hasTree = payloadDirectory != null;
     final hasFile = payloadFilePath != null || payloadFileName != null;
     if (hasTree == hasFile) {
@@ -226,6 +233,14 @@ interface class RemoteSnapshotStore {
       }
       _writeManifest(directory, document);
     } on Exception {
+      _log?.warning(
+        'remote snapshot cleanup pending',
+        attrs: {
+          'event': 'remote.snapshot.cleanup_failed',
+          'snapshot_id': snapshotId,
+          'failure_category': 'cleanup_pending',
+        },
+      );
       // A failed publish never leaves a usable snapshot: the manifest is
       // the commit point and it is written last.
       try {
@@ -239,6 +254,24 @@ interface class RemoteSnapshotStore {
       }
       rethrow;
     }
+    _log?.debug(
+      'remote snapshot cleaned up',
+      attrs: {
+        'event': 'remote.snapshot.cleanup_completed',
+        'snapshot_id': snapshotId,
+        'duration_ms': started.elapsedMilliseconds,
+      },
+    );
+    _log?.trace(
+      'remote snapshot persisted',
+      attrs: {
+        'event': 'remote.snapshot.persisted',
+        'snapshot_id': snapshotId,
+        'bytes': content.totalBytes,
+        'files': content.files.length,
+        'duration_ms': started.elapsedMilliseconds,
+      },
+    );
     return RemoteSnapshotPublication(
       snapshotId: snapshotId,
       document: document,
@@ -300,6 +333,16 @@ interface class RemoteSnapshotStore {
     if (verifyDigests) {
       _verifyPayload(payloadRoot, document.content);
     }
+    _log?.trace(
+      'remote snapshot reused',
+      attrs: {
+        'event': 'remote.snapshot.reused',
+        'snapshot_id': snapshotId,
+        'bytes': document.content.totalBytes,
+        'files': document.content.files.length,
+        'digests_verified': verifyDigests,
+      },
+    );
     return RemoteSnapshotRead(
       document: document,
       directory: directory,
@@ -364,6 +407,10 @@ interface class RemoteSnapshotStore {
     _verifier(directory);
     _readManifest(directory, snapshotId);
     _io.delete(directory);
+    _log?.debug(
+      'remote snapshot removed',
+      attrs: {'event': 'remote.snapshot.removed', 'snapshot_id': snapshotId},
+    );
   }
 
   /// Removes every snapshot whose manifest proves its retention window

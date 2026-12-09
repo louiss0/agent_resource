@@ -64,32 +64,39 @@ void main() {
     });
   });
 
-  group('resource group help discloses its boundaries', () {
+  group('resource group help states its general purpose', () {
     for (final resource in BoundaryResource.values) {
-      test('${resource.wireName} help lists supported and deferred', () async {
-        final text = await output(<String>[resource.wireName, '--help']);
-        expect(text, contains('Lifecycle boundaries:'), reason: resource.name);
-        expect(text, contains('supported:'), reason: resource.name);
-        expect(text, contains('deferred'), reason: resource.name);
-      });
+      test(
+        '${resource.wireName} help is user-focused prose, not machinery',
+        () async {
+          final text = await output(<String>[resource.wireName, '--help']);
+          expect(
+            text,
+            isNot(contains('Lifecycle boundaries:')),
+            reason: resource.name,
+          );
+          expect(text, isNot(contains('deferred')), reason: resource.name);
+        },
+      );
     }
 
-    test('prompt help discloses the real install routes', () async {
+    test(
+      'skill help explains what skills are and what the group does',
+      () async {
+        final text = await output(<String>['skill', '--help']);
+        expect(text, contains('reusable instruction packages'));
+        expect(text, contains('agent_resource support'));
+      },
+    );
+
+    test('prompt help explains the explicit-invocation purpose', () async {
       final text = await output(<String>['prompt', '--help']);
-      expect(text, contains('pack install --type prompt'));
-      expect(text, contains('--prompt-target'));
-      expect(text, contains('`prompt install` is deferred'));
+      expect(text, contains('invoke explicitly'));
     });
 
-    test('context help explains the one-shot injection boundary', () async {
-      final text = await output(<String>['context', '--help']);
-      expect(text, contains('one-shot publication'));
-    });
-
-    test('mcp help discloses the static-check boundary', () async {
+    test('mcp help explains what registrations connect', () async {
       final text = await output(<String>['mcp', '--help']);
-      expect(text, contains('static'));
-      expect(text, contains('inspect-only'));
+      expect(text, contains('external tool and data servers'));
     });
   });
 }

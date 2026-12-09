@@ -121,16 +121,12 @@ final class McpConvertCommand extends Command {
           'apply': ['dry-run'],
         },
         longDescription:
-            'Convert one managed MCP server registration across Claude Code, '
-            'Codex, Pi and Antigravity. Transport and scope are preserved; changing '
-            'scope is a separate reviewed --target-scope decision. Fields '
-            'with no target-native equivalent refuse the conversion unless '
-            'explicitly omitted with --omit-field. OAuth state, provider '
-            'credentials and literal secrets are never copied; re-authenticate '
-            'at the target. A complete redacted plan must be reviewed before '
-            'any entry-only write; --dry-run prints the plan and its fresh '
-            'identity without writing. Static only: no server is launched, '
-            'connected to or authenticated.',
+            'Convert one managed MCP server registration to another harness, '
+            'preserving transport and scope unless you explicitly decide '
+            'otherwise. Fields with no equivalent in the target refuse the '
+            'conversion unless you deliberately omit them. Credentials are '
+            'never copied: you re-authenticate at the target. You review the '
+            'complete redacted plan before anything is written.',
       );
 
   final McpConversionService _service;

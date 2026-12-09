@@ -16,6 +16,7 @@ import '../pack/pack_configuration.dart'
         packConfigurationFileName;
 import '../pack/pack_models.dart' show PackProcessStatus;
 import '../mcp/mcp_types.dart' show McpHarness;
+import '../diagnostics/app_diagnostics.dart';
 import '../configuration/effective_configuration.dart';
 import 'configuration_publication_service.dart';
 import 'skill_lifecycle_service.dart' show SkillDestination;
@@ -35,16 +36,19 @@ interface class ConfigurationWorkflowService {
     Map<String, String>? environment,
     String? operatingSystem,
     ConfigurationPublicationService? publication,
+    AppDiagnostics? log,
   }) : _environment = Map<String, String>.unmodifiable(
          environment ?? Platform.environment,
        ),
        _operatingSystem = operatingSystem ?? Platform.operatingSystem,
-       _publication = publication ?? _defaultPublication(_fileSystem);
+       _publication = publication ?? _defaultPublication(_fileSystem),
+       _log = log;
 
   final fslib.FileSystem _fileSystem;
   final Map<String, String> _environment;
   final String _operatingSystem;
   final ConfigurationPublicationService _publication;
+  final AppDiagnostics? _log;
 
   static ConfigurationPublicationService _defaultPublication(
     fslib.FileSystem fileSystem,
@@ -614,6 +618,7 @@ interface class ConfigurationWorkflowService {
         cwd: request.cwd,
         projectRoot: request.projectRoot,
         home: request.home,
+        log: _log,
       ),
       fileSystem: _fileSystem,
     );

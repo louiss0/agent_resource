@@ -6,6 +6,7 @@ import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
 import 'interactive_prompts.dart';
+import 'src/diagnostics/app_diagnostics.dart';
 
 import 'lifecycle.dart' show LifecycleOutputFormat;
 import 'src/configuration/effective_configuration.dart';
@@ -21,8 +22,21 @@ final class ConfigCommand extends GroupCommand {
     fslib.FileSystem fileSystem = const local.LocalFileSystem(),
     Map<String, String>? environment,
     String? operatingSystem,
+    AppDiagnostics? diagnostics,
   }) : super(
-         _children(service, workflow, fileSystem, environment, operatingSystem),
+         _children(
+           service,
+           workflow,
+           fileSystem,
+           environment,
+           operatingSystem,
+           diagnostics,
+         ),
+         longDescription:
+             'Preferences govern how Agent Resource resolves every operation. '
+             'Use `config effective` to see what is in effect and where each '
+             'value came from, `config prefer` to change safe preferences, '
+             'and `config validate` to check configuration files.',
        );
 
   static List<Command> _children(
@@ -31,6 +45,7 @@ final class ConfigCommand extends GroupCommand {
     fslib.FileSystem fileSystem,
     Map<String, String>? environment,
     String? operatingSystem,
+    AppDiagnostics? diagnostics,
   ) {
     final validateService =
         service ??
@@ -44,6 +59,7 @@ final class ConfigCommand extends GroupCommand {
           fileSystem: fileSystem,
           environment: environment,
           operatingSystem: operatingSystem,
+          log: diagnostics,
         );
     return [
       ConfigValidateCommand(validateService, fileSystem: fileSystem),
@@ -210,12 +226,11 @@ final class ConfigEffectiveCommand extends Command {
           'config': ['user-config', 'project-config'],
         },
         longDescription:
-            'Shows the effective safe preferences, the user and project '
-            'configuration paths, and the origin of every resolved value. '
-            '--pack reports pack-level install overrides. Missing '
-            'configuration files fall back to built-in defaults. The '
-            'command is read-only and never writes configuration or '
-            'management state.',
+            'Show the preferences currently in effect, where each value came '
+            'from, and which configuration files participate. Pass --pack to '
+            'include pack-level install overrides. Use it before changing '
+            'preferences or scripting against the tool. The command is '
+            'read-only.',
       );
 
   final ConfigurationWorkflowService _service;
@@ -272,17 +287,11 @@ final class ConfigPreferCommand extends Command {
           'config': ['user-config', 'project-config'],
         },
         longDescription:
-            'Previews eligible user- or project-level preference changes by '
-            'default. --apply writes only the reviewed safe preferences to '
-            'the selected configuration with focused, comment-preserving '
-            'table edits; ambiguous inline or dotted layouts are refused. '
-            'Publication uses lifecycle coordination, private staging, '
-            'backup/quarantine evidence, and same-filesystem rename. Unsafe '
-            'conditions refuse; interruption may require recovery inspection. '
-            'No crash, power-loss, hostile-writer, or universal metadata '
-            'guarantee is claimed. Approvals, adoption authority, '
-            'destructive consent, risk acknowledgements, and credentials are '
-            'refused and never remembered.',
+            'Change user- or project-level preferences through a previewed, '
+            'reviewed write. Without --apply the command only shows what '
+            'would change. Only safe preference keys are eligible, and the '
+            'edit preserves the rest of your configuration file, comments '
+            'included.',
       );
 
   final ConfigurationWorkflowService _service;

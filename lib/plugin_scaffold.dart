@@ -1,5 +1,6 @@
 import 'package:mamba/mamba.dart';
 
+import 'diagnostic_executor.dart';
 import 'lifecycle.dart' show LifecycleOutputFormat;
 import 'src/lifecycle/lifecycle_models.dart';
 import 'src/plugin/plugin_target.dart';
@@ -52,65 +53,31 @@ const _showContentFlag = BooleanFlag(
 /// and `--parent` are pre-answers that skip their questions; every other
 /// content decision is an answered prompt. Planning is read-only and is the
 /// default; `--dry-run` prints the plan without review.
-final class PluginScaffoldCommand extends Command {
-  PluginScaffoldCommand(this._service, {this._hasTerminal})
-    : super(
-        options: [
-          _targetOption,
-          _nameOption,
-          _parentOption,
-          _planIdOption,
-          _formatOption,
-        ],
-        flags: [_dryRunFlag, _applyFlag, _yesFlag, _showContentFlag],
-        conflicts: const <String, List<String>>{
-          'apply': <String>['dry-run'],
-        },
-        longDescription: '''
-Interactively scaffold one plugin package for a single target.
+final class PluginScaffoldCommand extends AppCommand {
+  PluginScaffoldCommand(
+    this._service, {
+    this._hasTerminal,
+    super.recordVerbosity,
+  }) : super(
+         options: [
+           _targetOption,
+           _nameOption,
+           _parentOption,
+           _planIdOption,
+           _formatOption,
+         ],
+         flags: [_dryRunFlag, _applyFlag, _yesFlag, _showContentFlag],
+         conflicts: const <String, List<String>>{
+           'apply': <String>['dry-run'],
+         },
+         longDescription: '''Author one portable plugin package interactively.
 
-The flow asks the required questions first — target, manifest name (checked
-against the selected target's name rule), parent directory (defaulting to
-the working directory) and the component decision — then collects the
-selected content. The component decision offers fresh authoring, imports
-from local sources, or both: a local import admits an explicit Skill
-directory, a Pack directory, or a named native MCP file with a declared
-profile, inventories it without selecting, and maps only the components
-the operator selects — each field through its documented mapping decision,
-with credentials and unsafe values refused rather than asked about. Remote
-imports are admitted only after explicit acquisition authorization: the
-operator chooses a qualified provider profile and an explicit repository
-or artifact selector, supplies or confirms the expected artifact digest
-before any payload download, and the acquired content lands in a private
-expiring snapshot before it flows through the same inventory and mapping
-pipeline. Harness-exclusive manifest fields, component types beyond Skills
-and MCP, and hooks remain deferred capabilities: they are explained in the
-plan report, never offered.
+The flow asks for the target, the manifest name, the destination, and the component decision, then collects the content you select: fresh authoring, imports from local skills, packs, or MCP files, or remote sources you explicitly authorize.
+Credentials and unsafe values are refused rather than carried into the package.
 
-Planning is the default and writes nothing: no destination, staging,
-management state, plan store, backup or log. Every non-dry-run invocation
-reviews the plan — a value-free summary of the destination, target, plan
-identity, file observations, components, import accounts and remote
-snapshots — and offers publication confirmation; declining keeps the
-plan. --dry-run prints the plan without review. --show-content includes
-the exact proposed bytes with credential-bearing values redacted.
-
---apply publishes a reviewed plan and requires --plan-id; either flag alone
-is a usage error. The apply invocation replans through the same guided
-flow — remote sources bind only the reviewed private snapshots, never a
-re-fetch — compares the supplied identity with the recomputed plan (a
-stale token is refused with the current identity, never repaired), and
-rechecks every reviewed snapshot offline before placement. Publication
-stages the exact reviewed bytes beside the destination, revalidates them
-against the target shape, refuses an occupied or unsafe destination
-without replacing or merging, and moves the complete directory through a
-verified no-replace primitive; when that guarantee cannot be established
-the invocation refuses. A verified placement writes the authoring receipt
-and cleans the consumed snapshots; an uncertain placement is reported as
-a recovery-required failure, never a success; every pre-placement failure
-leaves the filesystem as found. --yes skips only the final publication
-confirmation. JSON output conflicts with the interactive flow.''',
-      );
+Planning writes nothing: you review the complete plan, then publish it with --apply.
+''',
+       );
 
   final PluginScaffoldService _service;
   final bool Function()? _hasTerminal;

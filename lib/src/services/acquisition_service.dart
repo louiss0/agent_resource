@@ -9,6 +9,9 @@ import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:logsmith/logsmith.dart';
+
+import '../diagnostics/app_diagnostics.dart';
 import '../installation/acquisition_model.dart';
 import '../installation/resource_catalog.dart';
 import '../skill_files.dart';
@@ -31,7 +34,13 @@ final class AcquisitionWorkspace {
     this.omittedLinkPaths = const [],
     this._temporaryDirectory,
     this._fileSystem = const local.LocalFileSystem(),
-  });
+    // ignore: prefer_initializing_formals
+    // ignore: prefer_initializing_formals
+    AppDiagnostics? log,
+    // ignore: prefer_initializing_formals
+  }) : _log = log;
+
+  final AppDiagnostics? _log;
 
   final String selectedRoot;
   final String? selectedFile;
@@ -80,9 +89,27 @@ final class AcquisitionWorkspace {
     final temporary = _temporaryDirectory;
     if (temporary == null) return;
     final directory = _fileSystem.directory(temporary);
+    final clock = Stopwatch()..start();
     try {
       if (directory.existsSync()) await directory.delete(recursive: true);
+      _log?.debug(
+        'acquisition staging cleaned up',
+        attrs: {
+          'event': 'acquisition.cleanup.completed',
+          'location_kind': 'temporary',
+          'duration_ms': clock.elapsedMilliseconds,
+        },
+      );
     } on FileSystemException catch (error) {
+      _log?.warning(
+        'acquisition cleanup pending',
+        attrs: {
+          'event': 'acquisition.cleanup.failed',
+          'location_kind': 'temporary',
+          'failure_category': 'cleanup_pending',
+          'duration_ms': clock.elapsedMilliseconds,
+        },
+      );
       throw MambaException(
         'Required acquisition cleanup is pending for $temporary: '
         '${error.message}',
@@ -95,11 +122,73 @@ final class AcquisitionWorkspace {
 /// Resolves explicit source locators into bounded local workspaces. It never
 /// executes source content, installs tools, or scans for resource candidates.
 interface class AcquisitionService {
-  const AcquisitionService({this._fileSystem = const local.LocalFileSystem()});
+  AcquisitionService({
+    this._fileSystem = const local.LocalFileSystem(),
+    this._log,
+  });
 
   final fslib.FileSystem _fileSystem;
+  final AppDiagnostics? _log;
+
+  AppDiagnostics get _diagnostics => _log ?? AppDiagnostics.sharedSilent;
 
   Future<AcquisitionWorkspace> acquire(AcquisitionRequest request) async {
+    final clock = Stopwatch()..start();
+    _diagnostics.info(
+      'source acquisition started',
+      attrs: {
+        'event': 'acquisition.started',
+        'operation': request.operation,
+        'source_kind': request.sourceKind?.name ?? 'unknown',
+      },
+    );
+    try {
+      final workspace = await _acquire(request);
+      _diagnostics.success(
+        'source acquisition completed',
+        attrs: {
+          'event': 'acquisition.completed',
+          'operation': request.operation,
+          'source_kind': workspace.provenance.kind.name,
+          'bytes': workspace.provenance.downloadBytes,
+          'duration_ms': clock.elapsedMilliseconds,
+        },
+      );
+      return workspace;
+    } on MambaException catch (error) {
+      _diagnostics.failure(
+        'source acquisition failed',
+        attrs: {
+          'event': 'acquisition.failed',
+          'operation': request.operation,
+          'source_kind': request.sourceKind?.name ?? 'unknown',
+          'failure_category': _failureCategory(error),
+          'duration_ms': clock.elapsedMilliseconds,
+        },
+      );
+      rethrow;
+    } on Exception {
+      _diagnostics.failure(
+        'source acquisition failed',
+        attrs: {
+          'event': 'acquisition.failed',
+          'operation': request.operation,
+          'source_kind': request.sourceKind?.name ?? 'unknown',
+          'failure_category': 'operational',
+          'duration_ms': clock.elapsedMilliseconds,
+        },
+      );
+      rethrow;
+    }
+  }
+
+  String _failureCategory(MambaException error) => switch (error.exitCode) {
+    3 || 4 => 'invalid_input',
+    6 => 'cleanup_pending',
+    _ => 'operational',
+  };
+
+  Future<AcquisitionWorkspace> _acquire(AcquisitionRequest request) async {
     final clock = Stopwatch()..start();
     final locator = request.locator;
     if (locator.trim().isEmpty) {
@@ -116,9 +205,29 @@ interface class AcquisitionService {
         FileSystemEntityType.notFound;
     if (_isLocal(locator) && (!shorthand || localExists)) {
       if (request.ref != null) {
+        _diagnostics.warning(
+          'local source acquisition refused',
+          attrs: {
+            'event': 'acquisition.source.refused',
+            'source_kind': 'local',
+            'phase': 'validation',
+            'failure_category': 'invalid_input',
+          },
+        );
         throw MambaException('--ref applies only to Git sources.');
       }
-      return _local(request);
+      _diagnostics.info(
+        'local source classified',
+        attrs: {
+          'event': 'acquisition.source.classified',
+          'source_kind': 'local',
+          'phase': 'validation',
+          'location_kind': _fileSystem.path.isAbsolute(locator)
+              ? 'absolute'
+              : 'relative',
+        },
+      );
+      return _local(request, clock);
     }
     final uri = Uri.tryParse(
       shorthand ? 'https://github.com/$locator' : locator,
@@ -131,6 +240,16 @@ interface class AcquisitionService {
           .toList();
       if (segments.length > 2 &&
           (segments[2] == 'tree' || segments[2] == 'blob')) {
+        _diagnostics.warning(
+          'remote source acquisition refused',
+          attrs: {
+            'event': 'acquisition.source.refused',
+            'source_kind': 'git',
+            'phase': 'validation',
+            'failure_category': 'invalid_input',
+            'url': sanitizeLocator(uri.toString()),
+          },
+        );
         throw MambaException(
           'Use the GitHub repository root with --ref and --subpath instead of a tree or blob page.',
           exitCode: 3,
@@ -143,10 +262,38 @@ interface class AcquisitionService {
         return _git(request, uri, clock);
       }
     }
-    if (uri != null && _isGit(uri)) return _git(request, uri, clock);
+    if (uri != null && _isGit(uri)) {
+      _diagnostics.info(
+        'remote source classified',
+        attrs: {
+          'event': 'acquisition.source.classified',
+          'source_kind': 'git',
+          'phase': 'validation',
+          'url': sanitizeLocator(uri.toString()),
+        },
+      );
+      return _git(request, uri, clock);
+    }
     if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+      _diagnostics.info(
+        'remote source classified',
+        attrs: {
+          'event': 'acquisition.source.classified',
+          'source_kind': 'http',
+          'phase': 'validation',
+          'url': sanitizeLocator(uri.toString()),
+        },
+      );
       return _http(request, uri, clock);
     }
+    _diagnostics.warning(
+      'source acquisition refused',
+      attrs: {
+        'event': 'acquisition.source.refused',
+        'phase': 'validation',
+        'failure_category': 'unsupported_source',
+      },
+    );
     throw MambaException(
       'The source scheme is unsupported or its acquisition provider is not '
       'available. Use an explicit local path or supported Git/HTTPS source.',
@@ -159,6 +306,15 @@ interface class AcquisitionService {
     Uri uri,
     Stopwatch clock,
   ) async {
+    _diagnostics.debug(
+      'Git acquisition staging started',
+      attrs: {
+        'event': 'acquisition.git.staging_started',
+        'phase': 'staging',
+        'ref': _sanitizeRef(request.ref ?? 'HEAD'),
+        'url': sanitizeLocator(uri.toString()),
+      },
+    );
     _remaining(clock, request.deadline);
     final temporary = await createStagingDirectory('agent-resource-git-');
     try {
@@ -216,6 +372,9 @@ interface class AcquisitionService {
         environment,
         clock,
         request.deadline,
+        log: _diagnostics,
+        operation: request.operation,
+        ref: _sanitizeRef(request.ref ?? 'HEAD'),
       );
       await Directory(p.join(temporary.path, 'empty-hooks')).create();
       await Directory(repository).create();
@@ -233,6 +392,16 @@ interface class AcquisitionService {
       // targets, so resolvedCommit is always a full commit id.
       final commit = (await git(<String>['rev-parse', 'FETCH_HEAD^{commit}']))
           .trim();
+      _diagnostics.info(
+        'Git commit resolved',
+        attrs: {
+          'event': 'acquisition.git.commit_resolved',
+          'operation': request.operation,
+          'phase': 'commit_resolution',
+          'ref': _sanitizeRef(request.ref ?? 'HEAD'),
+          'commit': _sanitizeCommit(commit),
+        },
+      );
       await _runGitArchive(
         <String>[...config, 'archive', '--format=tar', commit],
         repository,
@@ -240,6 +409,9 @@ interface class AcquisitionService {
         archive,
         clock,
         request.deadline,
+        log: _diagnostics,
+        operation: request.operation,
+        ref: _sanitizeRef(request.ref ?? 'HEAD'),
       );
       final omittedLinkPaths = <String>[];
       _extractArchive(
@@ -248,12 +420,28 @@ interface class AcquisitionService {
         clock,
         request.deadline,
         omittedLinkPaths: omittedLinkPaths,
+        log: _diagnostics,
+        operation: request.operation,
       );
       final archiveBytes = File(archive).lengthSync();
       await File(archive).delete();
       await Directory(repository).delete(recursive: true);
       await _validateMaterializedTree(checkout, clock, request.deadline);
-      final selected = _selectRemoteRoot(checkout, request.subpath);
+      _diagnostics.info(
+        'Git source tree validated',
+        attrs: {
+          'event': 'acquisition.git.validation_completed',
+          'operation': request.operation,
+          'phase': 'validation',
+          'commit': _sanitizeCommit(commit),
+        },
+      );
+      final selected = _selectRemoteRoot(
+        checkout,
+        request.subpath,
+        log: _diagnostics,
+        operation: request.operation,
+      );
       return AcquisitionWorkspace(
         selectedRoot: selected,
         selectedFile: null,
@@ -271,9 +459,10 @@ interface class AcquisitionService {
           downloadBytes: archiveBytes,
         ),
         temporaryDirectory: temporary.path,
+        log: _diagnostics,
       );
     } on Exception {
-      await _deleteFailedAcquisition(temporary);
+      await _deleteFailedAcquisition(temporary, _diagnostics);
       rethrow;
     }
   }
@@ -284,9 +473,28 @@ interface class AcquisitionService {
     Stopwatch clock,
   ) async {
     if (request.ref != null) {
+      _diagnostics.warning(
+        'HTTP source acquisition refused',
+        attrs: {
+          'event': 'acquisition.source.refused',
+          'source_kind': 'http',
+          'phase': 'validation',
+          'failure_category': 'invalid_input',
+        },
+      );
       throw MambaException('--ref applies only to Git sources.');
     }
     if (uri.scheme == 'http' && uri.userInfo.isNotEmpty) {
+      _diagnostics.warning(
+        'HTTP source acquisition refused',
+        attrs: {
+          'event': 'acquisition.source.refused',
+          'source_kind': 'http',
+          'phase': 'validation',
+          'failure_category': 'credentials_not_allowed',
+          'url': sanitizeLocator(uri.toString()),
+        },
+      );
       throw MambaException(
         'Plaintext HTTP sources must not contain credentials.',
         exitCode: 4,
@@ -305,9 +513,23 @@ interface class AcquisitionService {
         request.deadline,
         bearerToken: request.bearerToken,
         allowedRedirectHosts: request.allowedRedirectHosts,
+        log: _diagnostics,
+        operation: request.operation,
       );
       final treatAsArchive =
           request.archive ?? _isArchivePath(result.resolved.path);
+      _diagnostics.info(
+        'HTTP archive format detected',
+        attrs: {
+          'event': 'acquisition.archive.detected',
+          'operation': request.operation,
+          'format': treatAsArchive
+              ? _archiveFormat(uri.path, request.archive)
+              : 'direct_file',
+          'bytes': result.size,
+          'sha256': _sanitizeSha256(result.digest),
+        },
+      );
       if (treatAsArchive) {
         final extracted = p.join(temporary.path, 'extracted');
         await Directory(extracted).create();
@@ -322,9 +544,16 @@ interface class AcquisitionService {
           clock,
           request.deadline,
           formatPath: request.archive == true ? uri.path : result.resolved.path,
+          log: _diagnostics,
+          operation: request.operation,
         );
         await File(downloaded).delete();
-        final selected = _selectRemoteRoot(extracted, request.subpath);
+        final selected = _selectRemoteRoot(
+          extracted,
+          request.subpath,
+          log: _diagnostics,
+          operation: request.operation,
+        );
         return AcquisitionWorkspace(
           selectedRoot: selected,
           selectedFile: null,
@@ -340,6 +569,7 @@ interface class AcquisitionService {
             downloadBytes: result.size,
           ),
           temporaryDirectory: temporary.path,
+          log: _diagnostics,
         );
       }
       if (request.subpath != null) {
@@ -362,14 +592,15 @@ interface class AcquisitionService {
           downloadBytes: result.size,
         ),
         temporaryDirectory: temporary.path,
+        log: _diagnostics,
       );
     } on Exception {
-      await _deleteFailedAcquisition(temporary);
+      await _deleteFailedAcquisition(temporary, _diagnostics);
       rethrow;
     }
   }
 
-  AcquisitionWorkspace _local(AcquisitionRequest request) {
+  AcquisitionWorkspace _local(AcquisitionRequest request, Stopwatch clock) {
     final selected = _fileSystem.path.normalize(
       _fileSystem.path.isAbsolute(request.locator)
           ? request.locator
@@ -391,6 +622,15 @@ interface class AcquisitionService {
     }
     final type = _fileSystem.typeSync(root, followLinks: false);
     if (type == FileSystemEntityType.notFound) {
+      _diagnostics.warning(
+        'local source validation refused',
+        attrs: {
+          'event': 'acquisition.local.validation_refused',
+          'operation': request.operation,
+          'phase': 'validation',
+          'failure_category': 'not_found',
+        },
+      );
       throw MambaException(
         'The selected source does not exist: $root',
         exitCode: 3,
@@ -415,6 +655,17 @@ interface class AcquisitionService {
       );
     }
     final directFile = type == FileSystemEntityType.file;
+    _diagnostics.info(
+      'local source validated',
+      attrs: {
+        'event': 'acquisition.local.validation_completed',
+        'operation': request.operation,
+        'phase': 'validation',
+        'direct_file': directFile,
+        'bytes': directFile ? _fileSystem.file(root).lengthSync() : null,
+        'duration_ms': clock.elapsedMilliseconds,
+      },
+    );
     if (directFile) {
       if (_fileSystem.file(root).lengthSync() > _downloadLimit) {
         throw MambaException(
@@ -432,6 +683,16 @@ interface class AcquisitionService {
           _fileSystem.path.basename(root),
         );
         _fileSystem.file(root).copySync(stagedFile);
+        _diagnostics.debug(
+          'local source staged',
+          attrs: {
+            'event': 'acquisition.local.staging_completed',
+            'operation': request.operation,
+            'phase': 'staging',
+            'bytes': _fileSystem.file(root).lengthSync(),
+            'duration_ms': clock.elapsedMilliseconds,
+          },
+        );
         return AcquisitionWorkspace(
           selectedRoot: temporary.path,
           selectedFile: stagedFile,
@@ -446,6 +707,7 @@ interface class AcquisitionService {
           ),
           temporaryDirectory: temporary.path,
           fileSystem: _fileSystem,
+          log: _diagnostics,
         );
       } on Exception {
         if (temporary.existsSync()) temporary.deleteSync(recursive: true);
@@ -518,7 +780,14 @@ void _extractArchive(
   Duration deadline, {
   String? formatPath,
   List<String>? omittedLinkPaths,
+  AppDiagnostics? log,
+  String? operation,
 }) {
+  final started = Stopwatch()..start();
+  var bytes = 0;
+  var entries = 0;
+  var omitted = 0;
+  var completed = false;
   InputFileStream? input;
   try {
     final lower = (formatPath ?? source).toLowerCase();
@@ -599,6 +868,7 @@ void _extractArchive(
       final fileType = entry.mode & 0xf000;
       if (entry.isSymbolicLink && omittedLinkPaths != null) {
         omittedLinkPaths.add(directoryName);
+        omitted++;
         continue;
       }
       if (entry.isSymbolicLink ||
@@ -656,6 +926,7 @@ void _extractArchive(
         );
       }
       total += entry.size;
+      bytes += entry.size;
       if (total > _treeContentLimit) {
         throw MambaException(
           'The archive exceeded the 256 MiB materialized-content limit.',
@@ -692,6 +963,22 @@ void _extractArchive(
         );
       }
     }
+    completed = true;
+  } on MambaException catch (error) {
+    log?.warning(
+      'archive extraction refused',
+      attrs: {
+        'event': 'acquisition.archive.extraction_refused',
+        'operation': ?operation,
+        'phase': 'extraction',
+        'failure_category': _diagnosticFailureCategory(error),
+        'bytes': bytes,
+        'entries': entries,
+        'omitted_entries': omitted,
+        'duration_ms': started.elapsedMilliseconds,
+      },
+    );
+    rethrow;
   } on ArchiveException {
     throw MambaException(
       'The archive could not be decoded safely.',
@@ -704,6 +991,20 @@ void _extractArchive(
     );
   } finally {
     input?.close();
+    if (completed) {
+      log?.debug(
+        'archive extraction completed',
+        attrs: {
+          'event': 'acquisition.archive.extraction_completed',
+          'operation': ?operation,
+          'phase': 'extraction',
+          'bytes': bytes,
+          'entries': entries,
+          'omitted_entries': omitted,
+          'duration_ms': started.elapsedMilliseconds,
+        },
+      );
+    }
   }
 }
 
@@ -745,7 +1046,10 @@ Future<_DownloadResult> _download(
   Duration deadline, {
   String? bearerToken,
   Set<String>? allowedRedirectHosts,
+  AppDiagnostics? log,
+  String? operation,
 }) async {
+  final started = Stopwatch()..start();
   // HTTP content encoding is transport compression; the decoded resource bytes
   // are what must be validated and installed. The decompressed stream is still
   // counted against the bounded download limit below.
@@ -777,6 +1081,17 @@ Future<_DownloadResult> _download(
       }
       final response = await request.close().timeout(
         _remaining(clock, deadline),
+      );
+      log?.debug(
+        'HTTP response received',
+        attrs: {
+          'event': 'acquisition.http.response_completed',
+          'operation': ?operation,
+          'status': response.statusCode,
+          'content_length': response.contentLength,
+          'url': sanitizeLocator(uri.toString()),
+          'duration_ms': started.elapsedMilliseconds,
+        },
       );
       if (_isRedirect(response.statusCode)) {
         if (redirects >= 5) {
@@ -823,11 +1138,33 @@ Future<_DownloadResult> _download(
           authorization = null;
         }
         uri = next;
+        log?.debug(
+          'HTTP redirect accepted',
+          attrs: {
+            'event': 'acquisition.http.redirect_completed',
+            'operation': ?operation,
+            'status': response.statusCode,
+            'redirect_count': redirects + 1,
+            'url': sanitizeLocator(next.toString()),
+            'duration_ms': started.elapsedMilliseconds,
+          },
+        );
         await response.drain<void>();
         continue;
       }
       if (response.statusCode != HttpStatus.ok) {
         await response.drain<void>();
+        log?.warning(
+          'HTTP download refused',
+          attrs: {
+            'event': 'acquisition.http.download_refused',
+            'operation': ?operation,
+            'status': response.statusCode,
+            'failure_category': 'http_status',
+            'phase': 'download',
+            'duration_ms': started.elapsedMilliseconds,
+          },
+        );
         throw MambaException(
           'The source download returned HTTP ${response.statusCode}.',
           exitCode: 3,
@@ -835,11 +1172,34 @@ Future<_DownloadResult> _download(
       }
       if (response.contentLength > _downloadLimit) {
         await response.drain<void>();
+        log?.warning(
+          'HTTP download refused',
+          attrs: {
+            'event': 'acquisition.http.download_refused',
+            'operation': ?operation,
+            'status': response.statusCode,
+            'failure_category': 'byte_budget',
+            'phase': 'download',
+            'bytes': response.contentLength,
+            'byte_limit': _downloadLimit,
+            'duration_ms': started.elapsedMilliseconds,
+          },
+        );
         throw MambaException(
           'The download exceeded the 64 MiB input limit.',
           exitCode: 3,
         );
       }
+      log?.debug(
+        'HTTP download started',
+        attrs: {
+          'event': 'acquisition.http.download_started',
+          'operation': ?operation,
+          'status': response.statusCode,
+          'url': sanitizeLocator(uri.toString()),
+          'byte_limit': _downloadLimit,
+        },
+      );
       final collector = _DigestCollector();
       final hashing = sha256.startChunkedConversion(collector);
       final file = File(destination);
@@ -851,6 +1211,19 @@ Future<_DownloadResult> _download(
         )) {
           size += chunk.length;
           if (size > _downloadLimit) {
+            log?.warning(
+              'HTTP download refused',
+              attrs: {
+                'event': 'acquisition.http.download_refused',
+                'operation': ?operation,
+                'status': response.statusCode,
+                'failure_category': 'byte_budget',
+                'phase': 'download',
+                'bytes': size,
+                'byte_limit': _downloadLimit,
+                'duration_ms': started.elapsedMilliseconds,
+              },
+            );
             throw MambaException(
               'The download exceeded the 64 MiB input limit.',
               exitCode: 3,
@@ -869,16 +1242,72 @@ Future<_DownloadResult> _download(
         await output.close();
         rethrow;
       }
+      log?.info(
+        'HTTP download completed',
+        attrs: {
+          'event': 'acquisition.http.download_completed',
+          'operation': ?operation,
+          'status': response.statusCode,
+          'bytes': size,
+          'sha256': _sanitizeSha256(collector.value!.toString()),
+          'url': sanitizeLocator(uri.toString()),
+          'duration_ms': started.elapsedMilliseconds,
+        },
+      );
+      log?.success(
+        'download digest verified',
+        attrs: {
+          'event': 'acquisition.http.digest_verified',
+          'operation': ?operation,
+          'sha256': _sanitizeSha256(collector.value!.toString()),
+          'bytes': size,
+        },
+      );
       return _DownloadResult(uri, collector.value!.toString(), size);
     }
+  } on MambaException {
+    if (expired) {
+      log?.warning(
+        'HTTP download failed',
+        attrs: {
+          'event': 'acquisition.http.download_failed',
+          'operation': ?operation,
+          'phase': 'download',
+          'failure_category': 'deadline',
+          'duration_ms': started.elapsedMilliseconds,
+        },
+      );
+      throw MambaException('The acquisition deadline elapsed.', exitCode: 3);
+    }
+    rethrow;
   } on TimeoutException {
     throw MambaException('The acquisition deadline elapsed.', exitCode: 3);
   } on HttpException {
+    log?.warning(
+      'HTTP download failed',
+      attrs: {
+        'event': 'acquisition.http.download_failed',
+        'operation': ?operation,
+        'phase': 'download',
+        'failure_category': expired ? 'deadline' : 'transport',
+        'duration_ms': started.elapsedMilliseconds,
+      },
+    );
     if (expired) {
       throw MambaException('The acquisition deadline elapsed.', exitCode: 3);
     }
     throw MambaException('The source download failed.', exitCode: 3);
   } on SocketException {
+    log?.warning(
+      'HTTP download failed',
+      attrs: {
+        'event': 'acquisition.http.download_failed',
+        'operation': ?operation,
+        'phase': 'download',
+        'failure_category': expired ? 'deadline' : 'transport',
+        'duration_ms': started.elapsedMilliseconds,
+      },
+    );
     if (expired) {
       throw MambaException('The acquisition deadline elapsed.', exitCode: 3);
     }
@@ -923,8 +1352,12 @@ Future<void> _runGitArchive(
   Map<String, String> environment,
   String destination,
   Stopwatch clock,
-  Duration deadline,
-) async {
+  Duration deadline, {
+  AppDiagnostics? log,
+  String? operation,
+  String? ref,
+}) async {
+  final started = Stopwatch()..start();
   Process process;
   try {
     process = await Process.start(
@@ -963,7 +1396,31 @@ Future<void> _runGitArchive(
       _remaining(clock, deadline),
     );
     await stderrDone;
+    log?.debug(
+      'Git archive process completed',
+      attrs: {
+        'event': 'acquisition.git.archive_completed',
+        'operation': ?operation,
+        'phase': 'archive',
+        'ref': ?ref,
+        'exit_code': exitCode,
+        'bytes': length,
+        'duration_ms': started.elapsedMilliseconds,
+      },
+    );
     if (exitCode != 0) {
+      log?.warning(
+        'Git archive process failed',
+        attrs: {
+          'event': 'acquisition.git.archive_failed',
+          'operation': ?operation,
+          'phase': 'archive',
+          'exit_code': exitCode,
+          'failure_category': 'process_exit',
+          'bytes': length,
+          'duration_ms': started.elapsedMilliseconds,
+        },
+      );
       throw MambaException(
         'Git could not materialize the requested source or revision.',
         exitCode: 3,
@@ -989,8 +1446,12 @@ Future<String> _runGit(
   String workingDirectory,
   Map<String, String> environment,
   Stopwatch clock,
-  Duration deadline,
-) async {
+  Duration deadline, {
+  AppDiagnostics? log,
+  String? operation,
+  String? ref,
+}) async {
+  final started = Stopwatch()..start();
   Process process;
   try {
     process = await Process.start(
@@ -1015,7 +1476,35 @@ Future<String> _runGit(
       _remaining(clock, deadline),
     );
     await Future.wait(<Future<void>>[stdoutDone, stderrDone]);
+    final phase = arguments.contains('fetch')
+        ? 'fetch'
+        : arguments.contains('rev-parse')
+        ? 'commit_resolution'
+        : 'setup';
+    log?.debug(
+      'Git process completed',
+      attrs: {
+        'event': 'acquisition.git.${phase}_completed',
+        'operation': ?operation,
+        'phase': phase,
+        'ref': ?ref,
+        'exit_code': exitCode,
+        'duration_ms': started.elapsedMilliseconds,
+      },
+    );
     if (exitCode != 0) {
+      log?.warning(
+        'Git process failed',
+        attrs: {
+          'event': 'acquisition.git.${phase}_failed',
+          'operation': ?operation,
+          'phase': phase,
+          'ref': ?ref,
+          'exit_code': exitCode,
+          'failure_category': 'process_exit',
+          'duration_ms': started.elapsedMilliseconds,
+        },
+      );
       throw MambaException(
         'Git could not materialize the requested source or revision.',
         exitCode: 3,
@@ -1116,8 +1605,24 @@ Future<void> _validateMaterializedTree(
   }
 }
 
-String _selectRemoteRoot(String checkout, String? subpath) {
-  if (subpath == null) return checkout;
+String _selectRemoteRoot(
+  String checkout,
+  String? subpath, {
+  AppDiagnostics? log,
+  String? operation,
+}) {
+  if (subpath == null) {
+    log?.debug(
+      'remote source root selected',
+      attrs: {
+        'event': 'acquisition.selection.completed',
+        'operation': ?operation,
+        'phase': 'selection',
+        'selection': 'root',
+      },
+    );
+    return checkout;
+  }
   _validateSubpath(subpath);
   final selected = p.normalize(p.joinAll([checkout, ...subpath.split('/')]));
   if (!p.equals(selected, checkout) && !p.isWithin(checkout, selected)) {
@@ -1130,13 +1635,43 @@ String _selectRemoteRoot(String checkout, String? subpath) {
       exitCode: 3,
     );
   }
+  log?.debug(
+    'remote source root selected',
+    attrs: {
+      'event': 'acquisition.selection.completed',
+      'operation': ?operation,
+      'phase': 'selection',
+      'selection': 'subpath',
+    },
+  );
   return selected;
 }
 
-Future<void> _deleteFailedAcquisition(Directory temporary) async {
+Future<void> _deleteFailedAcquisition(
+  Directory temporary,
+  AppDiagnostics? log,
+) async {
+  final started = Stopwatch()..start();
   try {
     if (temporary.existsSync()) await temporary.delete(recursive: true);
+    log?.debug(
+      'failed acquisition staging cleaned up',
+      attrs: {
+        'event': 'acquisition.cleanup.completed',
+        'location_kind': 'temporary',
+        'duration_ms': started.elapsedMilliseconds,
+      },
+    );
   } on FileSystemException catch (error) {
+    log?.warning(
+      'failed acquisition cleanup pending',
+      attrs: {
+        'event': 'acquisition.cleanup.failed',
+        'location_kind': 'temporary',
+        'failure_category': 'cleanup_pending',
+        'duration_ms': started.elapsedMilliseconds,
+      },
+    );
     throw MambaException(
       'Required acquisition cleanup is pending for ${temporary.path}: '
       '${error.message}',
@@ -1189,3 +1724,38 @@ String sanitizeLocator(String locator) {
     path: uri.path,
   ).toString();
 }
+
+String _sanitizeRef(String ref) =>
+    RegExp(r'^[A-Za-z0-9][A-Za-z0-9._/+@-]{0,255}$').hasMatch(ref)
+    ? ref
+    : '[redacted]';
+
+String _sanitizeCommit(String commit) =>
+    RegExp(r'^[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?$').hasMatch(commit)
+    ? commit.toLowerCase()
+    : '[redacted]';
+
+String _sanitizeSha256(String digest) {
+  final bare = digest.startsWith('sha256:')
+      ? digest.substring('sha256:'.length)
+      : digest;
+  return RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(bare)
+      ? bare.toLowerCase()
+      : '[redacted]';
+}
+
+String _archiveFormat(String requestedPath, bool? hint) {
+  final lower = requestedPath.toLowerCase();
+  if (lower.endsWith('.zip')) return 'zip';
+  if (lower.endsWith('.tar.gz') || lower.endsWith('.tgz')) return 'tar.gz';
+  if (lower.endsWith('.tar')) return 'tar';
+  return hint == true ? 'archive' : 'unknown';
+}
+
+String _diagnosticFailureCategory(MambaException error) =>
+    switch (error.exitCode) {
+      3 => 'invalid_input',
+      4 => 'invalid_input',
+      6 => 'cleanup_pending',
+      _ => 'operational',
+    };

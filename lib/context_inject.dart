@@ -3,6 +3,7 @@ import 'dart:io' show Platform, stdout;
 import 'package:mamba/mamba.dart';
 
 import 'components/installation_approval.dart';
+import 'components/trelis_prompt_session.dart';
 import 'components/skill_target_selector.dart';
 import 'src/context/context_types.dart';
 import 'src/services/context_injection_service.dart';
@@ -50,17 +51,21 @@ final class ContextInjectCommand extends Command {
     void Function(String)? presentPlan,
     bool Function()? hasTerminal,
     InstallationApprovalComponent? approval,
+    TrelisPromptSession? promptSession,
   }) : _approval =
            approval ??
-           const InstallationApprovalComponent(
+           InstallationApprovalComponent(
              label:
                  'Apply this reviewed context injection plan? '
                  '(Ctrl+C to cancel)',
+             session: promptSession,
            ),
        _explicitConfirm = confirm,
-       _offerUserScope = offerUserScope ?? _defaultOfferUserScope,
+       _offerUserScope =
+           offerUserScope ?? (() => _defaultOfferUserScope(promptSession)),
        _presentPlan = presentPlan ?? stdout.writeln,
-       _selectHarnesses = selectHarnesses ?? _defaultHarnessSelector,
+       _selectHarnesses =
+           selectHarnesses ?? (() => _defaultHarnessSelector(promptSession)),
        _selectTemplate = selectTemplate ?? selectStoredContextTemplate,
        _hasTerminal =
            hasTerminal ??
@@ -355,9 +360,12 @@ final class ContextInjectCommand extends Command {
     _ => throw _refusal('INVALID_CONTEXT_VARIANT', 'Unknown variant "$raw".'),
   };
 
-  static Future<List<ContextHarness>?> _defaultHarnessSelector() async {
-    final choice = await const SkillTargetSelectorComponent(
-      options: <String>['claude', 'codex', 'pi', 'antigravity'],
+  static Future<List<ContextHarness>?> _defaultHarnessSelector(
+    TrelisPromptSession? session,
+  ) async {
+    final choice = await SkillTargetSelectorComponent(
+      options: const <String>['claude', 'codex', 'pi', 'antigravity'],
+      session: session,
     ).render();
     if (choice == null) return null;
     return <ContextHarness>[
@@ -365,9 +373,10 @@ final class ContextInjectCommand extends Command {
     ];
   }
 
-  static Future<bool> _defaultOfferUserScope() =>
-      const InstallationApprovalComponent(
+  static Future<bool> _defaultOfferUserScope(TrelisPromptSession? session) =>
+      InstallationApprovalComponent(
         label: 'Project context is unavailable. Use user scope instead?',
+        session: session,
       ).render();
 
   Future<bool> _confirm() => _explicitConfirm?.call() ?? _approval.render();

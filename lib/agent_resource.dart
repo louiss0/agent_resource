@@ -1,3 +1,5 @@
+import 'dart:io' show stdin, stdout;
+
 import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
@@ -10,6 +12,8 @@ import 'support.dart';
 import 'pack.dart';
 import 'prompt.dart';
 import 'mcp.dart';
+import 'src/diagnostics/app_diagnostics.dart';
+import 'src/services/acquisition_service.dart';
 import 'src/services/conversion_coordinator_service.dart';
 import 'src/services/conversion_restore_service.dart';
 import 'src/services/lifecycle_state_service.dart';
@@ -28,6 +32,7 @@ import 'src/services/mcp_validation_service.dart';
 import 'src/services/pack_lifecycle_service.dart';
 import 'src/services/parent_config_service.dart';
 import 'src/services/prompt_read_service.dart';
+import 'src/crt_help_formatter.dart';
 import 'src/services/skill_lifecycle_service.dart';
 
 import 'context.dart';
@@ -40,6 +45,7 @@ import 'src/services/context_template_service.dart';
 import 'src/services/context_template_authoring_service.dart';
 import 'components/installation_approval.dart';
 import 'interactive_prompts.dart';
+import 'progress_acquisition_service.dart';
 
 const applicationVersion = String.fromEnvironment(
   'AGENT_RESOURCE_VERSION',
@@ -79,20 +85,71 @@ Executor createExecutor({
   InstallationApprovalComponent? contextInjectApproval,
   ContextTemplateSelection? contextTemplateSelection,
   bool Function()? contextHasTerminal,
+  HelpPresentation? helpPresentation,
   Map<String, String>? configurationEnvironment,
   String? configurationOperatingSystem,
 }) {
+  final executorContext = MambaContext();
+  final diagnostics = AppDiagnostics.executor(executorContext);
+  final lifecycleState = LifecycleStateService(
+    io: LifecycleIO(fs: fileSystem),
+    log: diagnostics,
+  );
+  void recordVerbosity(int verbosity) => executorContext.set(
+    AppDiagnostics.diagnosticsVerbosityKey,
+    MambaContextInt(verbosity),
+  );
+  final hasTerminal =
+      contextHasTerminal ?? (() => stdin.hasTerminal && stdout.hasTerminal);
+  final prompts = createTrelisPromptAdapter(
+    diagnostics: diagnostics,
+    suppressProgress: () =>
+        (executorContext.get(AppDiagnostics.diagnosticsVerbosityKey) ?? 0) > 0,
+    hasTerminal: hasTerminal,
+  );
+  final acquisition = ProgressAcquisitionService(
+    delegate: AcquisitionService(fileSystem: fileSystem, log: diagnostics),
+    progress: prompts.acquisition,
+  );
+  final packService =
+      packLifecycle ??
+      PackLifecycleService.withDependencies(
+        fileSystem: fileSystem,
+        state: lifecycleState,
+        acquisition: acquisition,
+        prompts: prompts.packPrompts,
+        diagnostics: diagnostics,
+      );
+  final contextTemplateService =
+      contextTemplates ?? ContextTemplateService(fileSystem: fileSystem);
+  final contextAuthoringService =
+      contextAuthoring ??
+      ContextTemplateAuthoringService(
+        fileSystem: fileSystem,
+        templates: contextTemplateService,
+        ask: prompts.guidedValue,
+        select: prompts.contextTemplateSelect,
+        confirm: prompts.contextTemplateConfirm,
+      );
   final guidedService =
       guided ??
       GuidedAuthoringService(
         fileSystem: fileSystem,
-        ask: interactiveGuidedValue,
-        confirm: interactiveGuidedConfirmation,
+        ask: prompts.guidedValue,
+        confirm: prompts.confirmation,
+        diagnostics: diagnostics,
+        state: lifecycleState,
       );
   return Executor(
     'agent_resource',
     'Manage resources consumed by AI coding harnesses.',
     applicationVersion,
+    flags: const [MambaPreparedFlags.verbose],
+    context: executorContext,
+    helpFormatter: CrtHelpFormatter(
+      version: applicationVersion,
+      presentation: helpPresentation,
+    ),
     longDescription: '''
 Manage resources consumed by AI coding harnesses.
 
@@ -120,13 +177,13 @@ registered surface of one group.''',
         conversionRecovery ??
             ConversionCoordinator(
               io: LifecycleIO(fs: fileSystem),
-              state: LifecycleStateService(io: LifecycleIO(fs: fileSystem)),
+              state: lifecycleState,
             ),
         restore:
             conversionRestore ??
             ConversionRestoreService(
               io: LifecycleIO(fs: fileSystem),
-              state: LifecycleStateService(io: LifecycleIO(fs: fileSystem)),
+              state: lifecycleState,
             ),
         read: promptRead,
         guided: guidedService,
@@ -136,15 +193,24 @@ registered surface of one group.''',
         authoringRecovery ??
             AuthoringRecoveryService(
               fileSystem: fileSystem,
-              state: LifecycleStateService(io: LifecycleIO(fs: fileSystem)),
+              state: lifecycleState,
             ),
         drafts: instructionDrafts,
         fileSystem: fileSystem,
       ),
       SkillCommand(
-        lifecycle: skillLifecycle,
+        lifecycle:
+            skillLifecycle ??
+            SkillLifecycleService(
+              fileSystem: fileSystem,
+              log: diagnostics,
+              state: lifecycleState,
+              acquisition: acquisition,
+            ),
         guided: guidedService,
         fileSystem: fileSystem,
+        recordVerbosity: recordVerbosity,
+        confirmation: prompts.confirmation,
       ),
       AgentCommand(
         fileSystem: fileSystem,
@@ -154,36 +220,67 @@ registered surface of one group.''',
         authoring: agentAuthoring,
         conversion: agentConversion,
         guided: guidedService,
+        confirmation: prompts.confirmation,
       ),
       SupportCommand(),
-      PackCommand(service: packLifecycle, fileSystem: fileSystem),
+      PackCommand(
+        service: packService,
+        fileSystem: fileSystem,
+        recordVerbosity: recordVerbosity,
+        promptSession: prompts.session,
+      ),
       ConfigCommand(
-        service: packLifecycle,
+        service: packService,
         fileSystem: fileSystem,
         environment: configurationEnvironment,
         operatingSystem: configurationOperatingSystem,
+        diagnostics: diagnostics,
       ),
       McpCommand(
         inspection: mcpInspection,
         validation:
-            mcpValidation ?? McpValidationService(fileSystem: fileSystem),
+            mcpValidation ??
+            McpValidationService(fileSystem: fileSystem, log: diagnostics),
         mutation: mcpMutation,
         recovery: mcpRecovery,
         conversion: mcpConversion,
         fileSystem: fileSystem,
+        planApproval: prompts.mcpPlanApproval,
+        conversionApproval: prompts.mcpConversionApproval,
+        diagnostics: diagnostics,
       ),
       ContextCommand(
-        contextTemplates: contextTemplates,
+        contextTemplates: contextTemplateService,
         contextInjection: contextInjection,
         inject: contextInject,
-        contextAuthoring: contextAuthoring,
+        contextAuthoring: contextAuthoringService,
         fileSystem: fileSystem,
-        deleteApproval: contextDeleteApproval,
-        injectApproval: contextInjectApproval,
-        templateSelection: contextTemplateSelection,
+        deleteApproval:
+            contextDeleteApproval ??
+            InstallationApprovalComponent(session: prompts.session),
+        injectApproval:
+            contextInjectApproval ??
+            InstallationApprovalComponent(session: prompts.session),
+        templateSelection:
+            contextTemplateSelection ?? prompts.contextTemplateSelect,
         hasTerminal: contextHasTerminal,
+        promptSession: prompts.session,
       ),
-      PluginCommand(scaffold: pluginScaffold, fileSystem: fileSystem),
+      PluginCommand(
+        scaffold:
+            pluginScaffold ??
+            PluginScaffoldService(
+              fileSystem: fileSystem,
+              ask: prompts.guidedValue,
+              confirm: prompts.confirmation,
+              presentReview: interactivePluginReviewDisclosure,
+              log: diagnostics,
+              acquisition: acquisition,
+            ),
+        fileSystem: fileSystem,
+        recordVerbosity: recordVerbosity,
+        diagnostics: diagnostics,
+      ),
     ],
   );
 }

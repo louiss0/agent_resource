@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:mamba/mamba.dart';
+import 'package:logsmith/logsmith.dart';
 
+import '../diagnostics/app_diagnostics.dart';
 import 'backup_store.dart';
 import 'ledger_store.dart';
 import 'lifecycle_models.dart';
@@ -71,13 +73,14 @@ abstract interface class TransactionCompletionEngine {
 /// authority-specific verification are injected through
 /// [TransactionCompletionEngine].
 final class TransactionCompletion {
-  const TransactionCompletion({
+  TransactionCompletion({
     required this.io,
     required this.journal,
     required this.ledger,
     required this.backups,
     required this.engine,
-  });
+    AppDiagnostics? log,
+  }) : log = log ?? AppDiagnostics.sharedSilent;
 
   /// The filesystem seam shared with the stores and engine.
   final LifecycleIO io;
@@ -94,8 +97,36 @@ final class TransactionCompletion {
   /// Engine-specific artifact and authority interpretation.
   final TransactionCompletionEngine engine;
 
+  /// The opt-in diagnostic side channel. It is silent by default.
+  final AppDiagnostics log;
+
+  void _started(TransactionDocument transaction, String operation) {
+    final id = transaction['transactionId'];
+    log.trace(
+      'lifecycle transaction completion started',
+      attrs: <String, Object?>{
+        'event': 'lifecycle.transaction.completion_started',
+        if (id is String) 'transaction_id': id,
+        'operation': operation,
+      },
+    );
+  }
+
+  void _completed(TransactionDocument transaction, String operation) {
+    final id = transaction['transactionId'];
+    log.trace(
+      'lifecycle transaction completed',
+      attrs: <String, Object?>{
+        'event': 'lifecycle.transaction.completed',
+        if (id is String) 'transaction_id': id,
+        'operation': operation,
+      },
+    );
+  }
+
   /// Completes one schema-version-1 transaction document.
   String complete(String state, TransactionDocument transaction) {
+    _started(transaction, transaction['operation'] as String? ?? 'unknown');
     if (transaction['operation'] != 'cleanup') {
       engine.prepareStaging(transaction['nativeRoot']! as String);
     }
@@ -343,11 +374,13 @@ final class TransactionCompletion {
       );
     }
     journal.advanceDocument(state, transactionId, 'committed');
+    _completed(transaction, operation);
     return 'committed';
   }
 
   /// Completes one schema-version-2 resource-unit transaction document.
   String completeResourceUnit(String state, TransactionDocument transaction) {
+    _started(transaction, 'resource_unit');
     final id = transaction['transactionId']! as String;
     final entries = journal.resourceUnitEntries(transaction);
     final published = journal.nonNegativeIntList(
@@ -409,11 +442,13 @@ final class TransactionCompletion {
       }
     }
     journal.advanceDocument(state, id, 'committed');
+    _completed(transaction, 'resource_unit');
     return 'committed';
   }
 
   /// Completes one schema-version-2 canonical transaction document.
   String completeCanonical(String state, TransactionDocument transaction) {
+    _started(transaction, 'canonical');
     final id = transaction['transactionId']! as String;
     final transactionPath = journal.transactionPath(state, id);
     final changes = journal.canonicalJournalChanges(transaction);
@@ -455,6 +490,7 @@ final class TransactionCompletion {
       io.delete(quarantine);
     }
     journal.advanceDocument(state, id, 'committed');
+    _completed(transaction, 'canonical');
     return 'committed';
   }
 

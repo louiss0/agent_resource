@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io' show FileSystemException;
 
+import 'package:agent_resource/src/diagnostics/app_diagnostics.dart';
 import 'package:agent_resource/src/lifecycle/management_documents.dart';
 import 'package:agent_resource/src/services/plugin_publication_service.dart';
 import 'package:agent_resource/src/plugin/plugin_target.dart';
@@ -11,6 +12,7 @@ import 'package:agent_resource/src/services/acquisition_service.dart';
 import 'package:agent_resource/src/services/plugin_scaffold_service.dart';
 import 'package:file/file.dart' show File, FileSystemEntityType;
 import 'package:file/memory.dart';
+import 'package:logsmith/logsmith.dart';
 import 'package:mamba/mamba.dart';
 import 'package:test/test.dart';
 
@@ -31,6 +33,8 @@ void main() {
   late MemoryNoReplaceMove move;
   late PluginScaffoldService service;
   late DateTime now;
+  late List<Record> records;
+  late AppDiagnostics log;
 
   setUp(() {
     fs = MemoryFileSystem(style: FileSystemStyle.posix);
@@ -40,6 +44,8 @@ void main() {
     confirmAnswers = <bool>[];
     questions = <String>[];
     confirmations = <String>[];
+    records = <Record>[];
+    log = AppDiagnostics.capturing(records.add, verbosity: 1);
     http = _FakeProviderHttp();
     acquisition = _FakeAcquisition();
     now = DateTime.utc(2026, 1, 1);
@@ -76,6 +82,7 @@ void main() {
       remoteSnapshots: snapshots,
       remoteHttp: http,
       environment: const <String, String>{'GH_TOKEN': 'tok'},
+      log: log,
     );
   });
 
@@ -420,6 +427,14 @@ void main() {
         );
 
         expect(applied.outcome, 'published');
+        expect(
+          records
+              .singleWhere(
+                (record) => record.attrs['event'] == 'plugin.snapshot.reused',
+              )
+              .attrs['snapshot_id'],
+          snapshotId,
+        );
         // Offline: no provider traffic and no new acquisition at apply.
         expect(http.requests, hasLength(httpCalls));
         expect(acquisition.requests, hasLength(acquisitionCalls));

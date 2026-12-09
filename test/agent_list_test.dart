@@ -232,7 +232,6 @@ Future<void> main() async {
             '--harness',
             '--project-root',
             '--read-root',
-            '20,000',
             'unmanaged',
           ]) {
             expect(help, contains(token), reason: token);

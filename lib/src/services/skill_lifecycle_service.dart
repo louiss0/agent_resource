@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
 import '../authoring/native_field_matrix.dart';
+import '../diagnostics/app_diagnostics.dart';
 import '../conversion/derived_prompt.dart';
 import '../harness/harness_catalog.dart';
 import '../installation/skill_root_markdown_migration.dart';
@@ -71,6 +72,8 @@ interface class SkillLifecycleService implements LifecycleResource {
   SkillLifecycleService({
     LifecycleStateService? state,
     fslib.FileSystem fileSystem = const local.LocalFileSystem(),
+    this._log,
+    this.acquisition,
   }) : state = state ?? LifecycleStateService(io: LifecycleIO(fs: fileSystem)),
        _prompts = PromptReadService(
          fileSystem: state?.io.fs ?? fileSystem,
@@ -78,6 +81,11 @@ interface class SkillLifecycleService implements LifecycleResource {
        );
 
   final LifecycleStateService state;
+  final AppDiagnostics? _log;
+  final AcquisitionService? acquisition;
+
+  AcquisitionService get _acquirer =>
+      acquisition ?? AcquisitionService(fileSystem: state.io.fs, log: _log);
 
   /// Shares the body-free native inspector; operational read failures abort.
   final PromptReadService _prompts;
@@ -851,7 +859,7 @@ interface class SkillLifecycleService implements LifecycleResource {
       InstallationMethod.sourceLink => ArtifactKind.skillLink,
     };
     final source = route.source;
-    final workspace = await AcquisitionService(fileSystem: state.io.fs).acquire(
+    final workspace = await _acquirer.acquire(
       AcquisitionRequest(
         locator: source.kind == AcquisitionLocatorKind.local
             ? source.resolvedLocator

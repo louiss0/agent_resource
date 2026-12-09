@@ -10,12 +10,10 @@ final class SkillCloneCommand extends GuidedCreateCommand {
         kind: AuthoringKind.skill,
         options: <Option<Object?>>[_source],
         longDescription:
-            'Clone one native Skill into a separate reviewed output. '
-            'The source instructions are preserved: no instruction body is '
-            'collected or replaced. Select the source Skill directory with '
-            '--source and the native profile with --profile or --harness. '
-            'A plan is read-only; publication requires --apply with the '
-            'reviewed --plan-id and --yes, or an explicit interactive review.',
+            'Copy one native skill into a separate new skill, preserving its '
+            'instructions exactly. You review the plan first; nothing is '
+            'written until you apply it. Use it to fork a skill you want to '
+            'evolve independently.',
       );
 
   static final _source = StringOption(

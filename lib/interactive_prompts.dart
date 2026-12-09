@@ -1,9 +1,14 @@
 import 'dart:io';
 
+import 'package:trelis/trelis.dart';
+
 import 'components/context_template_selector.dart';
 import 'components/guided_value.dart';
 import 'components/installation_approval.dart';
 import 'components/resource_selector.dart';
+import 'components/trelis_prompt_adapter.dart';
+import 'components/trelis_prompt_session.dart';
+import 'src/diagnostics/app_diagnostics.dart';
 import 'src/services/pack_lifecycle_service.dart';
 
 /// The composition-layer prompt adapters.
@@ -72,16 +77,16 @@ Future<List<int>?> interactivePackMultiChoice(
 ).render();
 
 /// Asks the operator for one word out of a small set of choices.
-Future<String?> interactivePackChoice(String label, List<String> choices) {
-  Future<String?> loop() async {
-    stdout.write('$label ');
-    final answer = stdin.readLineSync()?.trim().toLowerCase();
-    if (answer == null || answer.isEmpty) return null;
-    if (choices.contains(answer)) return answer;
-    return loop();
-  }
-
-  return loop();
+Future<String?> interactivePackChoice(
+  String label,
+  List<String> choices,
+) async {
+  if (choices.isEmpty) return null;
+  final session = TrelisPromptSession();
+  final result = await session.select<String>(label, [
+    for (final choice in choices) Choice<String>(choice, choice),
+  ]);
+  return session.valueOrNull(result);
 }
 
 /// The production prompt set of a Pack lifecycle run.
@@ -89,4 +94,23 @@ const PackPrompts interactivePackPrompts = PackPrompts(
   confirmation: interactivePackConfirmation,
   choice: interactivePackChoice,
   multiChoice: interactivePackMultiChoice,
+);
+
+/// Creates the composition-owned Trelis adapter for one invocation.
+///
+/// The caller should retain the returned adapter for the whole active
+/// invocation and inject its callbacks into commands; do not construct one
+/// per prompt.
+TrelisPromptAdapter createTrelisPromptAdapter({
+  TrelisPromptSession? session,
+  RailTheme? theme,
+  AppDiagnostics? diagnostics,
+  bool Function()? suppressProgress,
+  bool Function()? hasTerminal,
+}) => TrelisPromptAdapter(
+  session: session,
+  theme: theme,
+  diagnostics: diagnostics,
+  suppressProgress: suppressProgress,
+  hasTerminal: hasTerminal,
 );

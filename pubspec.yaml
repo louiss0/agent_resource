@@ -8,10 +8,11 @@ dependencies:
   crypto: ^3.0.7
   ffi: ^2.2.0
   file: ^7.0.1
-  interact2: ^4.0.0
+  logsmith: ^2.0.0
   mamba: any
   path: any
   toml: ^0.18.0
+  trelis: ^1.0.3
   yaml: ^3.1.4
   zema: ^0.6.0
 dev_dependencies:
