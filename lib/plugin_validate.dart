@@ -3,8 +3,11 @@ import 'dart:convert';
 import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
+import 'package:logsmith/logsmith.dart';
 
+import 'diagnostic_executor.dart';
 import 'lifecycle.dart' show LifecycleOutputFormat;
+import 'src/diagnostics/app_diagnostics.dart';
 import 'src/lifecycle/lifecycle_models.dart';
 import 'src/lifecycle/lifecycle_validation.dart' show terminalSafe;
 import 'src/plugin/plugin_package_detection.dart';
@@ -45,11 +48,14 @@ final _formatOption = ChoiceOption.withDefault(
 /// report travels on stderr inside the exception — 4 for usage refusals
 /// (malformed invocation, ineligible root, ambiguous or undetectable
 /// target), and 1 for operational failures.
-final class PluginValidateCommand extends Command {
+final class PluginValidateCommand extends AppCommand {
   PluginValidateCommand({
     fslib.FileSystem fileSystem = const local.LocalFileSystem(),
+    super.recordVerbosity,
+    AppDiagnostics? diagnostics,
   }) : _fileSystem = fileSystem,
        _validator = PluginPackageValidator(fileSystem: fileSystem),
+       _diagnostics = diagnostics ?? AppDiagnostics.sharedSilent,
        super(
          mandatoryPositionals: [_packageDirectory],
          options: [_targetOption, _formatOption],
@@ -71,6 +77,7 @@ about any harness.''',
 
   final fslib.FileSystem _fileSystem;
   final PluginPackageValidator _validator;
+  final AppDiagnostics _diagnostics;
 
   @override
   String get name => 'validate';
@@ -81,6 +88,48 @@ about any harness.''',
 
   @override
   String run(ValueOf valueOf, List<String> args) {
+    final clock = Stopwatch()..start();
+    _diagnostics.info(
+      'plugin validation started',
+      attrs: const <String, Object?>{'event': 'plugin.validation.started'},
+    );
+    try {
+      final output = _run(valueOf, args);
+      _diagnostics.success(
+        'plugin validation completed',
+        attrs: <String, Object?>{
+          'event': 'plugin.validation.completed',
+          'valid': true,
+          'duration_ms': clock.elapsedMilliseconds,
+        },
+      );
+      return output;
+    } on MambaException catch (error) {
+      _diagnostics.warning(
+        'plugin validation refused',
+        attrs: <String, Object?>{
+          'event': 'plugin.validation.refused',
+          'failure_category': error.exitCode == 2
+              ? 'invalid_package'
+              : 'invalid_input',
+          'duration_ms': clock.elapsedMilliseconds,
+        },
+      );
+      rethrow;
+    } on Exception {
+      _diagnostics.failure(
+        'plugin validation failed',
+        attrs: <String, Object?>{
+          'event': 'plugin.validation.failed',
+          'failure_category': 'operational',
+          'duration_ms': clock.elapsedMilliseconds,
+        },
+      );
+      rethrow;
+    }
+  }
+
+  String _run(ValueOf valueOf, List<String> args) {
     final root = valueOf(_packageDirectory);
     if (root.trim().isEmpty) {
       throw MambaException(

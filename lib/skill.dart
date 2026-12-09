@@ -32,6 +32,8 @@ final class SkillCommand extends GroupCommand {
     fslib.FileSystem fileSystem = const local.LocalFileSystem(),
     SkillLifecycleService? lifecycle,
     GuidedAuthoringService? guided,
+    void Function(int verbosity)? recordVerbosity,
+    LifecycleConfirmation? confirmation,
   }) : super(
          _children(
            inspect ?? ((skill) => inspectSkill(skill, fs: fileSystem)),
@@ -39,6 +41,8 @@ final class SkillCommand extends GroupCommand {
            lifecycle,
            guided,
            fileSystem,
+           recordVerbosity,
+           confirmation,
          ),
          longDescription:
              'Skills are reusable instruction packages that a coding harness '
@@ -56,6 +60,8 @@ final class SkillCommand extends GroupCommand {
     SkillLifecycleService? lifecycle,
     GuidedAuthoringService? guided,
     fslib.FileSystem fileSystem,
+    void Function(int)? recordVerbosity,
+    LifecycleConfirmation? confirmation,
   ) {
     final service = lifecycle ?? SkillLifecycleService(fileSystem: fileSystem);
     final reader = read ?? PromptReadService(fileSystem: fileSystem);
@@ -96,12 +102,24 @@ final class SkillCommand extends GroupCommand {
       ),
       ValidateCommand(read: reader, lifecycle: service, fileSystem: fileSystem),
       SkillAdoptCommand(service),
-      SkillReplaceCommand(service),
-      SkillUpdateCommand(service),
-      SkillMigrateCommand(service),
-      SkillRemoveCommand(service),
-      SkillBackupCommand(service),
-      SkillRecoverCommand(service),
+      SkillReplaceCommand(
+        service,
+        confirmation: confirmation ?? interactiveGuidedConfirmation,
+      ),
+      SkillUpdateCommand(service, recordVerbosity: recordVerbosity),
+      SkillMigrateCommand(service, recordVerbosity: recordVerbosity),
+      SkillRemoveCommand(
+        service,
+        confirmation: confirmation ?? interactiveGuidedConfirmation,
+      ),
+      SkillBackupCommand(
+        service,
+        confirmation: confirmation ?? interactiveGuidedConfirmation,
+      ),
+      SkillRecoverCommand(
+        service,
+        confirmation: confirmation ?? interactiveGuidedConfirmation,
+      ),
     ];
   }
 

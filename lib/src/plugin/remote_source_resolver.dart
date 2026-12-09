@@ -1,12 +1,26 @@
 import 'dart:convert';
 
+import 'package:logsmith/logsmith.dart';
 import 'package:mamba/mamba.dart';
+
+import '../diagnostics/app_diagnostics.dart';
 
 import '../shared/bounded_json.dart';
 import 'remote_contract.dart';
 import 'remote_import_source.dart';
 import 'remote_provider_http.dart';
 import 'remote_provider_profile.dart';
+
+String _sanitizeRemoteUrl(String value) {
+  final uri = Uri.tryParse(value);
+  if (uri == null) return '[redacted]';
+  return Uri(
+    scheme: uri.scheme,
+    host: uri.host.isEmpty ? null : uri.host,
+    port: uri.hasPort ? uri.port : null,
+    path: uri.path,
+  ).toString();
+}
 
 /// The provider-resolved identity of one repository source.
 ///
@@ -78,22 +92,36 @@ typedef _ApiResult = ({Object? json, Map<String, String> headers});
 /// the explicitly named environment variable of the source and are sent
 /// only to the profile's API origin.
 final class RemoteSourceResolver {
+  // ignore: prefer_initializing_formals
   RemoteSourceResolver({
+    // ignore: prefer_initializing_formals
     required RemoteProviderHttpClient http,
+    // ignore: prefer_initializing_formals
     required Map<String, String> environment,
+    // ignore: prefer_initializing_formals
     Duration deadline = remoteReviewDeadline,
     Stopwatch? clock,
+    // ignore: prefer_initializing_formals
+    // ignore: prefer_initializing_formals
+    AppDiagnostics? log,
+    // ignore: prefer_initializing_formals
   }) : _http = http,
+       // ignore: prefer_initializing_formals
        _environment = environment,
+       // ignore: prefer_initializing_formals
        _deadline = deadline,
-       _clock = clock ?? (Stopwatch()..start());
+       _clock = clock ?? (Stopwatch()..start()),
+       // ignore: prefer_initializing_formals
+       _log = log;
 
   final RemoteProviderHttpClient _http;
   final Map<String, String> _environment;
   final Duration _deadline;
   final Stopwatch _clock;
+  final AppDiagnostics? _log;
 
   var _downloadedBytes = 0;
+  var _credentialChecked = false;
 
   /// The aggregate provider metadata bytes read by this resolver.
   int get downloadedBytes => _downloadedBytes;
@@ -172,6 +200,20 @@ final class RemoteSourceResolver {
   /// so the orchestrator resolves it through this method exactly once.
   String? credentialFor(RemoteImportSource source) {
     final name = source.credentialVariable;
+    if (!_credentialChecked) {
+      _credentialChecked = true;
+      _log?.info(
+        'remote credential availability checked',
+        attrs: {
+          'event': 'remote.credential.checked',
+          'provider': source.profile.provider.name,
+          'profile': source.profile.id,
+          'requested': name != null,
+          'present':
+              name != null && (_environment[name]?.trim().isNotEmpty ?? false),
+        },
+      );
+    }
     if (name == null) return null;
     if (!RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$').hasMatch(name)) {
       throw MambaException(
@@ -225,18 +267,62 @@ final class RemoteSourceResolver {
     Map<String, String>? query,
     required String? credential,
   }) async {
+    final started = Stopwatch()..start();
     final uri = _apiUri(profile, segments, query: query);
+    _log?.debug(
+      'provider metadata request started',
+      attrs: {
+        'event': 'remote.provider.http_started',
+        'provider': profile.provider.name,
+        'profile': profile.id,
+        'url': _sanitizeRemoteUrl(uri.toString()),
+      },
+    );
     final headers = <String, String>{
       'accept': 'application/json',
       ..._authHeaders(profile.provider, credential),
     };
-    final response = await _http.get(
-      uri,
-      headers: headers,
-      timeout: _remaining,
-    );
+    final RemoteProviderHttpResponse response;
+    try {
+      response = await _http.get(uri, headers: headers, timeout: _remaining);
+    } on Exception {
+      _log?.warning(
+        'provider metadata request failed',
+        attrs: {
+          'event': 'remote.provider.http_failed',
+          'provider': profile.provider.name,
+          'profile': profile.id,
+          'failure_category': 'transport',
+          'duration_ms': started.elapsedMilliseconds,
+        },
+      );
+      rethrow;
+    }
     _downloadedBytes += response.body.length;
+    _log?.debug(
+      'provider metadata response received',
+      attrs: {
+        'event': 'remote.provider.http_completed',
+        'provider': profile.provider.name,
+        'profile': profile.id,
+        'status': response.statusCode,
+        'bytes': response.body.length,
+        'duration_ms': started.elapsedMilliseconds,
+      },
+    );
     if (response.statusCode < 200 || response.statusCode >= 300) {
+      _log?.warning(
+        'provider metadata response refused',
+        attrs: {
+          'event': 'remote.provider.http_refused',
+          'provider': profile.provider.name,
+          'profile': profile.id,
+          'status': response.statusCode,
+          'bytes': response.body.length,
+          'failure_category': 'http_status',
+          'duration_ms': started.elapsedMilliseconds,
+        },
+      );
       throw MambaException(
         'The ${profile.provider.name} API returned HTTP '
         '${response.statusCode} for ${uri.path}.',

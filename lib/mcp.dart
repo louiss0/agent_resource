@@ -6,7 +6,7 @@ import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
 import 'interactive_prompts.dart';
-
+import 'src/diagnostics/app_diagnostics.dart';
 
 import 'mcp_convert.dart';
 import 'mcp_lifecycle_commands.dart';
@@ -31,6 +31,9 @@ final class McpCommand extends GroupCommand {
     McpRecoveryService? recovery,
     McpConversionService? conversion,
     fslib.FileSystem fileSystem = const local.LocalFileSystem(),
+    Future<bool> Function(String)? planApproval,
+    Future<bool> Function(String)? conversionApproval,
+    AppDiagnostics? diagnostics,
   }) : super(
          _children(
            inspection,
@@ -39,6 +42,9 @@ final class McpCommand extends GroupCommand {
            recovery,
            conversion,
            fileSystem,
+           planApproval,
+           conversionApproval,
+           diagnostics,
          ),
          longDescription:
              'MCP server registrations connect a coding harness to external '
@@ -56,28 +62,34 @@ final class McpCommand extends GroupCommand {
     McpRecoveryService? recovery,
     McpConversionService? conversion,
     fslib.FileSystem fileSystem,
+    Future<bool> Function(String)? planApproval,
+    Future<bool> Function(String)? conversionApproval,
+    AppDiagnostics? diagnostics,
   ) {
     final service = inspection ?? McpInspectionService(fileSystem: fileSystem);
     final validationService =
-        validation ?? McpValidationService(fileSystem: fileSystem);
+        validation ??
+        McpValidationService(fileSystem: fileSystem, log: diagnostics);
     final mutationService =
         mutation ??
         McpMutationService(
           fileSystem: fileSystem,
-          approve: interactiveMcpPlanApproval,
+          approve: planApproval ?? interactiveMcpPlanApproval,
+          log: diagnostics,
         );
     final recoveryService =
         recovery ??
         McpRecoveryService(
           fileSystem: fileSystem,
           mutation: mutationService,
-          approve: interactiveMcpPlanApproval,
+          approve: planApproval ?? interactiveMcpPlanApproval,
         );
     final conversionService =
         conversion ??
         McpConversionService(
           fileSystem: fileSystem,
-          approve: interactiveMcpConversionApproval,
+          approve: conversionApproval ?? interactiveMcpConversionApproval,
+          log: diagnostics,
         );
     return <Command>[
       McpListCommand(service),

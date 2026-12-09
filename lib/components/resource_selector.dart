@@ -1,34 +1,34 @@
-import 'package:interact2/interact2.dart' as interact;
+import 'package:trelis/trelis.dart';
 
-import 'prompt_support.dart';
+import 'trelis_prompt_session.dart';
 
-/// Native checkbox selection. Ctrl+C is a process interrupt, not a typed
-/// cancellation result; an empty list is never treated as approval.
+/// Native multi-selection. An empty selection is never approval to mutate.
 final class ResourceSelectorComponent {
-  const ResourceSelectorComponent({
+  ResourceSelectorComponent({
     required this.options,
     this.defaults = const <int>[],
     this.label = 'Select resources (Ctrl+C to cancel)',
-    this.select,
-  });
+    TrelisPromptSession? session,
+  }) : session = session ?? TrelisPromptSession();
 
   final List<String> options;
   final List<int> defaults;
   final String label;
-  final List<int> Function(interact.MultiSelect)? select;
+  final TrelisPromptSession session;
 
   Future<List<int>?> render() async {
     if (options.isEmpty) return [];
-    final prompt = interact.MultiSelect(
-      prompt: label,
-      options: options,
-      defaults: List.generate(
-        options.length,
-        (index) => defaults.contains(index),
-      ),
+    final result = await session.multiSelect<int>(
+      label,
+      [
+        for (var index = 0; index < options.length; index++)
+          Choice<int>(index, options[index]),
+      ],
+      defaultValues: [
+        for (final index in defaults)
+          if (index >= 0 && index < options.length) index,
+      ],
     );
-    return runPrompt(
-      () => select == null ? prompt.interact() : select!(prompt),
-    );
+    return session.valueOrNull(result);
   }
 }

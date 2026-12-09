@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:agent_resource/src/diagnostics/app_diagnostics.dart';
 import 'package:agent_resource/src/lifecycle/lifecycle_models.dart';
 import 'package:agent_resource/src/lifecycle/management_documents.dart';
 import 'package:agent_resource/src/lifecycle/transaction_journal.dart';
 import 'package:crypto/crypto.dart';
 import 'package:file/memory.dart';
+import 'package:logsmith/logsmith.dart';
 import 'package:mamba/mamba.dart';
 import 'package:test/test.dart';
 
@@ -1024,6 +1026,75 @@ void main() {
         journal.quarantineEntryPath(nativeRoot, trxId, 'rolled-back-new'),
         '/project/.claude/.agent-resource/quarantine/$trxId/rolled-back-new',
       );
+    });
+  });
+
+  group('diagnostics', () {
+    TransactionJournal journalWith(List<Record> records, int verbosity) =>
+        TransactionJournal(
+          io: LifecycleIO(fs: fs),
+          decodeRouteJournal: noRouteDecode,
+          log: AppDiagnostics.capturing(records.add, verbosity: verbosity),
+        );
+
+    List<String> events(List<Record> records) =>
+        records.map((record) => record.attrs['event']).cast<String>().toList();
+
+    test(
+      'transaction evidence emits correlated trace records only at -VVV',
+      () {
+        sandbox();
+        final trace = <Record>[];
+        final traced = journalWith(trace, 3);
+        traced.writeDocumentById(state, trxId, installJournal());
+        traced.advanceDocument(state, trxId, 'committed');
+
+        expect(
+          events(trace),
+          containsAll(<String>[
+            'lifecycle.transaction.created',
+            'lifecycle.transaction.evidence_written',
+            'lifecycle.transaction.phase_advanced',
+          ]),
+        );
+        final created = trace.singleWhere(
+          (record) => record.attrs['event'] == 'lifecycle.transaction.created',
+        );
+        expect(created.attrs['transaction_id'], trxId);
+        expect(created.attrs['operation'], 'install');
+        final advanced = trace.singleWhere(
+          (record) =>
+              record.attrs['event'] == 'lifecycle.transaction.phase_advanced',
+        );
+        expect(advanced.attrs['transaction_id'], trxId);
+        expect(advanced.attrs['from_phase'], 'prepared');
+        expect(advanced.attrs['to_phase'], 'committed');
+        expect(trace.toString(), isNot(contains('Reviews code.')));
+
+        final operational = <Record>[];
+        final quiet = journalWith(operational, 1);
+        quiet.writeDocumentById(state, trxIdB, installJournal(id: trxIdB));
+        quiet.advanceDocument(state, trxIdB, 'committed');
+        expect(operational, isEmpty);
+      },
+    );
+
+    test('refused transition validation warns with a stable category', () {
+      final records = <Record>[];
+      final refusing = journalWith(records, 1);
+
+      expect(
+        () => refusing.validate(installJournal(id: trxIdB), state, trxId),
+        throwsA(isA<MambaException>()),
+      );
+
+      final refusal = records.singleWhere(
+        (record) =>
+            record.attrs['event'] == 'lifecycle.transaction.transition_refused',
+      );
+      expect(refusal.attrs['transaction_id'], trxId);
+      expect(refusal.attrs['failure_category'], 'invalid_evidence');
+      expect(refusal.message, isNot(contains('Reviews code.')));
     });
   });
 }

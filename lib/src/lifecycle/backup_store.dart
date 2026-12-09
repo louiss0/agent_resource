@@ -3,6 +3,9 @@ import 'dart:io';
 
 import 'package:mamba/mamba.dart';
 import 'package:path/path.dart' as p;
+import 'package:logsmith/logsmith.dart';
+
+import '../diagnostics/app_diagnostics.dart';
 
 import 'lifecycle_models.dart';
 import 'lifecycle_validation.dart';
@@ -266,7 +269,9 @@ final class BackupStore {
     required this.io,
     required this.computeBaseline,
     required this.copySource,
-  }) : documents = ManagementDocuments(io);
+    AppDiagnostics? log,
+  }) : log = log ?? AppDiagnostics.sharedSilent,
+       documents = ManagementDocuments(io);
 
   /// The filesystem seam every backup operation flows through.
   final LifecycleIO io;
@@ -284,6 +289,9 @@ final class BackupStore {
   })
   copySource;
 
+  /// The opt-in diagnostic side channel. It is silent by default.
+  final AppDiagnostics log;
+
   /// The management-document primitives shared with the engine facade.
   final ManagementDocuments documents;
 
@@ -296,6 +304,15 @@ final class BackupStore {
     String transactionId,
   ) {
     final backupId = ManagementDocuments.newId('bak');
+    log.info(
+      'lifecycle backup creation started',
+      attrs: <String, Object?>{
+        'event': 'lifecycle.backup.creation_started',
+        'backup_id': backupId,
+        'transaction_id': transactionId,
+        'resource_kind': record.kind.wireName,
+      },
+    );
     final directory = io.fs.path.join(state, 'backups', backupId);
     final artifact = io.fs.path.join(
       directory,
@@ -358,6 +375,16 @@ final class BackupStore {
       derivedPrompts: derived,
     );
     writeBackup(backup);
+    log.success(
+      'lifecycle backup created',
+      attrs: <String, Object?>{
+        'event': 'lifecycle.backup.created',
+        'backup_id': backup.backupId,
+        'transaction_id': backup.transactionId,
+        'resource_kind': backup.kind.wireName,
+        'duration_ms': 0,
+      },
+    );
     return backup;
   }
 
@@ -376,6 +403,14 @@ final class BackupStore {
     documents.write(
       io.fs.path.join(state, 'backups', backup.backupId, 'backup.json'),
       backup.toJson(),
+    );
+    log.trace(
+      'lifecycle backup evidence written',
+      attrs: <String, Object?>{
+        'event': 'lifecycle.backup.evidence_written',
+        'backup_id': backup.backupId,
+        'transaction_id': backup.transactionId,
+      },
     );
   }
 
@@ -466,15 +501,38 @@ final class BackupStore {
 
   /// Verifies one retained backup against its owned baseline.
   void verifyBackup(BackupRecord backup) {
-    if (backup.retentionState != BackupRetention.retained) {
-      throw MambaException('The backup is not retained.', exitCode: 4);
-    }
-    if (computeBaseline(backup.artifactPath, backup.kind).digest !=
-        backup.baseline.digest) {
-      throw MambaException(
-        'The retained backup is changed or ambiguous.',
-        exitCode: 4,
+    try {
+      if (backup.retentionState != BackupRetention.retained) {
+        throw MambaException('The backup is not retained.', exitCode: 4);
+      }
+      if (computeBaseline(backup.artifactPath, backup.kind).digest !=
+          backup.baseline.digest) {
+        throw MambaException(
+          'The retained backup is changed or ambiguous.',
+          exitCode: 4,
+        );
+      }
+      log.trace(
+        'lifecycle backup verified',
+        attrs: <String, Object?>{
+          'event': 'lifecycle.backup.verified',
+          'backup_id': backup.backupId,
+          'transaction_id': backup.transactionId,
+        },
       );
+    } on MambaException catch (error) {
+      log.warning(
+        'lifecycle backup verification refused',
+        attrs: <String, Object?>{
+          'event': 'lifecycle.backup.verification_refused',
+          'backup_id': backup.backupId,
+          'transaction_id': backup.transactionId,
+          'failure_category': error.exitCode == 4
+              ? 'evidence_changed'
+              : 'invalid_backup',
+        },
+      );
+      rethrow;
     }
   }
 }

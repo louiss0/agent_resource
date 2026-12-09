@@ -1,7 +1,9 @@
+import 'package:agent_resource/src/diagnostics/app_diagnostics.dart';
 import 'package:agent_resource/src/authoring/authoring_inputs.dart';
 import 'package:agent_resource/src/services/authoring_plan_service.dart';
 import 'package:agent_resource/src/services/lifecycle_state_service.dart';
 import 'package:file/memory.dart';
+import 'package:logsmith/logsmith.dart';
 import 'package:mamba/mamba.dart';
 import 'package:test/test.dart';
 
@@ -9,6 +11,20 @@ void main() {
   late MemoryFileSystem fs;
   late AuthoringPlanService service;
   late LifecycleOptions options;
+
+  LifecycleOptions withLog(LifecycleOptions base, AppDiagnostics log) =>
+      LifecycleOptions(
+        processWorkingDirectory: base.processWorkingDirectory,
+        environment: base.environment,
+        scope: base.scope,
+        cwd: base.cwd,
+        projectRoot: base.projectRoot,
+        home: base.home,
+        stateDir: base.stateDir,
+        dryRun: base.dryRun,
+        approved: base.approved,
+        log: log,
+      );
 
   setUp(() {
     fs = MemoryFileSystem();
@@ -62,6 +78,38 @@ void main() {
   List<String> codes(AuthoringPlan plan) => plan.diagnostics
       .map((diagnostic) => diagnostic['code']! as String)
       .toList();
+
+  test('plan diagnostics identify a prepared plan without content', () async {
+    final records = <Record>[];
+    final plan = await service.plan(
+      createInputs(body: 'Private instruction body'),
+      withLog(options, AppDiagnostics.capturing(records.add, verbosity: 1)),
+    );
+
+    expect(plan.ready, isTrue);
+    final event = records.singleWhere(
+      (record) => record.attrs['event'] == 'authoring.plan.prepared',
+    );
+    expect(event.attrs['plan_id'], plan.planId);
+    expect(event.attrs['ownership'], 'authorOnly');
+    final rendered = records.map((record) => record.toString()).join('\n');
+    expect(rendered, isNot(contains('Private instruction body')));
+    expect(rendered, isNot(contains('/work/project/.claude')));
+  });
+
+  test('unready plan emits a refusal category', () async {
+    final records = <Record>[];
+    await service.plan(
+      createInputs(fields: const <String, Object?>{}),
+      withLog(options, AppDiagnostics.capturing(records.add, verbosity: 1)),
+    );
+
+    final event = records.singleWhere(
+      (record) => record.attrs['event'] == 'authoring.plan.refused',
+    );
+    expect(event.attrs['ready'], isFalse);
+    expect(event.attrs['failure_category'], 'invalid_plan');
+  });
 
   test('a new skill plan is author-only and writes nothing', () async {
     final plan = await service.plan(createInputs(), options);

@@ -2,6 +2,23 @@
 
 Agent Resource manages resources consumed by AI coding harnesses while preserving their native formats and compatibility differences.
 
+## Diagnostics
+
+**Diagnostic side channel**:
+Opt-in operational logging delivered on stderr without replacing contractual command output. It is silent by default.
+
+**Verbosity count**:
+The parsed number of verbose occurrences: zero is silent, one enables operational records, two enables external-effect debug records, and three enables transaction/store trace evidence.
+
+**Event identity**:
+A stable dot-separated attribute naming one operational event, such as `acquisition.started`. Messages are human-readable; event identities are machine-stable.
+
+**Diagnostic attributes**:
+Structured operational metadata using snake_case names. Attributes exclude secrets, credential values, instruction bodies, plan bodies, environment values, full argv, and provider response bodies.
+
+**Failure category**:
+An application-owned summary of a failure phase or outcome, used instead of arbitrary exception text in diagnostics.
+
 ## Language
 
 **Resource**:

@@ -4,6 +4,7 @@ import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
+import '../diagnostics/app_diagnostics.dart';
 import '../harness/harness_user_roots.dart';
 import 'lifecycle_scope.dart';
 import 'lifecycle_validation.dart';
@@ -87,6 +88,7 @@ final class LifecycleOptions {
     this.readRoots = const <String>[],
     this.dryRun = false,
     this.approved = false,
+    this.log,
   });
 
   final String processWorkingDirectory;
@@ -104,6 +106,9 @@ final class LifecycleOptions {
   final bool dryRun;
   final bool approved;
 
+  /// Optional diagnostic session; absent means silent.
+  final AppDiagnostics? log;
+
   LifecycleOptions copyWith({
     LifecycleScope? scope,
     String? processWorkingDirectory,
@@ -112,6 +117,7 @@ final class LifecycleOptions {
     String? geminiDir,
     bool? dryRun,
     bool? approved,
+    AppDiagnostics? log,
   }) => LifecycleOptions(
     processWorkingDirectory:
         processWorkingDirectory ?? this.processWorkingDirectory,
@@ -128,6 +134,7 @@ final class LifecycleOptions {
     readRoots: readRoots,
     dryRun: dryRun ?? this.dryRun,
     approved: approved ?? this.approved,
+    log: log ?? this.log,
   );
 }
 
@@ -264,6 +271,7 @@ final class LifecycleContext implements HarnessUserRoots {
   LifecycleScope get scope => options.scope;
   bool get dryRun => options.dryRun;
   bool get approved => options.approved;
+  AppDiagnostics get log => options.log ?? AppDiagnostics.sharedSilent;
 
   String resolvePath(String raw) {
     rejectTerminalControls(raw);

@@ -477,12 +477,20 @@ final class SkillRecoverCommand extends Command {
 }
 
 final class SkillBackupCommand extends GroupCommand {
-  SkillBackupCommand(SkillLifecycleService service)
-    : super([
-        SkillBackupListCommand(service),
-        SkillBackupRestoreCommand(service),
-        SkillBackupCleanupCommand(service),
-      ]);
+  SkillBackupCommand(
+    SkillLifecycleService service, {
+    LifecycleConfirmation? confirmation,
+  }) : super([
+         SkillBackupListCommand(service),
+         SkillBackupRestoreCommand(
+           service,
+           confirmation: confirmation ?? _defaultConfirmation,
+         ),
+         SkillBackupCleanupCommand(
+           service,
+           confirmation: confirmation ?? _defaultConfirmation,
+         ),
+       ]);
 
   @override
   String get name => 'backup';

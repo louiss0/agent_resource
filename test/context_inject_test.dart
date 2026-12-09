@@ -13,6 +13,7 @@ import 'package:mamba/executor.dart';
 import 'package:test/test.dart';
 
 import 'support/context_test_support.dart';
+import 'support/trelis_prompt.dart';
 
 void main() {
   group('agent_resource', () {
@@ -1688,17 +1689,14 @@ void main() {
             'approves an interactive apply through the approval seam',
             () async {
               writeTemplate('styles', 'rules\n');
-              final prompts = <String>[];
+              final output = StringBuffer();
               final result =
                   await createExecutor(
                     fileSystem: fs,
                     contextInjectApproval: InstallationApprovalComponent(
                       label: 'Apply this reviewed context injection plan?',
                       hasTerminal: () => true,
-                      confirm: (prompt) {
-                        prompts.add(prompt.prompt);
-                        return true;
-                      },
+                      session: trelisSession('y\r', output: output),
                     ),
                   ).fake().execute(
                     command(const <String>[
@@ -1721,7 +1719,7 @@ void main() {
                     ),
               );
               expect(
-                prompts.single,
+                output.toString(),
                 contains('Apply this reviewed context injection plan?'),
               );
               expect(
@@ -1735,17 +1733,14 @@ void main() {
             'declines an interactive apply through the approval seam',
             () async {
               writeTemplate('styles', 'rules\n');
-              final prompts = <String>[];
+              final output = StringBuffer();
               final result =
                   await createExecutor(
                     fileSystem: fs,
                     contextInjectApproval: InstallationApprovalComponent(
                       label: 'Apply this reviewed context injection plan?',
                       hasTerminal: () => true,
-                      confirm: (prompt) {
-                        prompts.add(prompt.prompt);
-                        return false;
-                      },
+                      session: trelisSession('/cancel\n', output: output),
                     ),
                   ).fake().execute(
                     command(const <String>[
@@ -1767,7 +1762,7 @@ void main() {
                       contains('CANCELLED'),
                     ),
               );
-              expect(prompts, hasLength(1));
+              expect(output.toString(), isNotEmpty);
               expect(
                 fs.file('/sandbox/project/CLAUDE.md').existsSync(),
                 isFalse,

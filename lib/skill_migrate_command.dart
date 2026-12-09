@@ -3,13 +3,14 @@ import 'dart:io';
 
 import 'package:mamba/mamba.dart';
 
+import 'diagnostic_executor.dart';
 import 'src/installation/installation_plan.dart';
 import 'src/services/lifecycle_state_service.dart';
 import 'src/services/skill_lifecycle_service.dart';
 
 /// Reviews a direct Skill method migration.
-final class SkillMigrateCommand extends Command {
-  SkillMigrateCommand(this._service)
+final class SkillMigrateCommand extends AppCommand {
+  SkillMigrateCommand(this._service, {super.recordVerbosity})
     : super(
         mandatoryPositionals: [_id],
         options: [

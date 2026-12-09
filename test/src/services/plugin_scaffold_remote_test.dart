@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:agent_resource/src/diagnostics/app_diagnostics.dart';
 import 'package:agent_resource/src/lifecycle/lifecycle_context.dart';
 import 'package:agent_resource/src/plugin/plugin_target.dart';
 import 'package:agent_resource/src/services/remote_import_acquisition_service.dart';
@@ -10,6 +11,7 @@ import 'package:agent_resource/src/services/acquisition_service.dart';
 import 'package:agent_resource/src/services/plugin_scaffold_service.dart';
 import 'package:file/file.dart' show File;
 import 'package:file/memory.dart';
+import 'package:logsmith/logsmith.dart';
 import 'package:mamba/mamba.dart';
 import 'package:test/test.dart';
 
@@ -30,6 +32,8 @@ void main() {
   late _FakeAcquisition acquisition;
   late RemoteSnapshotStore snapshots;
   late PluginScaffoldService service;
+  late List<Record> records;
+  late AppDiagnostics log;
 
   setUp(() {
     fs = MemoryFileSystem(style: FileSystemStyle.posix);
@@ -39,6 +43,8 @@ void main() {
     confirmAnswers = <bool>[];
     questions = <String>[];
     confirmations = <String>[];
+    records = <Record>[];
+    log = AppDiagnostics.capturing(records.add, verbosity: 1);
     http = _FakeProviderHttp();
     acquisition = _FakeAcquisition();
     snapshots = RemoteSnapshotStore(
@@ -63,10 +69,12 @@ void main() {
         acquisition: acquisition,
         snapshots: snapshots,
         environment: const <String, String>{'GH_TOKEN': 'tok'},
+        log: log,
       ),
       remoteSnapshots: snapshots,
       remoteHttp: http,
       environment: const <String, String>{'GH_TOKEN': 'tok'},
+      log: log,
     );
   });
 
@@ -292,6 +300,18 @@ void main() {
         expect(document['snapshotId'], startsWith('prs_'));
         // The resolved commit is shown in the rendered review lines.
         expect((outcome.data['review']! as List).join('\n'), contains(commitA));
+        final events = records.map((record) => record.attrs['event']);
+        expect(
+          events,
+          containsAllInOrder(<String>[
+            'plugin.remote.review.started',
+            'plugin.remote.review.completed',
+            'plugin.snapshot.persisted',
+            'plugin.snapshot.reused',
+          ]),
+        );
+        expect(records.toString(), isNot(contains('tok')));
+        expect(records.toString(), isNot(contains('The reviewer skill')));
       },
     );
 
@@ -456,6 +476,15 @@ void main() {
         ),
       );
       expect(acquisition.requests, hasLength(1));
+      expect(
+        records
+            .singleWhere(
+              (record) => record.attrs['event'] == 'remote.digest.refused',
+            )
+            .attrs['outcome'],
+        'digest_mismatch',
+      );
+      expect(records.toString(), isNot(contains('tampered-bytes')));
     });
 
     test(
@@ -587,6 +616,14 @@ void main() {
         ),
       );
       // The refusal precedes staging: no snapshot was published.
+      expect(
+        records
+            .singleWhere(
+              (record) => record.attrs['event'] == 'remote.ref.changed_refused',
+            )
+            .attrs['outcome'],
+        'changed_ref',
+      );
       expect(
         fs
             .directory(

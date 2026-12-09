@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
+import 'package:logsmith/logsmith.dart';
 import 'package:mamba/mamba.dart';
 
 import '../agent_inspection.dart';
@@ -174,6 +175,68 @@ interface class AuthoringPublicationService {
   /// approval does not bind the current plan identity, when the approval is
   /// missing or when the selected mode is a dry run.
   Future<AuthoringPublicationOutcome> publish(
+    AuthoringPublicationRequest request,
+  ) async {
+    final plan = request.plan;
+    final context = LifecycleContext.resolve(
+      request.options,
+      fileSystem: _fileSystem,
+    );
+    context.log.info(
+      'authoring publication started',
+      attrs: {
+        'event': 'authoring.publication.started',
+        'operation': plan.operation.name,
+        'resource_kind': plan.kind.name,
+        'profile': plan.profile.name,
+        'scope': context.scope.name,
+        'plan_id': plan.planId,
+        'ownership': plan.ownership.name,
+        'approved': request.approved,
+      },
+    );
+    try {
+      final outcome = await _publish(request);
+      context.log.success(
+        'authoring publication completed',
+        attrs: {
+          'event': 'authoring.publication.completed',
+          'operation': outcome.operation,
+          'scope': context.scope.name,
+          'plan_id': outcome.planId,
+          'ownership': outcome.ownership.name,
+          'installation_id': outcome.installationId,
+          'receipt_id': outcome.receiptId,
+          'recovery_copy_retained': outcome.recoveryPath != null,
+          'source_retired': outcome.sourceRetired,
+        },
+      );
+      return outcome;
+    } on MambaException catch (error) {
+      context.log.warning(
+        'authoring publication refused',
+        attrs: {
+          'event': 'authoring.publication.refused',
+          'operation': plan.operation.name,
+          'scope': context.scope.name,
+          'plan_id': plan.planId,
+          'ownership': plan.ownership.name,
+          'approved': request.approved,
+          'failure_category': _publicationFailureCategory(error.exitCode),
+          'exit_code': error.exitCode,
+        },
+      );
+      rethrow;
+    }
+  }
+
+  String _publicationFailureCategory(int exitCode) => switch (exitCode) {
+    4 => 'refused',
+    6 => 'recovery_required',
+    _ => 'publication_failed',
+  };
+
+  Future<AuthoringPublicationOutcome> _publish(
     AuthoringPublicationRequest request,
   ) async {
     final plan = request.plan;

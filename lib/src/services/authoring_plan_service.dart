@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
+import 'package:logsmith/logsmith.dart';
 import 'package:mamba/mamba.dart';
 
 import '../agent_inspection.dart';
@@ -115,6 +116,75 @@ interface class AuthoringPlanService {
 
   /// Builds the read-only plan for the selected inputs.
   Future<AuthoringPlan> plan(
+    AuthoringInputs inputs,
+    LifecycleOptions options, {
+    bool showInstructions = false,
+  }) async {
+    final context = LifecycleContext.resolve(options, fileSystem: _fileSystem);
+    context.log.info(
+      'authoring plan preparation started',
+      attrs: {
+        'event': 'authoring.plan.preparation_started',
+        'operation': inputs.operation.name,
+        'resource_kind': inputs.kind.name,
+        'profile': inputs.profile.name,
+        'scope': context.scope.name,
+      },
+    );
+    try {
+      final plan = await _plan(
+        inputs,
+        options,
+        showInstructions: showInstructions,
+      );
+      if (plan.ready) {
+        context.log.success(
+          'authoring plan prepared',
+          attrs: {
+            'event': 'authoring.plan.prepared',
+            'operation': plan.operation.name,
+            'resource_kind': plan.kind.name,
+            'profile': plan.profile.name,
+            'scope': context.scope.name,
+            'plan_id': plan.planId,
+            'ownership': plan.ownership.name,
+            'ready': true,
+          },
+        );
+      } else {
+        context.log.warning(
+          'authoring plan refused',
+          attrs: {
+            'event': 'authoring.plan.refused',
+            'operation': plan.operation.name,
+            'resource_kind': plan.kind.name,
+            'profile': plan.profile.name,
+            'scope': context.scope.name,
+            'plan_id': plan.planId,
+            'ownership': plan.ownership.name,
+            'ready': false,
+            'failure_category': 'invalid_plan',
+          },
+        );
+      }
+      return plan;
+    } on MambaException catch (error) {
+      context.log.warning(
+        'authoring plan preparation refused',
+        attrs: {
+          'event': 'authoring.plan.preparation_refused',
+          'operation': inputs.operation.name,
+          'resource_kind': inputs.kind.name,
+          'scope': context.scope.name,
+          'failure_category': 'mamba_failure',
+          'exit_code': error.exitCode,
+        },
+      );
+      rethrow;
+    }
+  }
+
+  Future<AuthoringPlan> _plan(
     AuthoringInputs inputs,
     LifecycleOptions options, {
     bool showInstructions = false,

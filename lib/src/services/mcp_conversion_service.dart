@@ -1,6 +1,9 @@
 import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
+import 'package:logsmith/logsmith.dart';
 import 'package:mamba/mamba.dart';
+
+import '../diagnostics/app_diagnostics.dart';
 
 import '../conversion/conversion_evidence.dart' show ConversionIdentity;
 import '../harness/harness_catalog.dart';
@@ -12,6 +15,7 @@ import '../mcp/mcp_native_editor.dart';
 import '../mcp/mcp_ownership_ledger.dart';
 import '../mcp/mcp_types.dart';
 import 'lifecycle_state_service.dart';
+import 'mcp_diagnostics.dart';
 import 'mcp_validation_service.dart';
 
 /// One named MCP registration conversion request. Selection is by name plus
@@ -133,23 +137,98 @@ interface class McpConversionService {
     fslib.FileSystem fileSystem = const local.LocalFileSystem(),
     McpValidationService? validation,
     this.approve,
+    AppDiagnostics? log,
   }) : fs = fileSystem,
-       validation = validation ?? McpValidationService(fileSystem: fileSystem);
+       validation =
+           validation ?? McpValidationService(fileSystem: fileSystem, log: log),
+       _log = mcpDiagnostics(log);
 
   final fslib.FileSystem fs;
   final McpValidationService validation;
   final McpConversionApproval? approve;
+  final AppDiagnostics _log;
 
   static const McpNativeResolver _resolver = McpNativeResolver();
 
   /// Read-only reviewed plan. Throws a value-free refusal diagnostic when a
   /// field cannot be represented and no explicit omission was reviewed.
-  McpEnvelope plan(McpConversionRequest request) =>
-      _prepare(request).planEnvelope;
+  McpEnvelope plan(McpConversionRequest request) {
+    _log.info(
+      'MCP conversion plan requested',
+      attrs: {'event': 'mcp.conversion.started', ..._attrs(request)},
+    );
+    try {
+      return _prepare(request).planEnvelope;
+    } on Object catch (error) {
+      _conversionFailure(request, error);
+      rethrow;
+    }
+  }
+
+  Map<String, Object?> _attrs(McpConversionRequest request) =>
+      mcpDiagnosticAttrs(
+          harness: request.harness,
+          scope: request.scope,
+          server: request.name,
+          operation: 'convert',
+          planId: request.planId,
+        )
+        ..['target_harness'] = request.targetHarness.wireName
+        ..['target_scope'] = (request.targetScope ?? request.scope).wireName;
+
+  void _conversionFailure(McpConversionRequest request, Object error) {
+    final refused = error is MambaException;
+    final record = refused ? _log.warning : _log.failure;
+    record(
+      'MCP conversion ${refused ? 'refused' : 'failed'}',
+      attrs: {
+        'event': refused ? 'mcp.conversion.refused' : 'mcp.conversion.failed',
+        ..._attrs(request),
+        'failure_category': mcpFailureCategory(error),
+      },
+    );
+  }
 
   /// Dry-run returns the plan. Apply requires a reviewed plan identity in
   /// unattended mode, or an interactive review followed by a fresh plan.
   Future<McpEnvelope> execute(McpConversionRequest request) async {
+    final started = Stopwatch()..start();
+    final attrs = _attrs(request);
+    _log.info(
+      'MCP conversion started',
+      attrs: {
+        'event': 'mcp.conversion.started',
+        ...attrs,
+        'dry_run': request.dryRun || !request.apply,
+      },
+    );
+    try {
+      final result = await _execute(request, attrs, started);
+      _log.success(
+        'MCP conversion completed',
+        attrs: {
+          'event': request.apply && !request.dryRun
+              ? 'mcp.conversion.committed'
+              : 'mcp.conversion.plan_disclosed',
+          ...attrs,
+          'plan_id': result.data['planId'],
+          'transport': result.data['transport'],
+          'outcome': request.apply && !request.dryRun ? 'converted' : 'planned',
+          'duration_ms': started.elapsedMilliseconds,
+        },
+      );
+      return result;
+    } on Object catch (error) {
+      _conversionFailure(request, error);
+      rethrow;
+    }
+  }
+
+  Future<McpEnvelope> _execute(
+    McpConversionRequest request,
+    Map<String, Object?> attrs,
+    Stopwatch started,
+  ) async {
     final first = _prepare(request);
     if (request.dryRun || !request.apply) return first.planEnvelope;
 
@@ -165,7 +244,19 @@ interface class McpConversionService {
     final interactive = !request.yes || request.interactive;
     if (interactive) {
       final review = approve;
-      if (review == null || !await review(first.planEnvelope.renderText())) {
+      final approved =
+          review != null && await review(first.planEnvelope.renderText());
+      _log.info(
+        'MCP conversion approval decided',
+        attrs: {
+          'event': 'mcp.conversion.approval_decided',
+          ...attrs,
+          'plan_id': first.planId,
+          'transport': first.transport.wireName,
+          'approved': approved,
+        },
+      );
+      if (!approved) {
         throw MambaException(
           'Operation cancelled; everything is unchanged.',
           exitCode: 7,
@@ -185,12 +276,32 @@ interface class McpConversionService {
     }
 
     if (request.planId == null) {
+      _log.info(
+        'MCP conversion approval decided',
+        attrs: {
+          'event': 'mcp.conversion.approval_decided',
+          ...attrs,
+          'plan_id': first.planId,
+          'transport': first.transport.wireName,
+          'approved': false,
+        },
+      );
       throw MambaException(
         'Unattended conversion requires a reviewed --plan-id from '
         '--dry-run; no file was written.',
         exitCode: 4,
       );
     }
+    _log.info(
+      'MCP conversion approval decided',
+      attrs: {
+        'event': 'mcp.conversion.approval_decided',
+        ...attrs,
+        'plan_id': first.planId,
+        'transport': first.transport.wireName,
+        'approved': true,
+      },
+    );
     return _apply(first);
   }
 
@@ -393,6 +504,19 @@ interface class McpConversionService {
     };
 
     if (refusals.isNotEmpty) {
+      _log.warning(
+        'MCP conversion compatibility refused',
+        attrs: {
+          'event': 'mcp.conversion.compatibility_refused',
+          ..._attrs(request),
+          'transport': transport.wireName,
+          'plan_id': planId,
+          'outcome': 'unrepresentable',
+          'refused_fields': refusals.length,
+          'field_account_count': fields.length,
+          'credential_refusal_count': credentialRefusals.length,
+        },
+      );
       throw MambaException(
         McpEnvelope(
           command: 'mcp.convert.plan',
@@ -410,6 +534,19 @@ interface class McpConversionService {
       harness: request.targetHarness,
       fields: proposed,
       scope: scope,
+    );
+    _log.info(
+      'MCP conversion compatibility checked',
+      attrs: {
+        'event': 'mcp.conversion.compatibility_checked',
+        ..._attrs(request),
+        'transport': transport.wireName,
+        'plan_id': planId,
+        'outcome': 'representable',
+        'field_account_count': fields.length,
+        'credential_refusal_count': credentialRefusals.length,
+        'credential_references': mcpHasCredentialReferences(proposed),
+      },
     );
     if (!report.valid) {
       throw MambaException(

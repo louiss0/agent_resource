@@ -1,11 +1,13 @@
 import 'dart:io';
 
+import 'package:agent_resource/src/diagnostics/app_diagnostics.dart';
 import 'package:agent_resource/src/authoring/authoring_inputs.dart';
 import 'package:agent_resource/src/authoring/editor_process.dart';
 import 'package:agent_resource/src/services/editor_interaction_service.dart';
 import 'package:agent_resource/src/services/instruction_draft_service.dart';
 import 'package:agent_resource/src/services/lifecycle_state_service.dart';
 import 'package:file/memory.dart';
+import 'package:logsmith/logsmith.dart';
 import 'package:mamba/mamba.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -31,6 +33,7 @@ void main() {
       EditorRecoveryPrompt? recover,
       EditorSessionEnvironment? environment,
       EditorProgramResolver? executables,
+      bool provideRecover = true,
     }) => EditorInteractionService(
       drafts: drafts,
       processRunner:
@@ -49,15 +52,30 @@ void main() {
             acknowledgements.add(request);
             return true;
           },
-      recover:
-          recover ??
-          (request) async {
-            recoveries.add(request);
-            return const EditorRecoveryCancel();
-          },
+      recover: provideRecover
+          ? recover ??
+                (request) async {
+                  recoveries.add(request);
+                  return const EditorRecoveryCancel();
+                }
+          : null,
       executables: executables ?? const _FakeResolver(),
       fileSystem: fs,
     );
+
+    LifecycleOptions withLog(LifecycleOptions base, AppDiagnostics log) =>
+        LifecycleOptions(
+          processWorkingDirectory: base.processWorkingDirectory,
+          environment: base.environment,
+          scope: base.scope,
+          cwd: base.cwd,
+          projectRoot: base.projectRoot,
+          home: base.home,
+          stateDir: base.stateDir,
+          dryRun: base.dryRun,
+          approved: base.approved,
+          log: log,
+        );
 
     setUp(() {
       fs = MemoryFileSystem();
@@ -98,6 +116,84 @@ void main() {
       final draft = await drafts.prepare(options, inputs);
       return draft.draftId;
     }
+
+    group('diagnostics', () {
+      late List<Record> records;
+      late LifecycleOptions loggedOptions;
+
+      setUp(() {
+        records = <Record>[];
+        loggedOptions = withLog(
+          options,
+          AppDiagnostics.capturing(records.add, verbosity: 2),
+        );
+      });
+
+      List<Record> events(String name) =>
+          records.where((record) => record.attrs['event'] == name).toList();
+
+      test('successful exit is redacted and acknowledged', () async {
+        final draftId = await prepareDraft();
+        final outcome = await buildService().edit(
+          loggedOptions,
+          draftId,
+          editorChoice: 'nano',
+        );
+
+        expect(outcome, isA<EditorEditCompleted>());
+        expect(events('authoring.editor.selected'), hasLength(1));
+        expect(events('authoring.editor.launching'), hasLength(1));
+        expect(events('authoring.editor.exited').single.attrs['exit_code'], 0);
+        expect(
+          events('authoring.editor.completed').single.attrs['outcome'],
+          'saved_and_finished',
+        );
+        final rendered = records.map((record) => record.toString()).join('\n');
+        expect(rendered, isNot(contains('First line')));
+        expect(rendered, isNot(contains('/programs/')));
+        expect(rendered, isNot(contains('--wait')));
+        expect(rendered, isNot(contains('working.txt')));
+      });
+
+      test('nonzero exit records failure and recovery cancellation', () async {
+        final draftId = await prepareDraft();
+        final outcome = await buildService(
+          processRunner: (_) async =>
+              const EditorProcessOutcome(started: true, exitCode: 7),
+        ).edit(loggedOptions, draftId, editorChoice: 'code --wait');
+
+        expect(outcome, isA<EditorEditCancelled>());
+        expect(events('authoring.editor.exited').single.attrs['exit_code'], 7);
+        expect(
+          events('authoring.editor.process_failed')
+              .single
+              .attrs['failure_category'],
+          'nonzero_exit',
+        );
+        expect(
+          events('authoring.editor.recovery_decided').single.attrs['outcome'],
+          'cancel',
+        );
+      });
+
+      test('cancellation without recovery is explicit', () async {
+        final draftId = await prepareDraft();
+        final outcome = await buildService(
+          processRunner: (_) async =>
+              const EditorProcessOutcome.failed('secret reason'),
+          recover: null,
+          provideRecover: false,
+        ).edit(loggedOptions, draftId, editorChoice: 'code --wait');
+
+        expect(outcome, isA<EditorEditCancelled>());
+        expect(
+          events('authoring.editor.cancelled').single.attrs['outcome'],
+          'recovery_unavailable',
+        );
+        final rendered = records.map((record) => record.toString()).join('\n');
+        expect(rendered, isNot(contains('secret reason')));
+      });
+    });
 
     test('a configured editor opens the editable working copy', () async {
       final draftId = await prepareDraft();

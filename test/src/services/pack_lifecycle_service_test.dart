@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:agent_resource/src/diagnostics/app_diagnostics.dart';
 import 'package:agent_resource/src/installation/installation_plan.dart';
 import 'package:agent_resource/src/pack/github_release_resolver.dart';
 import 'package:agent_resource/src/pack/pack_configuration.dart';
@@ -12,6 +13,7 @@ import 'package:agent_resource/src/services/pack_lifecycle_service.dart';
 import 'package:agent_resource/src/services/skill_lifecycle_service.dart';
 import 'package:file/file.dart' as fslib;
 import 'package:file/memory.dart';
+import 'package:logsmith/logsmith.dart';
 import 'package:mamba/mamba.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -103,12 +105,14 @@ track = { kind = "local" }
       bool skipNew = false,
       bool savePolicy = false,
       List<PackResourceType>? resourceTypes,
+      Future<bool> Function(PackPlan plan)? planReview,
     }) {
       final selectedTypes = resourceTypes ?? [type];
       return PackLifecycleRequest(
         operation: operation,
         resourceType: type,
         resourceTypes: resourceTypes ?? const [],
+        planReview: planReview,
         pack: 'local/demo',
         processWorkingDirectory: sandbox.path,
         environment: {
@@ -3850,6 +3854,154 @@ track = { kind = "release", artifact = "archive" }
         expect(validated.outcome, 'valid');
       },
     );
+
+    group('diagnostics', () {
+      late List<Record> records;
+      late AppDiagnostics diagnostics;
+
+      PackLifecycleRequest diagnosticRequest({
+        required bool dryRun,
+        required bool interactive,
+        required bool yes,
+        Future<bool> Function(PackPlan plan)? planReview,
+      }) => PackLifecycleRequest(
+        operation: PackOperation.install,
+        resourceType: PackResourceType.skill,
+        pack: 'local/demo',
+        processWorkingDirectory: sandbox.path,
+        environment: {
+          'HOME': home.path,
+          'USERPROFILE': home.path,
+          'APPDATA': fs.path.join(home.path, 'AppData', 'Roaming'),
+          'LOCALAPPDATA': fs.path.join(home.path, 'AppData', 'Local'),
+        },
+        scope: LifecycleScope.project,
+        cwd: project.path,
+        projectRoot: project.path,
+        home: home.path,
+        method: 'copy',
+        target: 'codex',
+        dryRun: dryRun,
+        yes: yes,
+        interactive: interactive,
+        planReview: planReview,
+      );
+
+      setUp(() {
+        records = [];
+        diagnostics = AppDiagnostics.capturing(records.add, verbosity: 2);
+        fs
+            .file(fs.path.join(project.path, 'agent-resources.toml'))
+            .writeAsStringSync('''
+schema_version = 1
+[cli.install]
+targets = ["codex"]
+skill_method = "copy"
+[packs."local/demo".source]
+kind = "local"
+path = "../source"
+[packs."local/demo".update]
+track = { kind = "local" }
+''');
+      });
+
+      List<Record> events(String name) =>
+          records.where((record) => record.attrs['event'] == name).toList();
+
+      test(
+        'approval and resource outcomes are categorical and redacted',
+        () async {
+          final result =
+              await PackLifecycleService(
+                fileSystem: fs,
+                diagnostics: diagnostics,
+              ).execute(
+                diagnosticRequest(
+                  dryRun: false,
+                  interactive: true,
+                  yes: false,
+                  planReview: (_) async => true,
+                ),
+              );
+
+          expect(result.outcome, 'completed');
+          expect(events('pack.plan.built').single.attrs['resource_count'], 1);
+          expect(events('pack.plan.presented'), hasLength(1));
+          expect(
+            events('pack.plan.approval_decided').single.attrs['approved'],
+            isTrue,
+          );
+          expect(
+            events('pack.resource.outcome').single.attrs['outcome'],
+            'installed',
+          );
+          expect(
+            events('pack.operation.completed').single.attrs['succeeded_count'],
+            1,
+          );
+          final rendered = records
+              .map((record) => record.toString())
+              .join('\n');
+          expect(rendered, isNot(contains('# Reviewer')));
+          expect(rendered, isNot(contains('Reviews code.')));
+          expect(rendered, isNot(contains('/sandbox/source')));
+        },
+      );
+
+      test(
+        'cancellation records a decision without resource outcomes',
+        () async {
+          await expectLater(
+            PackLifecycleService(
+              fileSystem: fs,
+              diagnostics: diagnostics,
+            ).execute(
+              diagnosticRequest(
+                dryRun: false,
+                interactive: true,
+                yes: false,
+                planReview: (_) async => false,
+              ),
+            ),
+            throwsA(isA<MambaException>()),
+          );
+
+          expect(
+            events('pack.plan.approval_decided').single.attrs['approved'],
+            isFalse,
+          );
+          expect(events('pack.plan.cancelled'), hasLength(1));
+          expect(
+            events('pack.operation.refused').single.attrs['failure_category'],
+            'cancelled',
+          );
+          expect(events('pack.resource.outcome'), isEmpty);
+        },
+      );
+
+      test(
+        'dry run is distinguishable and remains silent by default',
+        () async {
+          final result =
+              await PackLifecycleService(
+                fileSystem: fs,
+                diagnostics: diagnostics,
+              ).execute(
+                diagnosticRequest(dryRun: true, interactive: false, yes: true),
+              );
+
+          expect(result.dryRun, isTrue);
+          expect(events('pack.plan.dry_run'), hasLength(1));
+          expect(
+            events('pack.operation.completed').single.attrs['dry_run'],
+            isTrue,
+          );
+          await PackLifecycleService(fileSystem: fs).execute(
+            diagnosticRequest(dryRun: false, interactive: false, yes: true),
+          );
+        },
+      );
+    });
   });
 }
 

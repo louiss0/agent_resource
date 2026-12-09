@@ -5,9 +5,11 @@ import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
+import 'diagnostic_executor.dart';
 import 'lifecycle.dart' show LifecycleOutputFormat;
 import 'components/installation_approval.dart';
 import 'components/installation_scope.dart';
+import 'components/trelis_prompt_session.dart';
 import 'src/installation/installation_plan.dart';
 import 'src/pack/release_policy.dart';
 import 'src/services/lifecycle_state_service.dart';
@@ -18,6 +20,8 @@ List<Command> packLifecycleCommands(
   PackLifecycleService service, {
   bool canonical = false,
   fslib.FileSystem fileSystem = const local.LocalFileSystem(),
+  void Function(int verbosity)? recordVerbosity,
+  TrelisPromptSession? promptSession,
 }) => [
   for (final operation in [
     PackOperation.install,
@@ -34,6 +38,8 @@ List<Command> packLifecycleCommands(
       service,
       canonical: canonical,
       fileSystem: fileSystem,
+      recordVerbosity: recordVerbosity,
+      promptSession: promptSession,
     ),
 ];
 
@@ -57,7 +63,7 @@ final class _PackContextOptions {
   static final config = FilePathOption('config');
 }
 
-final class PackActionCommand extends Command {
+final class PackActionCommand extends AppCommand {
   PackActionCommand(
     this._resourceType,
     this._operation,
@@ -68,14 +74,18 @@ final class PackActionCommand extends Command {
     bool Function()? stdoutIsTerminal,
     Future<bool> Function()? offerUserScope,
     Future<String?> Function()? selectScope,
-  }) : _offerUserScope = offerUserScope ?? _defaultOfferUserScope,
+    super.recordVerbosity,
+    TrelisPromptSession? promptSession,
+  }) : _offerUserScope =
+           offerUserScope ?? (() => _defaultOfferUserScope(promptSession)),
        _stdinIsTerminal = stdinIsTerminal ?? (() => stdin.hasTerminal),
        _stdoutIsTerminal = stdoutIsTerminal ?? (() => stdout.hasTerminal),
        _selectScope =
            selectScope ??
-           (() =>
-               const InstallationScopeComponent(options: ['project', 'user'])
-                   .render()),
+           (() => InstallationScopeComponent(
+             options: const ['project', 'user'],
+             session: promptSession,
+           ).render()),
        _canonical = canonical,
        super(
          mandatoryPositionals: [_PackContextOptions.pack],
@@ -144,9 +154,10 @@ final class PackActionCommand extends Command {
   final bool Function() _stdinIsTerminal;
   final bool Function() _stdoutIsTerminal;
   final Future<String?> Function() _selectScope;
-  static Future<bool> _defaultOfferUserScope() =>
-      const InstallationApprovalComponent(
+  static Future<bool> _defaultOfferUserScope(TrelisPromptSession? session) =>
+      InstallationApprovalComponent(
         label: 'Project context is unavailable. Use user scope instead?',
+        session: session,
       ).render();
 
   final bool _canonical;

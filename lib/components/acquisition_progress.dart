@@ -1,34 +1,21 @@
-import 'package:interact2/interact2.dart';
+import 'trelis_prompt_session.dart';
 
-SpinnerState _startSpinner(Spinner spinner) => spinner.interact();
-
-/// interact2 progress with completion on success and cleanup on failure.
+/// Trelis progress with completion on success and failure propagation.
 final class AcquisitionProgressComponent {
-  const AcquisitionProgressComponent({
+  AcquisitionProgressComponent({
     this.label = 'Acquiring source',
-    this.start = _startSpinner,
-  });
+    TrelisPromptSession? session,
+  }) : session = session ?? TrelisPromptSession();
 
   final String label;
-  final SpinnerState Function(Spinner) start;
+  final TrelisPromptSession session;
 
-  Future<T> render<T>(Future<T> Function() work) async {
-    final progress = spinner();
-    final T result;
-    try {
-      result = await work();
-    } catch (_) {
-      try {
-        progress.failed();
-      } catch (_) {
-        // A cleanup failure must not replace the acquisition failure.
-      }
-      rethrow;
-    }
-    progress.done();
-    return result;
-  }
-
-  SpinnerState spinner() =>
-      start(Spinner(icon: '✓', failedIcon: '✗', rightPrompt: (_) => label));
+  Future<T> render<T>(Future<T> Function() work) =>
+      session.withSpinner(label, work);
 }
+
+/// Runs acquisition work with optional progress presentation.
+typedef AcquisitionProgress = Future<T> Function<T>(
+  String label,
+  Future<T> Function() work,
+);

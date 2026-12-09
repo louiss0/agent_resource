@@ -15,7 +15,7 @@ final class ContextDeleteCommand extends Command {
     InstallationApprovalComponent? approval,
     ContextTemplateSelection? selectTemplate,
     bool Function()? hasTerminal,
-  }) : _approval = approval ?? const InstallationApprovalComponent(),
+  }) : _approval = approval ?? InstallationApprovalComponent(),
        _selectTemplate = selectTemplate ?? selectStoredContextTemplate,
        _hasTerminal =
            hasTerminal ??

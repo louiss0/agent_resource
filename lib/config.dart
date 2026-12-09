@@ -6,6 +6,7 @@ import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
 import 'interactive_prompts.dart';
+import 'src/diagnostics/app_diagnostics.dart';
 
 import 'lifecycle.dart' show LifecycleOutputFormat;
 import 'src/configuration/effective_configuration.dart';
@@ -21,8 +22,16 @@ final class ConfigCommand extends GroupCommand {
     fslib.FileSystem fileSystem = const local.LocalFileSystem(),
     Map<String, String>? environment,
     String? operatingSystem,
+    AppDiagnostics? diagnostics,
   }) : super(
-         _children(service, workflow, fileSystem, environment, operatingSystem),
+         _children(
+           service,
+           workflow,
+           fileSystem,
+           environment,
+           operatingSystem,
+           diagnostics,
+         ),
          longDescription:
              'Preferences govern how Agent Resource resolves every operation. '
              'Use `config effective` to see what is in effect and where each '
@@ -36,6 +45,7 @@ final class ConfigCommand extends GroupCommand {
     fslib.FileSystem fileSystem,
     Map<String, String>? environment,
     String? operatingSystem,
+    AppDiagnostics? diagnostics,
   ) {
     final validateService =
         service ??
@@ -49,6 +59,7 @@ final class ConfigCommand extends GroupCommand {
           fileSystem: fileSystem,
           environment: environment,
           operatingSystem: operatingSystem,
+          log: diagnostics,
         );
     return [
       ConfigValidateCommand(validateService, fileSystem: fileSystem),

@@ -1,5 +1,6 @@
 import 'package:mamba/mamba.dart';
 
+import 'diagnostic_executor.dart';
 import 'lifecycle.dart' show LifecycleOutputFormat;
 import 'src/lifecycle/lifecycle_models.dart';
 import 'src/plugin/plugin_target.dart';
@@ -52,28 +53,31 @@ const _showContentFlag = BooleanFlag(
 /// and `--parent` are pre-answers that skip their questions; every other
 /// content decision is an answered prompt. Planning is read-only and is the
 /// default; `--dry-run` prints the plan without review.
-final class PluginScaffoldCommand extends Command {
-  PluginScaffoldCommand(this._service, {this._hasTerminal})
-    : super(
-        options: [
-          _targetOption,
-          _nameOption,
-          _parentOption,
-          _planIdOption,
-          _formatOption,
-        ],
-        flags: [_dryRunFlag, _applyFlag, _yesFlag, _showContentFlag],
-        conflicts: const <String, List<String>>{
-          'apply': <String>['dry-run'],
-        },
-        longDescription: '''Author one portable plugin package interactively.
+final class PluginScaffoldCommand extends AppCommand {
+  PluginScaffoldCommand(
+    this._service, {
+    this._hasTerminal,
+    super.recordVerbosity,
+  }) : super(
+         options: [
+           _targetOption,
+           _nameOption,
+           _parentOption,
+           _planIdOption,
+           _formatOption,
+         ],
+         flags: [_dryRunFlag, _applyFlag, _yesFlag, _showContentFlag],
+         conflicts: const <String, List<String>>{
+           'apply': <String>['dry-run'],
+         },
+         longDescription: '''Author one portable plugin package interactively.
 
 The flow asks for the target, the manifest name, the destination, and the component decision, then collects the content you select: fresh authoring, imports from local skills, packs, or MCP files, or remote sources you explicitly authorize.
 Credentials and unsafe values are refused rather than carried into the package.
 
 Planning writes nothing: you review the complete plan, then publish it with --apply.
 ''',
-      );
+       );
 
   final PluginScaffoldService _service;
   final bool Function()? _hasTerminal;

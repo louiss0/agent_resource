@@ -8,7 +8,6 @@ import 'package:mamba/mamba.dart';
 
 import 'interactive_prompts.dart';
 
-
 import 'src/agent_inspection.dart';
 import 'src/agent_inventory.dart';
 import 'src/services/agent_authoring_service.dart';
@@ -55,6 +54,7 @@ final class AgentCommand extends GroupCommand {
     AgentAuthoringService? authoring,
     AgentConversionService? conversion,
     GuidedAuthoringService? guided,
+    LifecycleConfirmation? confirmation,
   }) : super(
          _children(
            operation,
@@ -66,6 +66,7 @@ final class AgentCommand extends GroupCommand {
            authoring,
            conversion,
            guided,
+           confirmation,
          ),
          longDescription:
              'Agents are harness-native assistant definitions with their own '
@@ -86,6 +87,7 @@ final class AgentCommand extends GroupCommand {
     AgentAuthoringService? authoring,
     AgentConversionService? conversion,
     GuidedAuthoringService? guided,
+    LifecycleConfirmation? confirmation,
   ) {
     final service =
         lifecycle ??
@@ -124,15 +126,16 @@ final class AgentCommand extends GroupCommand {
         graph: graph ?? AgentGraphService(fileSystem: service.fileSystem),
       ),
       AgentValidateCommand(operation, fileSystem: service.fileSystem),
-      LifecycleActionCommand.agentAdopt(service),
-      LifecycleActionCommand.agentReplace(service),
-      LifecycleActionCommand.agentRemove(service),
+      LifecycleActionCommand.agentAdopt(service, confirmation: confirmation),
+      LifecycleActionCommand.agentReplace(service, confirmation: confirmation),
+      LifecycleActionCommand.agentRemove(service, confirmation: confirmation),
       LifecycleBackupCommand.agent(
         service,
+        confirmation: confirmation,
         parentConfig:
             parentConfig ?? ParentConfigService(fileSystem: service.fileSystem),
       ),
-      LifecycleActionCommand.agentRecover(service),
+      LifecycleActionCommand.agentRecover(service, confirmation: confirmation),
     ];
   }
 

@@ -1,20 +1,24 @@
-import 'package:mamba/mamba.dart';
+import 'package:trelis/trelis.dart';
 
-/// Encapsulates a numbered, line-based template selector behind one async
-/// `render`.
+import 'trelis_prompt_session.dart';
+
+/// Encapsulates a Trelis template selector behind one async `render`.
 final class ContextTemplateSelectorComponent {
-  const ContextTemplateSelectorComponent({
+  ContextTemplateSelectorComponent({
     required this.options,
     this.label = 'Select a context template',
-  });
+    TrelisPromptSession? session,
+  }) : session = session ?? TrelisPromptSession();
 
-  /// The stored template names offered in display order.
   final List<String> options;
-
-  /// The question shown above the numbered choices.
   final String label;
+  final TrelisPromptSession session;
 
-  /// Returns the selected name, or null when the reader cancels.
-  Future<String?> render() async =>
-      ClixSelector(prompt: label, options: options).interact();
+  Future<String?> render() async {
+    if (options.isEmpty) return null;
+    final result = await session.select<String>(label, [
+      for (final option in options) Choice<String>(option, option),
+    ]);
+    return session.valueOrNull(result);
+  }
 }
