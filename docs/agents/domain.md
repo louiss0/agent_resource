@@ -4,6 +4,20 @@
 
 - `GLOSSARY.md` at the repository root: domain vocabulary.
 - `docs/adr/`: architectural decision records.
+- `docs/agents/mamba-generators.md`: driving the `mamba` scaffolding CLI.
+
+## Lifecycle module map
+
+`lib/src/services/lifecycle_state_service.dart` is a large facade over the
+collaborators in `lib/src/lifecycle/` (`backup_store.dart`, `ledger_store.dart`,
+`transaction_journal.dart`, `transaction_completion.dart`,
+`management_documents.dart`, `lifecycle_models.dart`, `lifecycle_context.dart`).
+
+- `LifecycleIO` (`management_documents.dart`) is the filesystem seam: tests
+  inject failures by subclassing it and overriding `rename`/`write`.
+- `LifecycleContext.log` carries the injected `AppDiagnostics` logger;
+  `LifecycleStateService(log:)` defaults to the shared silent logger.
+- `runMutation` is the mutation envelope emitting `lifecycle.mutation.*`.
 
 ## Before exploring
 

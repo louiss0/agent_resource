@@ -32,3 +32,6 @@ doc/api/
 # pubspec.lock is committed: an application pins its dependency versions.
 
 # End of https://www.toptal.com/developers/gitignore/api/dart
+
+# Windows `> nul` redirects in Git Bash create a real file named `nul`.
+nul
