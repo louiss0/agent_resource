@@ -1,6 +1,7 @@
-> **Historical design record** — this document may not describe
-> current behavior. See [README.md](../README.md) and
-> [docs/guides/](guides/) for current guidance.
+> **Historical design record except section 0** — section 0 records the
+> currently approved creation/forms rework design; later sections are the
+> historical baseline except where section 0 explicitly preserves them. See
+> [README.md](../README.md) and [docs/guides/](guides/) for current guidance.
 
 # Plugin scaffold and validate command workflow
 
@@ -9,9 +10,628 @@ portable Plugin scaffolding chart
 ([#140](https://github.com/louiss0/agent_resource/issues/140)). This document
 specifies the exact CLI surface, interactive flow, per-target package shapes,
 preview/apply boundaries, output and failure behavior, and the conformance
-and regression tests that make the scaffolding, migration, and validation
-implementation-ready. It does not implement any behavior, run any client, or
-claim runtime activation.
+and regression tests that make creation-focused scaffolding and validation
+implementation-ready. Historical migration/import sections remain as safety
+background unless section 0 supersedes them. It does not implement any
+behavior, run any client, or claim runtime activation.
+
+## 0. Creation rework amendment — current approved design
+
+> **Current amendment.** This section is the approved design direction for the
+> next scaffold/validate rework. It supersedes every conflicting command-surface,
+> flag, noninteractive, body-file, unattended, dry-run, stored-plan, plan-id,
+> review-content, import-selection, mode-selection, and cancellation statement
+> in the historical sections below. The historical sections remain useful for
+> the package safety, publication, validation, remote-snapshot, and future
+> import-mapping invariants that this amendment explicitly preserves.
+
+### 0.1 Product direction
+
+`plugin scaffold` becomes a **creation-focused guided forms workflow**. It
+authors fresh Skills, Agents, and MCP server entries into one target package.
+Migration and import are not part of this rework: they belong to a separately
+specified import or migration surface. There is no Fresh/Import/Both mode and
+no `--mode` flag.
+
+Noctua is the interaction foundation. Multi-step input is presented through
+Noctua `PaginatedForm` field sets, with Noctua fields, validation feedback,
+and fixed review components. Ad hoc line-based prompt loops are not part of the
+product surface. Small amounts of ordinary terminal output are still permitted
+for editor handoff, validation failures, publication results, and draft notes.
+
+The default product surface is interactive. A `--no-interactive` escape hatch
+creates deterministic placeholder files for the resource names explicitly
+committed through resource flags; it is not a complete unattended authoring
+surface and carries no content fields.
+
+A run either uses the interactive forms or `--no-interactive`. One invocation
+still creates exactly one target package. The user-facing target spelling is
+`generic` rather than `portable` for both scaffold and validate; the internal
+model may continue to call the portable target `portable`.
+
+### 0.2 Exact command surface
+
+```text
+agent_resource plugin scaffold <name> [description]
+  --target generic|claude|antigravity
+  --parent <directory>
+  --skill <name>         repeatable, name-only
+  --agent <name>         repeatable, name-only
+  --mcp <name>           repeatable, name-only
+  --editor <command>
+  --no-interactive
+
+agent_resource plugin validate <package-directory>
+  --target generic|claude|antigravity
+  --format text|json
+```
+
+Built-in help is not a feature flag. Every other scaffold control/content flag
+from prior designs is removed: no `--mode`, no `--name`, no TOML object
+fragments, no metadata flags, no target-presentation objects, no asset flags,
+no `--unattended`, no `--format`, no `--dry-run`, no `--apply`, no `--plan-id`,
+no `--yes`, and no `--show-content`.
+
+The positional `<name>` is required and is validated against the selected
+target's manifest-name grammar. The optional positional `[description]` seeds
+the manifest description.
+
+`--target`, `--parent`, and `--editor` are optional pre-answers only. The
+repeatable resource flags carry **names only**. They commit those resource
+names before the forms begin; they never carry descriptions, bodies, transport
+configuration, metadata, presentation data, or file paths. Blank, invalid, or
+duplicate supplied names are usage errors before forms begin. `--agent` with
+the generic target is a usage error.
+
+A name supplied through `--skill`, `--agent`, or `--mcp` is a commitment. In
+interactive operation the corresponding form displays that name as fixed text
+rather than an editable field. In `--no-interactive` operation that exact name
+selects the placeholder file or entry that is created.
+
+`--no-interactive` requires an explicit `--target` and at least one resource
+name flag. It conflicts with `--editor`. It never asks questions, opens an
+editor, creates instruction drafts, scans sources, or performs import work.
+
+### 0.3 Noctua interaction contract
+
+- Noctua `PaginatedForm` is the required container for multi-step input.
+  `SingleForm` may be used only for a genuinely isolated single-step resource
+  or confirmation surface; selector, input, and confirmation behavior must not
+  be reimplemented with line-based prompt components.
+- The logical workflow may be implemented as a chain of Noctua forms. At
+  minimum a setup `PaginatedForm` is followed by generated authoring
+  `PaginatedForm` surfaces. Further splits are permitted at dynamic resource,
+  transport, optional-section, and editor handoff boundaries because field-set
+  cardinality and branching are not known statically. Every input surface in
+  the chain is still a Noctua form, and the user-visible order remains the
+  order in this section.
+- A composition-layer interaction adapter owns running Nocterm/Noctua,
+  extracting fixed submission maps, returning domain values, and deciding when
+  a form session is complete. Services receive values or callbacks and never
+  import UI packages.
+- Forms use stable field labels because labels become keys in Noctua's fixed
+  submission map and targets for validation focus actions.
+- Domain validation is application-owned, matching Noctua's separation of
+  concerns. Validation failures preserve every answer, render a
+  `ValidationSummary`, and expose focus actions back to the invalid fields.
+  This supersedes the older imperative “re-prompt immediately” wording while
+  preserving its user-facing guarantee: invalid answers are explained and can
+  be corrected without losing work.
+- Escape and Ctrl+C are controlled cancellation at form prompts and return
+  status 7. The interaction adapter must implement this explicitly around or
+  within Noctua/Nocterm; do not assume the field components alone provide
+  process-level cancellation semantics.
+- Ordinary scalar text answers are trimmed before validation. Instruction
+  bodies are the explicit exception: their edited bytes are preserved exactly.
+- Blank answers never cancel now that controlled cancellation exists. For
+  required fields blank is invalid; for optional scalar/list fields blank means
+  absent.
+- Checkbox and multi-select fields start with nothing pre-checked. An empty
+  optional selection means “none”.
+- Selector order is deterministic: target shows Generic first.
+- Optional inputs are absent when blank. Opt-in metadata and target
+  presentation sections default to false; final publication also defaults to
+  false.
+- Free-form ordered lists use newline-delimited `MultilineTextInput` fields,
+  one entry per line, rather than comma-separated input. This preserves commas
+  and spaces inside entries. Key/value lists use `KEY=VALUE` with the first
+  `=` separating key from value.
+- The parent field keeps the current-directory convenience default. Missing,
+  non-directory, or occupied interactive parent answers are validation errors
+  attached to that field. An explicitly supplied `--parent` whose destination
+  is occupied is a usage error instead. Destination occupancy is checked
+  immediately after target/name/parent resolution and again by the publication
+  boundary because the filesystem can change.
+- Diagnostics remain on the diagnostic side channel. They may record field
+  kind, form step, outcome, and failure category, never typed instruction
+  bodies, credential values, environment values, or header values.
+
+### 0.4 High-level form order
+
+The fixed logical order is:
+
+1. package target and destination;
+2. resource commitments and additional resource names;
+3. resources in strict global order **Skills → Agents → MCP**;
+4. shared metadata;
+5. target presentation and referenced icon/logo assets;
+6. emission and static validation;
+7. compact review, final confirmation, and immediate publication.
+
+Generic hides the additional-Agent field and all Agent pages. Committed
+resource names cannot be removed or renamed. Within each type, flag-named
+entries are authored first in flag order; additional entries follow in the
+order declared in the setup form. A type may have only committed entries or
+only additional entries, but the complete plugin must contain at least one
+Skill, Agent, or MCP server.
+
+Logical resource order within each type follows authoring order, while the
+emitted physical file list remains deterministically path-sorted. Final
+duplicate names within a type are invalid. For path-derived Skills and Agents,
+names that differ only by letter case are also duplicates because they can
+collide on case-insensitive filesystems. MCP names remain JSON keys and use
+exact duplicate detection.
+
+### 0.5 Noctua paginated-form wireframe
+
+This wireframe is the normative inventory of information the interactive flow
+collects. It is a logical wireframe, not a pixel-perfect layout. Backticked
+labels are stable submission keys. Values supplied by flags or committed in
+setup are shown as fixed text rather than editable fields.
+
+#### Setup form
+
+```text
+PaginatedForm: Plugin scaffold setup
+|
++- FieldSet 1: Package
+|  +--------------------------------------------------------------+
+|  | Plugin scaffold                                              |
+|  |                                                              |
+|  | Plugin name      <name>                    [fixed positional] |
+|  | Target           ( ) Generic  ( ) Claude  ( ) Antigravity     |
+|  |                  ^-- `target`; pre-answered/fixed by --target |
+|  | Parent directory [__________________________________________] |
+|  |                  ^-- `parent`; default: current directory     |
+|  | Destination      <parent>/<name>          [derived FormNote]  |
+|  |                                             [Next >]          |
+|  +--------------------------------------------------------------+
+|
++- FieldSet 2: Resource commitments
+|  +--------------------------------------------------------------+
+|  | Committed resource names                    [FormNote/fixed]  |
+|  |   Skills: names from repeated --skill, in flag order          |
+|  |   Agents: names from repeated --agent, in flag order          |
+|  |   MCP:    names from repeated --mcp, in flag order            |
+|  |                                                              |
+|  | Additional Skill names, one per line:                         |
+|  | [____________________________________________________________]|
+|  | [____________________________________________________________]|
+|  |                  ^-- `additional_skill_names`, optional        |
+|  |                                                              |
+|  | Additional Agent names, one per line:                         |
+|  | [____________________________________________________________]|
+|  |                  ^-- `additional_agent_names`, optional        |
+|  |                  hidden for Generic                            |
+|  |                                                              |
+|  | Additional MCP server names, one per line:                    |
+|  | [____________________________________________________________]|
+|  |                  ^-- `additional_mcp_names`, optional          |
+|  |                                             [Finish setup]    |
+|  +--------------------------------------------------------------+
+```
+
+The setup form validates name syntax, duplicates, target-specific Agent
+support, and the presence of at least one total resource before the generated
+authoring form is constructed. Resource types are inferred from committed
+flags and nonblank additional-name fields; there is no separate type-selection
+question.
+
+#### Generated authoring form
+
+```text
+PaginatedForm: Plugin authoring
+|
++- FieldSet: Skill <skill-name>              repeated in skill order
+|  +--------------------------------------------------------------+
+|  | Skill <skill-name>                                           |
+|  |                                                              |
+|  | Skill name       <name>          [fixed from setup/flags]    |
+|  | Description      [__________________________________________] |
+|  |                  ^-- `skill_<name>_description`, required     |
+|  | Instruction body External editor required       [FormNote]    |
+|  |                  opened at this resource boundary             |
+|  | Script files     [MultiFilePickerField......................] |
+|  | Reference files  [MultiFilePickerField......................] |
+|  | Asset files      [MultiFilePickerField......................] |
+|  |                  copied under scripts/, references/, assets/  |
+|  | Model-invocable  [ ] Yes, allow model invocation              |
+|  |                  ^-- `skill_<name>_model_invocable`, default  |
+|  |                  false; asked last                            |
+|  |                                             [Next >]          |
+|  +--------------------------------------------------------------+
+|
++- FieldSet: Agent <agent-name>              repeated in agent order
+|  +--------------------------------------------------------------+
+|  | Agent <agent-name>                                           |
+|  |                                                              |
+|  | Agent name       <name>          [fixed from setup/flags]    |
+|  | Description      [__________________________________________] |
+|  |                  ^-- `agent_<name>_description`, required     |
+|  | Tools, one per line:                                          |
+|  | [____________________________________________________________]|
+|  | [____________________________________________________________]|
+|  |                  ^-- `agent_<name>_tools`, optional           |
+|  | Instruction body External editor required       [FormNote]    |
+|  |                  opened at this resource boundary             |
+|  |                                             [Next >]          |
+|  +--------------------------------------------------------------+
+|
++- FieldSet: MCP <server-name> transport     repeated in MCP order
+|  +--------------------------------------------------------------+
+|  | MCP server <server-name>                                     |
+|  |                                                              |
+|  | Server name      <name>          [fixed from setup/flags]    |
+|  | Transport        ( ) stdio  ( ) streamable HTTP               |
+|  |                  ^-- `mcp_<name>_transport`                   |
+|  |                                             [Next >]          |
+|  +--------------------------------------------------------------+
+|
++- FieldSet: MCP <server-name> stdio          only when stdio chosen
+|  +--------------------------------------------------------------+
+|  | stdio transport                                              |
+|  | Command          [__________________________________________] |
+|  | Args, one per line, order preserved:                          |
+|  | [____________________________________________________________]|
+|  | Environment entries, KEY=VALUE one per line:                  |
+|  | [____________________________________________________________]|
+|  | Working directory [_________________________________________] |
+|  |                  hidden/invalid for Claude                    |
+|  |                                             [Next >]          |
+|  +--------------------------------------------------------------+
+|
++- FieldSet: MCP <server-name> HTTP           only when HTTP chosen
+|  +--------------------------------------------------------------+
+|  | streamable HTTP transport                                    |
+|  | URL              [__________________________________________] |
+|  | Headers, KEY=VALUE one per line:                              |
+|  | [____________________________________________________________]|
+|  |                                             [Next >]          |
+|  +--------------------------------------------------------------+
+|
++- FieldSet: Metadata gate
+|  +--------------------------------------------------------------+
+|  | Configure shared metadata? [ ] Yes           default false    |
+|  |                                             [Next >]          |
+|  +--------------------------------------------------------------+
+|
++- FieldSet: Metadata details                 only when gate accepted
+|  +--------------------------------------------------------------+
+|  | Shared metadata                                              |
+|  |                                                              |
+|  | Version          [__________________________________________] |
+|  | Description      [__________________________________________] |
+|  |                  seeded by positional [description]           |
+|  | Author name      [__________________________________________] |
+|  | Author email     [__________________________________________] |
+|  | Author URL       [__________________________________________] |
+|  | Homepage         [__________________________________________] |
+|  | Repository       [__________________________________________] |
+|  | License          [__________________________________________] |
+|  | Keywords, one per line:                                       |
+|  | [____________________________________________________________]|
+|  |                                             [Next >]          |
+|  +--------------------------------------------------------------+
+|
++- FieldSet: Presentation gate                Claude/Antigravity
+|  +--------------------------------------------------------------+
+|  | Configure target presentation? [ ] Yes       default false    |
+|  |                                             [Next >]          |
+|  +--------------------------------------------------------------+
+|
++- FieldSet: Presentation details             only when gate accepted
+|  +--------------------------------------------------------------+
+|  | Target presentation                                          |
+|  |                                                              |
+|  | Display name     [__________________________________________] |
+|  |                                                              |
+|  | Claude only:                                                  |
+|  | Icon package path      [./assets/icon.png__________________]  |
+|  | Icon source file       [SingleFilePickerField...............] |
+|  | Documentation URL      [__________________________________]   |
+|  | Support URL            [__________________________________]   |
+|  | Privacy-policy URL       [__________________________________] |
+|  | Terms-of-service URL     [__________________________________] |
+|  |                                                              |
+|  | Antigravity only:                                             |
+|  | Logo package path      [assets/logo.png_____________________] |
+|  | Logo source file       [SingleFilePickerField...............] |
+|  | Suggested prompts, one per line:                              |
+|  | [____________________________________________________________]|
+|  |                                             [Next >]          |
+|  +--------------------------------------------------------------+
+|
++- FieldSet: Review and publication
+   +--------------------------------------------------------------+
+   | FormReview.fixed                                             |
+   |   target, destination, package name, resource counts/names,   |
+   |   metadata summary, asset paths, validation result, warnings, |
+   |   and draft notes                                             |
+   |                                                              |
+   | Publish this plugin? [ ] Yes                  default false   |
+   |                                             [Publish plugin]  |
+   +--------------------------------------------------------------+
+```
+
+Field-set repetition is generated after setup. Conditional transport and
+target-presentation inputs are part of the generated field sets, but invalid
+or irrelevant fields are neither validated nor emitted. Noctua labels may use
+stable machine-oriented suffixes internally even when the visible text is more
+human-readable.
+
+### 0.6 Fresh resource field behavior
+
+Every fresh resource is represented by generated Noctua field sets. Names are
+fixed before authoring begins: flag-supplied names are committed at invocation,
+and additional names are committed when the setup form is submitted. Resource
+name fields are displayed as fixed text, never editable inputs.
+
+**Skill field-set order:** name, required description, instruction-body
+handoff, optional supporting files, then the model-invocable confirmation last
+with default false. A false answer emits the negative harness extension
+`disable-model-invocation: true`; a true answer omits that negative key. Skill
+bodies must be nonblank.
+
+Skill supporting files are optional. `MultiFilePickerField` values select
+regular non-link local files. Script selections copy to
+`skills/<skill>/scripts/<basename>`, reference selections to
+`skills/<skill>/references/<basename>`, and asset selections to
+`skills/<skill>/assets/<basename>`. Copies are byte-exact and inert. Duplicate
+destination basenames, unsafe source files, link inputs, and budget violations
+are validation errors. Nested layout and custom renames are not authored in
+this rework; users may rearrange files after publication.
+
+**Agent field-set order:** name, required description, optional tools,
+instruction-body handoff. Tools are newline-delimited; blank means the list is
+absent and omitted. Tool validation checks only the documented target
+shape/pattern, never runtime availability. Agent bodies must be nonblank.
+Claude emits the native comma-separated scalar form and Antigravity emits its
+YAML sequence form.
+
+**MCP field-set order:** server name, transport, then transport-specific
+fields. Stdio collects command, newline-delimited ordered args,
+newline-delimited `KEY=VALUE` environment entries, and target-permitted `cwd`;
+HTTP collects URL and newline-delimited `KEY=VALUE` headers. These remain the
+canonical MCP field vocabulary; cross-transport fields are invalid and fields
+a target cannot express are never silently dropped. Commands must be nonblank.
+HTTP URLs must be absolute HTTP(S) URLs without userinfo or fragments; HTTPS
+is required except for localhost and loopback IP literals, matching the MCP
+mapping evidence. Key/value entries must contain `=`; the key before the first
+`=` must be nonblank, while the value may be empty or contain additional `=`
+characters. Duplicate environment keys are invalid exactly; duplicate header
+keys are invalid case-insensitively and header names must be valid HTTP field
+names. Claude never asks for `cwd` because its documented plugin MCP shape
+cannot express it. Credential-like env/header keys are rejected under
+the existing normalized-token policy; the validation summary explains the
+rejection and focuses the key/value field. Values are not inspected for
+secret-looking content, but they are always redacted from review and
+diagnostic output.
+
+### 0.7 Editor-based bodies and protected drafts
+
+Fresh Skill and Agent bodies use the existing protected instruction-draft and
+editor machinery once per resource. There is no body-file prompt or flag. The
+editor opens an empty working file; resource-specific guidance is printed in
+the terminal before launch so template text cannot accidentally become package
+content. The explicit `--editor` flag participates in the existing editor
+selection chain; if it is absent, the existing environment/platform fallback
+applies.
+
+The Noctua field set treats the body as an external-editor handoff rather than
+a multiline form field. The interaction adapter must leave or suspend terminal
+UI cleanly before launching the editor and must not interleave editor output
+with form rendering. Bodies are collected at the resource boundary in the
+strict Skills → Agents → MCP order.
+
+Generated Markdown preserves the exact edited body bytes. No trimming or
+newline normalization is applied. Bodies remain valid UTF-8 within the
+existing instruction-size boundary.
+
+If a completed body fails validation, the flow explains the problem and asks
+whether to reopen the editor (default yes). This confirmation may be a small
+Noctua `SingleForm`. Declining re-edit discards only that in-progress resource,
+prints its protected draft id/path, and returns to that type's additional-name
+or review flow. It does not cancel the whole plugin session.
+
+Drafts live in user-level Agent Resource state. Cancellation, failure, or a
+declined final publication retains session drafts. Successful publication
+cleans only drafts whose bodies actually became published resources; discarded
+resource drafts remain available for recovery. A cleanup failure after verified
+publication is still publication success with a warning naming retained
+drafts. Draft resume is outside this rework.
+
+### 0.8 Metadata, presentation, and assets
+
+The metadata gate is opt-in (default no). When accepted, the metadata detail
+surface is shown; inside it, blank skips optional fields. Fields are presented in the
+existing declaration order: version, description, author name/email/URL,
+homepage, repository, license, then keywords. The positional description is
+shown as the current value. Author is emitted in object form; author
+email/url require an author name. Keywords are newline-delimited, reject blank
+and exact duplicate entries, and preserve authored order. Homepage,
+repository, and author URLs retain the existing loose string validation.
+
+Target presentation is another opt-in gate (default no), shown only for
+Claude or Antigravity. When accepted, the presentation detail surface is
+shown; blank skips optional presentation fields. Claude fields
+are display name, icon, documentation URL, support URL, privacy-policy URL,
+and terms-of-service URL. Antigravity fields are display name, logo, and
+suggested prompts. Form labels use human-readable names while emission uses
+each target's documented manifest spelling (for example `displayName` and
+camelCase URL keys where required). Presentation URL fields are strict
+absolute HTTP(S) URLs without userinfo or fragments. Suggested prompts are
+newline-delimited and must be nonblank and unique when present.
+
+Icon/logo references are package asset paths. Their fields use conventional
+PNG defaults: `./assets/icon.png` for Claude and `assets/logo.png` for
+Antigravity; users may edit them. A nonblank reference enables the matching
+`SingleFilePickerField` for the local source file. Source files must be
+regular non-link files, copies are byte-exact and inert, package paths remain
+safely under `assets/`, and the existing per-file and aggregate file-copy
+budgets apply. This rework has no user-authored arbitrary unreferenced asset surface.
+
+### 0.9 Validation, review, and publication
+
+After forms and editor handoffs, the exact package is emitted into private
+in-memory/temp state and statically validated before review. If validation
+fails, the session prints diagnostics and exits nonzero without publishing;
+targeted repair loops are not part of v1.
+
+The review is compact and value-conscious: target, destination, resource
+counts and names, asset paths, validation result, warnings, supporting-file
+counts, and draft notes. It never shows instruction bodies, file contents,
+secret values, environment values, or header values. It does not show a plan
+fingerprint because there is no plan-id or reentry surface.
+
+The review field set uses Noctua `FormReview.fixed` because the answers were
+captured by earlier form submissions and application-owned editor/draft state.
+Final publication remains an explicit confirmation defaulting to no. Declining
+it is controlled cancellation, exits 7, publishes nothing, and retains drafts.
+
+Noctua's retryable submission pipeline must not own the filesystem publication
+side effect. The form captures the final decision; after the form completes,
+the command performs publication once through the existing verified no-replace
+boundary. This prevents Noctua operational-error retry from repeating an
+uncertain publication. Accepting publication therefore means: no overwrite, no
+merge, no cross-filesystem fallback, no success claim for an unverified
+placement, and no deletion of uncertain destinations. Success output prints
+the published path, concise next-step guidance, and any draft-cleanup warning.
+
+### 0.10 `--no-interactive` placeholder creation
+
+`--no-interactive` is a narrow skeleton-creation path, not unattended
+authoring. It is intended for users who want the file names represented by
+their committed resource flags created immediately so they can fill content in
+their own editor afterward.
+
+In this operation:
+
+- the positional `<name>` and explicit `--target` are required because no
+  target picker can run.
+- `--parent` defaults to the current directory.
+- at least one of `--skill`, `--agent`, or `--mcp` is required;
+- resource names are validated and de-duplicated before anything is written;
+- no forms, prompts, editor launches, draft records, source scanning, import
+  inventory, or review are performed;
+- the destination must be unoccupied and publication uses the same verified
+  no-replace boundary as interactive scaffold;
+- output states plainly that placeholders are incomplete and may fail
+  `plugin validate` until edited.
+
+Placeholder output is deterministic and inert:
+
+- one target-appropriate manifest carrying the committed package name and the
+  optional positional description when supplied;
+- `skills/<skill-name>/SKILL.md` for each committed Skill, containing clearly
+  marked placeholder frontmatter/body rather than executable instructions;
+- `agents/<agent-name>.md` for each committed Agent on targets that support
+  Agents, containing clearly marked placeholder frontmatter/body;
+- the target-appropriate MCP file containing one clearly marked inert
+  placeholder entry per committed server name. Placeholder entries must not
+  name a real executable, connect to a real endpoint, or include credentials;
+- no supporting files, metadata, presentation, icons, logos, or additional
+  resources are synthesized.
+
+Placeholders are author-only output. They are not managed installations,
+runtime activation, validation success, or evidence that a harness can load
+the package.
+
+### 0.11 `plugin validate` expansion
+
+The validation expansion remains part of this same rework:
+
+- user-facing target spelling becomes `generic`;
+- Agent files are assessed with the full native schemas rather than merely
+  inventoried;
+- documented Claude and Antigravity layouts are inventoried, including
+  Antigravity flat and `agent.md` directory forms;
+- duplicate Agent names are diagnosed;
+- curated presentation fields are type/URL-validated;
+- icon/logo references must resolve to safe existing package asset files;
+- unrelated harness-exclusive capabilities remain inventoried as not assessed;
+- validation remains static, documentation-targeted, read-only, and never
+  executes hooks, MCP servers, scripts, clients, or harnesses.
+
+The existing Antigravity harness evidence/catalog must be refreshed against
+the current official custom-subagent documentation before implementing these
+rules; the current in-repo catalog is not assumed complete.
+
+### 0.12 Acceptance evidence changes
+
+The rework's tests use scripted terminal interaction or Nocterm test harnesses
+only as test harnesses; they do not define a scripted product surface.
+Required evidence includes:
+
+1. exact command-surface parser tests, including rejection of removed flags
+   such as `--mode`, invalid/duplicate resource names, Generic agents,
+   `--no-interactive` without an explicit target, `--no-interactive` without
+   resource names, and `--no-interactive` with `--editor`;
+2. terminal-requirement tests proving interactive nonterminal invocation fails
+   before scanning, editing, or draft creation, while `--no-interactive` does
+   not require a terminal;
+3. controlled cancellation tests for Escape/Ctrl+C at every Noctua form family,
+   with status 7 and no destination/package writes;
+4. Noctua `PaginatedForm` sequencing tests: setup before generated authoring,
+   flag-named entries fixed and first, extras second, strict Skills → Agents →
+   MCP ordering, Generic Agent hiding, and target-specific conditional fields;
+5. validation-feedback tests proving invalid answers preserve form state,
+   produce label-targeted `ValidationIssue`s, and expose focus actions;
+6. newline-list parsing tests for additional names, tools, args, env, headers,
+   keywords, and suggested prompts, including commas/spaces inside values,
+   ordering, duplicates, and blank handling;
+7. parent validation and occupied-destination tests, including the explicit
+   `--parent` usage-error distinction;
+8. fresh Skill/Agent/MCP form tests, including hidden Claude `cwd`,
+   risky-key validation, required descriptions, nonblank bodies, and committed
+   names never becoming editable;
+9. editor/draft tests for empty editor seeds, clean terminal handoff,
+   invalid-body re-edit, discarded resource recovery notices, published-only
+   draft cleanup, retained drafts on cancellation/declined publication, and
+   cleanup-failure warnings;
+10. supporting-file and presentation asset tests for regular-file admission,
+    byte-exact copies, safe destinations, basename collisions, budgets, strict
+    URLs, and conventional icon/logo defaults;
+11. `--no-interactive` golden trees for each target proving exact placeholder
+    file names, deterministic inert MCP entries, no editor/draft creation,
+    occupied-destination refusal, and output that warns validation may fail;
+12. golden package trees for interactive fresh packages across all targets,
+    including native Agent emission;
+13. review/publication tests proving no content or secret values are displayed,
+    decline exits 7, publication is same-invocation only, Noctua retry never
+    owns the publication side effect, and the verified no-replace boundary
+    remains intact;
+14. expanded validation goldens and diagnostics for native Agents,
+    presentation metadata, icon/logo assets, duplicate Agent names, and
+    `generic` spelling.
+
+Form sessions may create protected user-state instruction drafts, but review
+still never writes the plugin destination, management records, visible staging,
+plan stores, or package content before accepted publication.
+
+### 0.13 Out of scope for this rework
+
+- Importing or migrating existing local/remote resources into a plugin. That
+  work requires a separate import/migration spec and command surface.
+- Unattended complete authoring, structured content flags, request files,
+  TOML fragments, stdin bodies, body files, and JSON output for scaffold.
+  `--no-interactive` creates placeholders only.
+- Dry-run, stored plans, plan-id reentry, apply, `--yes`, or content display.
+- Generic-target Agents, vendor extension authoring, arbitrary unreferenced
+  assets, nested/custom renamed fresh supporting files, and harness-exclusive
+  component types beyond the approved Agent support.
+- Draft resume, validation repair loops, multi-target output in one
+  invocation, runtime activation claims, client installation, and plugin
+  lifecycle management.
 
 ## 1. Authority and destination
 
