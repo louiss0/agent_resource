@@ -32,29 +32,31 @@ void _expectExactTree(
 
 void main() {
   group('fresh authored skills', () {
-    test('emits exact SKILL.md bytes with the negative extension by default', () {
-      final package = _emitter.emit(
-        PluginPackageSource(
-          metadata: PluginMetadata(name: 'demo-plugin'),
-          authoredSkills: <PluginAuthoredSkill>[
-            PluginAuthoredSkill(
-              name: 'review',
-              description: 'Review code for correctness',
-              bodyBytes: _bytes('Review the diff carefully.\n'),
-            ),
-          ],
-        ),
-        PluginTarget.portable,
-      );
+    test(
+      'emits exact SKILL.md bytes with the negative extension by default',
+      () {
+        final package = _emitter.emit(
+          PluginPackageSource(
+            metadata: PluginMetadata(name: 'demo-plugin'),
+            authoredSkills: <PluginAuthoredSkill>[
+              PluginAuthoredSkill(
+                name: 'review',
+                description: 'Review code for correctness',
+                bodyBytes: _bytes('Review the diff carefully.\n'),
+              ),
+            ],
+          ),
+          PluginTarget.portable,
+        );
 
-      _expectExactTree(package, <String, String>{
-        'plugin.json': '''
+        _expectExactTree(package, <String, String>{
+          'plugin.json': '''
 {
   "\$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "demo-plugin"
 }
 ''',
-        'skills/review/SKILL.md': '''
+          'skills/review/SKILL.md': '''
 ---
 name: "review"
 description: "Review code for correctness"
@@ -62,8 +64,9 @@ disable-model-invocation: true
 ---
 Review the diff carefully.
 ''',
-      });
-    });
+        });
+      },
+    );
 
     test('omits the negative key when the skill is model-invocable', () {
       final package = _emitter.emit(
@@ -102,8 +105,9 @@ Review the diff carefully.
         PluginTarget.portable,
       );
 
-      final file = package.files
-          .firstWhere((file) => file.path == 'skills/exact/SKILL.md');
+      final file = package.files.firstWhere(
+        (file) => file.path == 'skills/exact/SKILL.md',
+      );
       final prefix = utf8.encode(
         '---\n'
         'name: "exact"\n'
@@ -220,7 +224,10 @@ Review the diff carefully.
         () => _emitter.emit(
           PluginPackageSource(
             metadata: PluginMetadata(name: 'demo-plugin'),
-            authoredSkills: <PluginAuthoredSkill>[skill('Review'), skill('review')],
+            authoredSkills: <PluginAuthoredSkill>[
+              skill('Review'),
+              skill('review'),
+            ],
           ),
           PluginTarget.portable,
         ),
@@ -272,7 +279,9 @@ Review the diff carefully.
       final package = _emitter.emit(
         PluginPackageSource(
           metadata: PluginMetadata(name: 'demo-plugin'),
-          agents: <PluginAuthoredAgent>[agent(tools: <String>['Read', 'Grep'])],
+          agents: <PluginAuthoredAgent>[
+            agent(tools: <String>['Read', 'Grep']),
+          ],
         ),
         PluginTarget.claude,
       );
@@ -291,7 +300,9 @@ Review the supplied changes.
       final package = _emitter.emit(
         PluginPackageSource(
           metadata: PluginMetadata(name: 'demo-plugin'),
-          agents: <PluginAuthoredAgent>[agent(tools: <String>['Read', 'Grep'])],
+          agents: <PluginAuthoredAgent>[
+            agent(tools: <String>['Read', 'Grep']),
+          ],
         ),
         PluginTarget.antigravity,
       );
@@ -493,6 +504,7 @@ Review the supplied changes.
     test('refuses non-strict presentation URLs', () {
       for (final url in <String>[
         'not-a-url',
+        'http://example.com/docs',
         'ftp://example.com/docs',
         'https://user@example.com/docs',
         'https://example.com/docs#section',
@@ -511,10 +523,11 @@ Review the supplied changes.
       }
     });
 
-    test('refuses blank or duplicate suggested prompts', () {
+    test('refuses invalid suggested prompts', () {
       for (final prompts in <List<String>>[
         <String>['  '],
         <String>['Same', 'Same'],
+        <String>['one', 'two', 'three', 'four'],
       ]) {
         expect(
           () => _emitter.emit(
@@ -530,10 +543,45 @@ Review the supplied changes.
       }
     });
 
+    test('refuses non-image presentation asset extensions', () {
+      for (final (target, asset) in <(PluginTarget, PluginPresentationAsset)>[
+        (
+          PluginTarget.claude,
+          PluginPresentationAsset(
+            packagePath: './assets/icon.txt',
+            bytes: utf8.encode('x'),
+          ),
+        ),
+        (
+          PluginTarget.antigravity,
+          PluginPresentationAsset(
+            packagePath: 'assets/logo.gif',
+            bytes: utf8.encode('x'),
+          ),
+        ),
+      ]) {
+        expect(
+          () => _emitter.emit(
+            PluginPackageSource(
+              metadata: PluginMetadata(name: 'demo-plugin'),
+              presentation: target == PluginTarget.claude
+                  ? PluginTargetPresentation(icon: asset)
+                  : PluginTargetPresentation(logo: asset),
+            ),
+            target,
+          ),
+          throwsA(isA<MambaException>()),
+          reason: asset.packagePath,
+        );
+      }
+    });
+
     test('refuses asset paths outside assets/', () {
       for (final path in <String>[
         '../icon.png',
         'icon.png',
+        'assets/icon.png',
+        'assets',
         'assets/../../evil.png',
       ]) {
         expect(
@@ -609,7 +657,10 @@ Review the supplied changes.
         expect(paths, paths.toList()..sort(), reason: 'path-sorted output');
         // Logical authoring order is zeta before alpha; the physical list
         // is path-sorted regardless.
-        expect(paths.indexOf('skills/alpha/SKILL.md'), lessThan(paths.indexOf('skills/zeta/SKILL.md')));
+        expect(
+          paths.indexOf('skills/alpha/SKILL.md'),
+          lessThan(paths.indexOf('skills/zeta/SKILL.md')),
+        );
       }
     });
 
