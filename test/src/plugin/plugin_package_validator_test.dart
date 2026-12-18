@@ -215,19 +215,26 @@ void main() {
       expect(_errorCodes(report), ['PLUGIN_MANIFEST_MISSING']);
     });
 
-    test('requires and pins the canonical \$schema', () {
+    test('treats claude \$schema as an optional editor convenience', () {
       _writeJson(p.join(root, '.claude-plugin', 'plugin.json'), {
         'name': 'demo-plugin',
       });
       var report = _validator.validate(root, PluginTarget.claude);
-      expect(_errorCodes(report), ['PLUGIN_SCHEMA_MISSING']);
+      expect(report.diagnostics, isEmpty);
 
       _writeJson(p.join(root, '.claude-plugin', 'plugin.json'), {
         ..._claudeManifest(),
         r'$schema': 'https://example.com/schema.json',
       });
       report = _validator.validate(root, PluginTarget.claude);
-      expect(_errorCodes(report), ['PLUGIN_SCHEMA_UNSUPPORTED']);
+      expect(report.diagnostics, isEmpty);
+
+      _writeJson(p.join(root, '.claude-plugin', 'plugin.json'), {
+        ..._claudeManifest(),
+        r'$schema': 4,
+      });
+      report = _validator.validate(root, PluginTarget.claude);
+      expect(_errorCodes(report), ['PLUGIN_MANIFEST_FIELD_INVALID']);
     });
 
     test('enforces the kebab-case name without a length bound', () {
@@ -355,11 +362,10 @@ void main() {
       _writeJson(p.join(root, '.claude-plugin', 'plugin.json'), {
         ..._claudeManifest(),
         'commands': <String, Object?>{},
-        'agents': <String, Object?>{},
         'hooks': <String, Object?>{},
         'defaultEnabled': true,
       });
-      for (final directory in <String>['commands', 'agents', 'hooks']) {
+      for (final directory in <String>['commands', 'hooks']) {
         Directory(p.join(root, directory)).createSync();
       }
 
@@ -368,11 +374,9 @@ void main() {
       expect(report.diagnostics, isEmpty);
       expect(report.valid, isTrue);
       expect(_notAssessedPaths(report), <String>[
-        '.claude-plugin/plugin.json:"agents"',
         '.claude-plugin/plugin.json:"commands"',
         '.claude-plugin/plugin.json:"defaultEnabled"',
         '.claude-plugin/plugin.json:"hooks"',
-        'agents',
         'commands',
         'hooks',
       ]);
@@ -411,18 +415,27 @@ void main() {
       expect(report.manifestName, 'demo-plugin');
       expect(report.mcpState, PluginPackageMcpState.nonEmpty);
       expect(report.mcpServerNames, ['local', 'remote']);
-      expect(
-        _notAssessedPaths(report),
-        containsAll(<String>[
-          'rules',
-          'plugin.json:"displayName"',
-          'plugin.json:"suggestedPrompts"',
-        ]),
-      );
+      expect(_notAssessedPaths(report), ['rules']);
     });
 
-    test('enforces strict kebab-case with the 64 character bound', () {
-      for (final name in <String>['demo.plugin', 'Demo-Plugin', 'x' * 65]) {
+    test('uses .antigravity-plugin/plugin.json as the effective manifest', () {
+      _writeJson(p.join(root, 'plugin.json'), {
+        ..._antigravityManifest(),
+        'name': 'root-name',
+      });
+      _writeJson(p.join(root, '.antigravity-plugin', 'plugin.json'), {
+        ..._antigravityManifest(),
+        'name': 'nested-name',
+      });
+
+      final report = _validator.validate(root, PluginTarget.antigravity);
+
+      expect(report.valid, isTrue, reason: _codes(report).join(', '));
+      expect(report.manifestName, 'nested-name');
+    });
+
+    test('enforces strict kebab-case without a length bound', () {
+      for (final name in <String>['demo.plugin', 'Demo-Plugin']) {
         _writeJson(p.join(root, 'plugin.json'), {
           ..._antigravityManifest(),
           'name': name,
@@ -433,7 +446,7 @@ void main() {
 
       _writeJson(p.join(root, 'plugin.json'), {
         ..._antigravityManifest(),
-        'name': 'x' * 64,
+        'name': 'x' * 65,
       });
       final report = _validator.validate(root, PluginTarget.antigravity);
       expect(report.diagnostics, isEmpty);

@@ -174,6 +174,7 @@ void main() {
         const <String>[],
         const <String>['/packages/demo-plugin', 'extra'],
         const <String>['/packages/demo-plugin', '--target', 'bogus'],
+        const <String>['/packages/demo-plugin', '--target', 'portable'],
         const <String>['/packages/demo-plugin', '--format', 'yaml'],
         const <String>['--unknown'],
       ]) {
@@ -259,7 +260,7 @@ void main() {
         final result = expectSuccess(await run([root]));
 
         expect(result.output, contains('plugin validate: valid'));
-        expect(result.output, contains('target: portable (detected)'));
+        expect(result.output, contains('target: generic (detected)'));
         expect(result.output, contains('manifestName: demo-plugin'));
         expect(result.output, contains('skills: 1'));
         expect(result.output, contains('skills/reviewer'));
@@ -278,10 +279,33 @@ void main() {
 
           expect(
             result.output,
-            contains('target: ${target.name} (detected)'),
+            contains('target: ${target.spelling} (detected)'),
             reason: target.name,
           );
         }
+      });
+
+      test('displays inventoried agents in text and json reports', () async {
+        final root = _emitPackage(fs, target: PluginTarget.claude);
+        _writeText(
+          fs,
+          '$root/agents/review/security.md',
+          '---\nname: audit\ndescription: Audits changes.\n---\nBody.\n',
+        );
+
+        final text = expectSuccess(await run([root]));
+        expect(text.output, contains('agents: 1'));
+        expect(text.output, contains('agents/review/security.md'));
+
+        final jsonResult = expectSuccess(await run([root, '--format', 'json']));
+        final envelope = jsonDecode(jsonResult.output!) as Map<String, Object?>;
+        final agents =
+            (envelope['data']! as Map<String, Object?>)['agents']! as List;
+        expect(agents.single, <String, Object?>{
+          'name': 'review:audit',
+          'path': 'agents/review/security.md',
+          'layout': 'nested',
+        });
       });
 
       test('honors an explicit --target over detection', () async {
@@ -385,7 +409,7 @@ void main() {
 
         final result = expectSuccess(await run(['demo-plugin-portable']));
 
-        expect(result.output, contains('target: portable'));
+        expect(result.output, contains('target: generic'));
       });
 
       test('accepts a trailing path separator on the root', () async {
@@ -398,6 +422,11 @@ void main() {
 
       test('validation writes nothing inside or outside the package', () async {
         final root = _emitPackage(fs, target: PluginTarget.claude);
+        _writeText(
+          fs,
+          '$root/agents/reviewer.md',
+          '---\nname: reviewer\ndescription: Reviews changes.\n---\nBody.\n',
+        );
         final before = _snapshot(fs, root);
         final sandboxBefore = _snapshot(fs, '/sandbox');
 
@@ -448,7 +477,7 @@ void main() {
           final detected = expectSuccess(await run([root]));
           expect(
             detected.output,
-            contains('target: ${target.name} (detected)'),
+            contains('target: ${target.spelling} (detected)'),
           );
         },
       );

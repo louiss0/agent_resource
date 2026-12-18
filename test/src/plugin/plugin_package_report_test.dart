@@ -102,6 +102,7 @@ void main() {
       expect(json['skills'], [
         {'name': 'demo', 'path': 'skills/demo'},
       ]);
+      expect(json['agents'], isEmpty);
       expect(json['mcp'], {
         'state': 'nonEmpty',
         'servers': ['alpha'],
@@ -110,6 +111,45 @@ void main() {
         {'path': 'hooks', 'detail': 'Not assessed.'},
       ]);
       expect(json['diagnostics'], hasLength(1));
+    });
+
+    test('serializes agents and the generic user-facing target spelling', () {
+      final report = PluginPackageReport(
+        root: '/pkg',
+        target: PluginTarget.claude,
+        diagnostics: const [],
+        manifestName: 'demo-plugin',
+        skills: const [],
+        agents: const [
+          PluginPackageAgent(
+            name: 'reviewer',
+            path: 'agents/reviewer.md',
+            layout: 'flat',
+          ),
+        ],
+        mcpState: PluginPackageMcpState.absent,
+        mcpServerNames: const [],
+        notAssessed: const [],
+      );
+
+      final json = report.toJson();
+
+      expect(json['agents'], [
+        {'name': 'reviewer', 'path': 'agents/reviewer.md', 'layout': 'flat'},
+      ]);
+
+      final generic = PluginPackageReport(
+        root: '/pkg',
+        target: PluginTarget.portable,
+        diagnostics: const [],
+        manifestName: 'demo-plugin',
+        skills: const [],
+        mcpState: PluginPackageMcpState.absent,
+        mcpServerNames: const [],
+        notAssessed: const [],
+      ).toJson();
+      expect(generic['target'], 'generic');
+      expect(generic['agents'], isEmpty);
     });
   });
 }

@@ -70,7 +70,6 @@ void main() {
       expect(descriptor.harnessExclusiveFields, <String>{
         'userConfig',
         'commands',
-        'agents',
         'hooks',
         'defaultEnabled',
         'engines',
@@ -78,7 +77,6 @@ void main() {
       });
       expect(descriptor.harnessExclusiveDirectories, <String>{
         'commands',
-        'agents',
         'hooks',
       });
     });
@@ -98,11 +96,13 @@ void main() {
         r'$schema',
         'name',
         'displayName',
+        'display_name',
         'description',
         'version',
         'disabled',
         'logo',
         'suggestedPrompts',
+        'suggested_prompts',
         'skills',
         'author',
         'homepage',
@@ -110,13 +110,16 @@ void main() {
         'license',
         'keywords',
         'extensions',
+        'source',
+        'sourcePath',
+        'source_path',
       });
       expect(descriptor.mcpFields, <String>{'mcpServers'});
       expect(descriptor.harnessExclusiveFields, <String>{
-        'displayName',
-        'logo',
-        'suggestedPrompts',
         'disabled',
+        'source',
+        'sourcePath',
+        'source_path',
       });
       expect(descriptor.harnessExclusiveDirectories, <String>{
         'rules',
@@ -191,15 +194,11 @@ void main() {
       }
     });
 
-    test('antigravity enforces the documented 1-64 character bound', () {
-      expect(antigravity.nameError('x' * 64), isNull);
-      expect(antigravity.nameError('x' * 65), isNotNull);
-    });
-
-    test('claude publishes no length bound', () {
-      // The manifest reference constrains characters only; no length limit
-      // is documented, so only the kebab-case grammar applies.
+    test('claude and antigravity publish no length bound', () {
+      // Both harness manifest references constrain characters only; no length
+      // limit is documented in the current official evidence used here.
       expect(claude.nameError('x' * 65), isNull);
+      expect(antigravity.nameError('x' * 65), isNull);
     });
   });
 }

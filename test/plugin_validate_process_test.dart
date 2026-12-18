@@ -65,7 +65,7 @@ Future<void> main() async {
         expect(success.exitCode, 0, reason: success.stderr);
         expect(success.stderr, isEmpty);
         expect(success.stdout, contains('plugin validate: valid'));
-        expect(success.stdout, contains('portable'));
+        expect(success.stdout, contains('generic'));
 
         // Corrupt the same package while keeping the detectable $schema:
         // the report travels on stderr only.
@@ -101,7 +101,7 @@ Future<void> main() async {
       expect(envelope['schemaVersion'], 1);
       expect(envelope['command'], 'plugin validate');
       expect(envelope['outcome'], 'valid');
-      expect((envelope['data']! as Map)['target'], 'portable');
+      expect((envelope['data']! as Map)['target'], 'generic');
     });
   });
 }
