@@ -11,8 +11,11 @@ import 'noctua_form_session_adapter.dart';
 
 /// Which part of one generated resource surface a step represents.
 enum PluginResourceAuthoringStepPart {
-  /// A complete Skill or Agent field set.
-  resource,
+  /// The Skill/Agent inputs before the external-editor handoff.
+  beforeBody,
+
+  /// The Skill inputs after the external-editor handoff.
+  afterBody,
 
   /// The MCP transport selection boundary.
   transport,
@@ -108,10 +111,11 @@ final class PluginResourceAuthoringForm {
     for (final resource in setup.resourcesInAuthoringOrder) {
       switch (resource.type) {
         case PluginCreationResourceType.skill:
-          steps.add(_skillStep(resource.name));
+          steps.add(_skillPreludeStep(resource.name));
+          steps.add(_skillCompletionStep(resource.name));
         case PluginCreationResourceType.agent:
           if (pluginCreationTargetSupportsAgents(setup.target)) {
-            steps.add(_agentStep(resource.name));
+            steps.add(_agentPreludeStep(resource.name));
           }
         case PluginCreationResourceType.mcpServer:
           steps.add(_mcpTransportStep(resource.name));
@@ -121,7 +125,7 @@ final class PluginResourceAuthoringForm {
     return List<PluginResourceAuthoringFormStep>.unmodifiable(steps);
   }
 
-  PluginResourceAuthoringFormStep _skillStep(String name) {
+  PluginResourceAuthoringFormStep _skillPreludeStep(String name) {
     PaginatedForm build(
       List<Object?> priorValues,
       SubmissionSuccessHandler<Map<String, Object?>> onSuccess, {
@@ -130,17 +134,98 @@ final class PluginResourceAuthoringForm {
       return PaginatedForm(
         controller: controller,
         onSuccess: onSuccess,
-        validate: (submission) => _validateSkill(name, submission),
-        feedbackValidator: (submission) => _validateSkill(name, submission),
-        submitLabel: 'Continue',
+        validate: (submission) => _validateSkillPrelude(name, submission),
+        feedbackValidator: (submission) =>
+            _validateSkillPrelude(name, submission),
+        submitLabel: 'Continue to editor',
         fieldSets: <FieldSet>[
           FieldSet(
-            name: 'Skill $name',
+            name: 'Skill $name before instruction body',
             children: <Component>[
               FormNote('Skill name: $name'),
               TextInput(label: pluginSkillDescriptionLabel(name)),
               const FormNote(
-                'External editor required; opened at this resource boundary.',
+                'External editor required; it opens next at this resource boundary.',
+                label: 'Instruction body',
+              ),
+            ],
+          ),
+        ],
+      );
+    }
+
+    Object? interpret(
+      Map<String, Object?> submission, {
+      McpTransport? transport,
+    }) {
+      final resolution = service.resolveSkillPrelude(
+        _resource(PluginCreationResourceType.skill, name),
+        _stringValue(submission, pluginSkillDescriptionLabel(name)),
+      );
+      return _requireAccepted<PluginSkillAuthoringPrelude>(
+        resolution,
+        'Skill $name before instruction body',
+      );
+    }
+
+    return PluginResourceAuthoringFormStep._(
+      type: PluginCreationResourceType.skill,
+      resourceName: name,
+      part: PluginResourceAuthoringStepPart.beforeBody,
+      buildForm: (prior, onSuccess) => build(prior, onSuccess),
+      interpret: (submission) => interpret(submission),
+      interpretWithTransport: interpret,
+      buildFormWithController: build,
+    );
+  }
+
+  PluginResourceAuthoringFormStep _skillCompletionStep(String name) {
+    PluginSkillAuthoringPrelude preludeFrom(List<Object?> priorValues) {
+      for (final value in priorValues.reversed) {
+        if (value is PluginSkillAuthoringPrelude &&
+            value.resourceName == name) {
+          return value;
+        }
+      }
+      throw StateError(
+        'Skill $name after instruction body requires its pre-body answers.',
+      );
+    }
+
+    PaginatedForm build(
+      List<Object?> priorValues,
+      SubmissionSuccessHandler<Map<String, Object?>> onSuccess, {
+      FormController? controller,
+    }) {
+      final prelude = preludeFrom(priorValues);
+      Map<String, Object?> withPrelude(Map<String, Object?> submission) {
+        return <String, Object?>{
+          ...submission,
+          pluginSkillDescriptionLabel(name): prelude.description,
+        };
+      }
+
+      FutureOr<String?> forwardWithPrelude(Map<String, Object?> submission) {
+        // The fixed description is correlated into the success map rather
+        // than rendered as hidden editable input, matching the transport
+        // boundary pattern while every editable answer remains user-owned.
+        return onSuccess(withPrelude(submission));
+      }
+
+      return PaginatedForm(
+        controller: controller,
+        onSuccess: forwardWithPrelude,
+        validate: (submission) => _validateSkill(name, withPrelude(submission)),
+        feedbackValidator: (submission) =>
+            _validateSkill(name, withPrelude(submission)),
+        submitLabel: 'Continue',
+        fieldSets: <FieldSet>[
+          FieldSet(
+            name: 'Skill $name after instruction body',
+            children: <Component>[
+              FormNote('Skill name: $name'),
+              const FormNote(
+                'Instruction body collected through the external editor.',
                 label: 'Instruction body',
               ),
               MultiFilePickerField(
@@ -176,7 +261,7 @@ final class PluginResourceAuthoringForm {
     return PluginResourceAuthoringFormStep._(
       type: PluginCreationResourceType.skill,
       resourceName: name,
-      part: PluginResourceAuthoringStepPart.resource,
+      part: PluginResourceAuthoringStepPart.afterBody,
       buildForm: (prior, onSuccess) => build(prior, onSuccess),
       interpret: (submission) => interpret(submission),
       interpretWithTransport: interpret,
@@ -184,7 +269,7 @@ final class PluginResourceAuthoringForm {
     );
   }
 
-  PluginResourceAuthoringFormStep _agentStep(String name) {
+  PluginResourceAuthoringFormStep _agentPreludeStep(String name) {
     PaginatedForm build(
       List<Object?> priorValues,
       SubmissionSuccessHandler<Map<String, Object?>> onSuccess, {
@@ -193,9 +278,10 @@ final class PluginResourceAuthoringForm {
       return PaginatedForm(
         controller: controller,
         onSuccess: onSuccess,
-        validate: (submission) => _validateAgent(name, submission),
-        feedbackValidator: (submission) => _validateAgent(name, submission),
-        submitLabel: 'Continue',
+        validate: (submission) => _validateAgentPrelude(name, submission),
+        feedbackValidator: (submission) =>
+            _validateAgentPrelude(name, submission),
+        submitLabel: 'Continue to editor',
         fieldSets: <FieldSet>[
           FieldSet(
             name: 'Agent $name',
@@ -217,7 +303,7 @@ final class PluginResourceAuthoringForm {
       Map<String, Object?> submission, {
       McpTransport? transport,
     }) {
-      final resolution = service.resolveAgent(
+      final resolution = service.resolveAgentPrelude(
         _resource(PluginCreationResourceType.agent, name),
         setup.target,
         PluginAgentAuthoringAnswers(
@@ -228,13 +314,16 @@ final class PluginResourceAuthoringForm {
           tools: _stringValue(submission, pluginAgentToolsLabel(name)),
         ),
       );
-      return _requireAccepted<PluginAuthoredAgent>(resolution, 'Agent $name');
+      return _requireAccepted<PluginAgentAuthoringPrelude>(
+        resolution,
+        'Agent $name before instruction body',
+      );
     }
 
     return PluginResourceAuthoringFormStep._(
       type: PluginCreationResourceType.agent,
       resourceName: name,
-      part: PluginResourceAuthoringStepPart.resource,
+      part: PluginResourceAuthoringStepPart.beforeBody,
       buildForm: (prior, onSuccess) => build(prior, onSuccess),
       interpret: (submission) => interpret(submission),
       interpretWithTransport: interpret,
@@ -394,24 +483,24 @@ final class PluginResourceAuthoringForm {
     );
   }
 
-  ValidationResult _validateSkill(
+  ValidationResult _validateSkillPrelude(
     String name,
     Map<String, Object?> submission,
   ) {
     return _validationResult(
-      service.resolveSkill(
+      service.resolveSkillPrelude(
         _resource(PluginCreationResourceType.skill, name),
-        _skillAnswers(name, submission),
+        _stringValue(submission, pluginSkillDescriptionLabel(name)),
       ),
     );
   }
 
-  ValidationResult _validateAgent(
+  ValidationResult _validateAgentPrelude(
     String name,
     Map<String, Object?> submission,
   ) {
     return _validationResult(
-      service.resolveAgent(
+      service.resolveAgentPrelude(
         _resource(PluginCreationResourceType.agent, name),
         setup.target,
         PluginAgentAuthoringAnswers(
@@ -421,6 +510,18 @@ final class PluginResourceAuthoringForm {
           ),
           tools: _stringValue(submission, pluginAgentToolsLabel(name)),
         ),
+      ),
+    );
+  }
+
+  ValidationResult _validateSkill(
+    String name,
+    Map<String, Object?> submission,
+  ) {
+    return _validationResult(
+      service.resolveSkill(
+        _resource(PluginCreationResourceType.skill, name),
+        _skillAnswers(name, submission),
       ),
     );
   }

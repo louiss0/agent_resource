@@ -127,7 +127,7 @@ final class const PluginPackageEmitter() {
       );
     }
     String requireStrictUrl(String value, String field) {
-      final error = strictPluginHttpsUrlError(value);
+      final error = strictPluginUrlError(value);
       if (error != null) {
         throw _invalid('The presentation field "$field" is invalid: $error');
       }

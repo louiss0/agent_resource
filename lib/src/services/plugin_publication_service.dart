@@ -73,6 +73,30 @@ final class PluginPublicationRequest {
     this.validateStaged,
   });
 
+  /// Builds a request whose observations exactly describe every planned byte.
+  ///
+  /// Interactive and placeholder publication share this derivation so neither
+  /// lane can drift into verifying a different file set or digest encoding.
+  factory PluginPublicationRequest.forPackage({
+    required String destination,
+    required PluginEmittedPackage package,
+    Future<void> Function(String stagedRoot)? validateStaged,
+  }) {
+    return PluginPublicationRequest(
+      destination: destination,
+      package: package,
+      expected: <PluginScaffoldFileObservation>[
+        for (final file in package.files)
+          PluginScaffoldFileObservation(
+            path: file.path,
+            byteLength: file.bytes.length,
+            sha256: sha256.convert(file.bytes).toString(),
+          ),
+      ],
+      validateStaged: validateStaged,
+    );
+  }
+
   /// The absolute, normalized destination directory for the package.
   final String destination;
 
@@ -87,6 +111,16 @@ final class PluginPublicationRequest {
   /// bytes are verified and before the destination is re-checked and moved.
   /// It may throw to refuse publication; the staging tree is then removed.
   final Future<void> Function(String stagedRoot)? validateStaged;
+}
+
+/// The recovery-required message shared by every publication lane.
+///
+/// Uncertain placement is never a success. The exact detail and surviving
+/// staging evidence are operational diagnostics, not package content.
+String pluginPublicationUncertainMessage(PluginPublicationResult result) {
+  return 'The publication outcome is uncertain and requires reviewed '
+      'recovery: ${result.detail ?? 'the placement could not be verified'}'
+      '${result.stagedPath != null ? ' Staging evidence remains at ${result.stagedPath}.' : ''}';
 }
 
 /// Publishes one reviewed plugin package through a verified no-replace

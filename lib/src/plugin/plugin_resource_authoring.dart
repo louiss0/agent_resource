@@ -136,6 +136,46 @@ final class PluginAgentAuthoringAnswers {
   final String tools;
 }
 
+/// The validated Skill answers captured before the external-editor handoff.
+///
+/// Splitting at this boundary lets the editor open after the required
+/// description but before supporting-file and invocation questions while the
+/// logical wireframe remains one resource field-set sequence.
+final class PluginSkillAuthoringPrelude {
+  const PluginSkillAuthoringPrelude({
+    required this.resourceName,
+    required this.description,
+  });
+
+  /// The fixed resource name this partial value belongs to.
+  final String resourceName;
+
+  /// The normalized nonblank description.
+  final String description;
+}
+
+/// The validated Agent answers captured before the external-editor handoff.
+///
+/// Agents have no post-editor input surface: description and tools precede
+/// the handoff, and the exact collected body completes the resource.
+final class PluginAgentAuthoringPrelude {
+  const PluginAgentAuthoringPrelude({
+    required this.resourceName,
+    required this.description,
+    this.tools = '',
+  });
+
+  /// The fixed resource name this partial value belongs to.
+  final String resourceName;
+
+  /// The normalized nonblank description.
+  final String description;
+
+  /// The raw newline-delimited tools answer. Entries are validated here but
+  /// preserved in raw form so final conversion remains single-owner parsing.
+  final String tools;
+}
+
 /// UI-independent answers of generated MCP transport and detail field sets.
 ///
 /// Null means the field was not part of the active conditional surface. Blank
@@ -252,30 +292,55 @@ final class PluginResourceAuthoring {
   /// Maximum exact bytes admitted for one edited instruction body.
   final int maxInstructionBodyBytes;
 
+  /// Validates the Skill inputs that precede the editor handoff.
+  PluginResourceAuthoringResolution<PluginSkillAuthoringPrelude>
+  resolveSkillPrelude(PluginCreationResourceName resource, String description) {
+    final issues = _skillDescriptionIssues(resource.name, description);
+    if (issues.isNotEmpty) {
+      return PluginResourceAuthoringRejected<PluginSkillAuthoringPrelude>(
+        issues,
+      );
+    }
+    return PluginResourceAuthoringAccepted<PluginSkillAuthoringPrelude>(
+      PluginSkillAuthoringPrelude(
+        resourceName: resource.name,
+        description: description.trim(),
+      ),
+    );
+  }
+
+  /// Validates the Agent inputs that precede the editor handoff.
+  PluginResourceAuthoringResolution<PluginAgentAuthoringPrelude>
+  resolveAgentPrelude(
+    PluginCreationResourceName resource,
+    PluginTarget target,
+    PluginAgentAuthoringAnswers answers,
+  ) {
+    final issues = _agentPreludeIssues(resource, target, answers);
+    if (issues.isNotEmpty) {
+      return PluginResourceAuthoringRejected<PluginAgentAuthoringPrelude>(
+        issues,
+      );
+    }
+    return PluginResourceAuthoringAccepted<PluginAgentAuthoringPrelude>(
+      PluginAgentAuthoringPrelude(
+        resourceName: resource.name,
+        description: answers.description.trim(),
+        tools: answers.tools,
+      ),
+    );
+  }
+
   /// Validates and converts one fresh Skill field-set submission.
   PluginResourceAuthoringResolution<PluginAuthoredSkill> resolveSkill(
     PluginCreationResourceName resource,
     PluginSkillAuthoringAnswers answers,
   ) {
-    final issues = <PluginResourceValidationIssue>[];
+    final issues = _skillDescriptionIssues(
+      resource.name,
+      answers.description,
+    ).toList();
     final description = answers.description.trim();
-    if (description.isEmpty) {
-      issues.add(
-        PluginResourceValidationIssue(
-          label: pluginSkillDescriptionLabel(resource.name),
-          code: 'required-description',
-          message: 'Describe the Skill.',
-        ),
-      );
-    } else if (description.runes.length > defaultPluginSkillDescriptionRunes) {
-      issues.add(
-        PluginResourceValidationIssue(
-          label: pluginSkillDescriptionLabel(resource.name),
-          code: 'description-too-long',
-          message: 'The Skill description must contain at most 1024 Unicode scalar values.',
-        ),
-      );
-    }
 
     final bodyError = _bodyError(
       PluginCreationResourceType.skill,
@@ -320,37 +385,10 @@ final class PluginResourceAuthoring {
     PluginTarget target,
     PluginAgentAuthoringAnswers answers,
   ) {
-    final issues = <PluginResourceValidationIssue>[];
-    if (!pluginCreationTargetSupportsAgents(target)) {
-      issues.add(
-        PluginResourceValidationIssue(
-          label: pluginAgentDescriptionLabel(resource.name),
-          code: 'unsupported-agent',
-          message: 'The generic target does not support Agent resources.',
-        ),
-      );
-    }
+    final issues = _agentPreludeIssues(resource, target, answers);
     final description = answers.description.trim();
-    if (description.isEmpty) {
-      issues.add(
-        PluginResourceValidationIssue(
-          label: pluginAgentDescriptionLabel(resource.name),
-          code: 'required-description',
-          message: 'Describe the Agent.',
-        ),
-      );
-    }
     final parsedTools = parseNewlineList(answers.tools);
-    if (parsedTools.hasDuplicates) {
-      issues.add(
-        PluginResourceValidationIssue(
-          label: pluginAgentToolsLabel(resource.name),
-          code: 'duplicate-tool',
-          message:
-              'The tool "${parsedTools.duplicates.first}" is declared twice.',
-        ),
-      );
-    }
+
     final bodyError = _bodyError(
       PluginCreationResourceType.agent,
       resource.name,
@@ -375,6 +413,70 @@ final class PluginResourceAuthoring {
         tools: parsedTools.entries.isEmpty ? null : parsedTools.entries,
       ),
     );
+  }
+
+  List<PluginResourceValidationIssue> _skillDescriptionIssues(
+    String resourceName,
+    String rawDescription,
+  ) {
+    final description = rawDescription.trim();
+    if (description.isEmpty) {
+      return <PluginResourceValidationIssue>[
+        PluginResourceValidationIssue(
+          label: pluginSkillDescriptionLabel(resourceName),
+          code: 'required-description',
+          message: 'Describe the Skill.',
+        ),
+      ];
+    }
+    if (description.runes.length > defaultPluginSkillDescriptionRunes) {
+      return <PluginResourceValidationIssue>[
+        PluginResourceValidationIssue(
+          label: pluginSkillDescriptionLabel(resourceName),
+          code: 'description-too-long',
+          message: 'The Skill description must contain at most 1024 Unicode scalar values.',
+        ),
+      ];
+    }
+    return const <PluginResourceValidationIssue>[];
+  }
+
+  List<PluginResourceValidationIssue> _agentPreludeIssues(
+    PluginCreationResourceName resource,
+    PluginTarget target,
+    PluginAgentAuthoringAnswers answers,
+  ) {
+    final issues = <PluginResourceValidationIssue>[];
+    if (!pluginCreationTargetSupportsAgents(target)) {
+      issues.add(
+        PluginResourceValidationIssue(
+          label: pluginAgentDescriptionLabel(resource.name),
+          code: 'unsupported-agent',
+          message: 'The generic target does not support Agent resources.',
+        ),
+      );
+    }
+    if (answers.description.trim().isEmpty) {
+      issues.add(
+        PluginResourceValidationIssue(
+          label: pluginAgentDescriptionLabel(resource.name),
+          code: 'required-description',
+          message: 'Describe the Agent.',
+        ),
+      );
+    }
+    final parsedTools = parseNewlineList(answers.tools);
+    if (parsedTools.hasDuplicates) {
+      issues.add(
+        PluginResourceValidationIssue(
+          label: pluginAgentToolsLabel(resource.name),
+          code: 'duplicate-tool',
+          message:
+              'The tool "${parsedTools.duplicates.first}" is declared twice.',
+        ),
+      );
+    }
+    return issues;
   }
 
   /// Validates one MCP transport selection before a transport-specific form

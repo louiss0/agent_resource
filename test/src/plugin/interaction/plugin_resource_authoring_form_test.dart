@@ -77,10 +77,12 @@ void main() {
           (step) => '${step.type.name}:${step.resourceName}:${step.part.name}',
         ),
         <String>[
-          'skill:flag-skill:resource',
-          'skill:extra-skill:resource',
-          'agent:flag-agent:resource',
-          'agent:extra-agent:resource',
+          'skill:flag-skill:beforeBody',
+          'skill:flag-skill:afterBody',
+          'skill:extra-skill:beforeBody',
+          'skill:extra-skill:afterBody',
+          'agent:flag-agent:beforeBody',
+          'agent:extra-agent:beforeBody',
           'mcpServer:flag-mcp:transport',
           'mcpServer:flag-mcp:details',
           'mcpServer:extra-mcp:transport',
@@ -107,17 +109,26 @@ void main() {
   });
 
   group('skill field set', () {
-    test('uses fixed text for the committed name, required order, file pickers, editor marker, and checkbox last default false', () {
+    test('prelude uses fixed text, required description, then the editor handoff marker', () {
       final step = formsFor(setupFor(PluginTarget.claude)).buildSteps().first;
       final form = step.buildForm(const <Object?>[], (_) => null);
 
       expect(form, isA<PaginatedForm>());
-      expect(form.fieldSets.single.name, 'Skill flag-skill');
+      expect(
+        form.fieldSets.single.name,
+        'Skill flag-skill before instruction body',
+      );
       final children = form.fieldSets.single.children;
       expect(children.whereType<TextInput>(), hasLength(1));
       expect(
         children.whereType<TextInput>().single.label,
         pluginSkillDescriptionLabel('flag-skill'),
+      );
+      expect(children.last, isA<FormNote>());
+      expect(
+        (children.last as FormNote).text,
+        contains('External editor required'),
+        reason: 'the editor opens immediately after the description boundary',
       );
       expect(
         children.whereType<FormNote>().any(
@@ -126,13 +137,26 @@ void main() {
         isTrue,
         reason: 'the committed name is fixed text, not an editable input',
       );
-      expect(
-        children.whereType<FormNote>().any(
-          (note) => note.text.contains('External editor required'),
+      expect(children.whereType<MultiFilePickerField>(), isEmpty);
+      expect(children.whereType<CheckboxField>(), isEmpty);
+    });
+
+    test('completion resumes after the editor with file pickers and checkbox last default false', () {
+      final steps = formsFor(setupFor(PluginTarget.claude)).buildSteps();
+      final step = steps[1];
+      final form = step.buildForm(<Object?>[
+        const PluginSkillAuthoringPrelude(
+          resourceName: 'flag-skill',
+          description: 'Review code',
         ),
-        isTrue,
-        reason: 'the editor handoff is a narrow boundary marker only',
+      ], (_) => null);
+
+      expect(
+        form.fieldSets.single.name,
+        'Skill flag-skill after instruction body',
       );
+      final children = form.fieldSets.single.children;
+      expect(children.whereType<TextInput>(), isEmpty);
       final pickers = children.whereType<MultiFilePickerField>().toList();
       expect(pickers.map((picker) => picker.label), <String>[
         pluginSkillScriptsLabel('flag-skill'),
@@ -154,11 +178,15 @@ void main() {
     });
 
     test('maps invalid domain answers to label-targeted ValidationIssues', () {
-      final step = formsFor(setupFor(PluginTarget.claude)).buildSteps().first;
-      final form = step.buildForm(const <Object?>[], (_) => null);
+      final step = formsFor(setupFor(PluginTarget.claude)).buildSteps()[1];
+      final form = step.buildForm(<Object?>[
+        const PluginSkillAuthoringPrelude(
+          resourceName: 'flag-skill',
+          description: '',
+        ),
+      ], (_) => null);
 
       final result = form.validate!(<String, Object?>{
-        pluginSkillDescriptionLabel('flag-skill'): ' ',
         pluginSkillScriptsLabel('flag-skill'): const <FilePathValue>[],
         pluginSkillReferencesLabel('flag-skill'): const <FilePathValue>[],
         pluginSkillAssetsLabel('flag-skill'): const <FilePathValue>[],
@@ -174,10 +202,16 @@ void main() {
 
     test('extracts FilePathValue selections and interprets an emitter-compatible PluginAuthoredSkill', () {
       fileSystem.file('/workspace/run.sh').writeAsStringSync('echo hi');
-      final step = formsFor(setupFor(PluginTarget.claude)).buildSteps().first;
+      final step = formsFor(setupFor(PluginTarget.claude)).buildSteps()[1];
+      step.buildForm(<Object?>[
+        const PluginSkillAuthoringPrelude(
+          resourceName: 'flag-skill',
+          description: 'Review code',
+        ),
+      ], (_) => null);
 
       final value = step.interpret(<String, Object?>{
-        pluginSkillDescriptionLabel('flag-skill'): ' Review code ',
+        pluginSkillDescriptionLabel('flag-skill'): 'Review code',
         pluginSkillScriptsLabel('flag-skill'): const <FilePathValue>[
           FilePathValue(
             '/workspace/run.sh',
@@ -198,7 +232,7 @@ void main() {
 
   group('agent field set', () {
     test('orders fixed name, required description, newline tools, then the editor handoff marker', () {
-      final step = formsFor(setupFor(PluginTarget.claude)).buildSteps()[2];
+      final step = formsFor(setupFor(PluginTarget.claude)).buildSteps()[4];
       final form = step.buildForm(const <Object?>[], (_) => null);
       final children = form.fieldSets.single.children;
 
@@ -227,7 +261,7 @@ void main() {
 
   group('MCP field sets', () {
     test('transport comes first with deterministic stdio then streamable HTTP choices', () {
-      final step = formsFor(setupFor(PluginTarget.claude)).buildSteps()[4];
+      final step = formsFor(setupFor(PluginTarget.claude)).buildSteps()[6];
       final form = step.buildForm(const <Object?>[], (_) => null);
       final select = form.fieldSets.single.children
           .whereType<Select<McpTransport>>()
@@ -247,7 +281,7 @@ void main() {
 
     test('constructs only stdio fields after stdio and only HTTP fields after HTTP', () {
       final steps = formsFor(setupFor(PluginTarget.claude)).buildSteps();
-      final details = steps[5];
+      final details = steps[7];
 
       final stdio = details.buildForm(<Object?>[
         McpTransport.stdio,
@@ -370,7 +404,7 @@ void main() {
         size: const Size(100, 40),
         (tester) async {
           final controller = FormController();
-          final step = formsFor(setupFor(PluginTarget.claude)).buildSteps()[2];
+          final step = formsFor(setupFor(PluginTarget.claude)).buildSteps()[4];
           await tester.pumpComponent(
             step.buildFormWithController(
               const <Object?>[],

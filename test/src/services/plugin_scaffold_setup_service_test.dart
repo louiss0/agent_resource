@@ -123,28 +123,41 @@ void main() {
       );
     });
 
-    test(
-      'blank parent falls back to the nearest pubspec ancestor rather than cwd',
-      () {
-        fileSystem
-            .directory('/workspace/repo/authoring/nested')
-            .createSync(recursive: true);
-        fileSystem.file('/workspace/repo/pubspec.yaml').writeAsStringSync('');
-        fileSystem.currentDirectory = fileSystem.directory(
-          '/workspace/repo/authoring/nested',
-        );
-        final nestedService = PluginScaffoldSetupService(
-          fileSystem: fileSystem,
-        );
+    test('blank parent means the current-directory default even inside a repository', () {
+      fileSystem
+          .directory('/workspace/repo/authoring/nested')
+          .createSync(recursive: true);
+      fileSystem.file('/workspace/repo/pubspec.yaml').writeAsStringSync('');
+      fileSystem.currentDirectory = fileSystem.directory(
+        '/workspace/repo/authoring/nested',
+      );
+      final nestedService = PluginScaffoldSetupService(fileSystem: fileSystem);
 
-        final resolution = nestedService.resolve(seed(), answers(parent: '  '));
+      final resolution = nestedService.resolve(seed(), answers(parent: '  '));
 
+      expect(
+        (resolution as PluginScaffoldSetupAccepted).setup.parent,
+        '/workspace/repo/authoring/nested',
+      );
+    });
+
+    test('omitted or blank non-interactive parent means the current-directory default inside a repository', () {
+      fileSystem
+          .directory('/workspace/repo/authoring/nested')
+          .createSync(recursive: true);
+      fileSystem.file('/workspace/repo/pubspec.yaml').writeAsStringSync('');
+      fileSystem.currentDirectory = fileSystem.directory(
+        '/workspace/repo/authoring/nested',
+      );
+      final nestedService = PluginScaffoldSetupService(fileSystem: fileSystem);
+
+      for (final parent in <String?>[null, '  ']) {
         expect(
-          (resolution as PluginScaffoldSetupAccepted).setup.parent,
-          '/workspace/repo',
+          nestedService.resolveNonInteractiveDestination(parent, 'demo-plugin'),
+          '/workspace/repo/authoring/nested/demo-plugin',
         );
-      },
-    );
+      }
+    });
 
     test('nonblank relative parent still resolves from the current cwd', () {
       fileSystem

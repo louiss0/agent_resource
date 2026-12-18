@@ -18,6 +18,7 @@ import 'package:agent_resource/src/skill_validation.dart';
 import 'package:crypto/crypto.dart';
 import 'package:file/memory.dart';
 import 'package:mamba/mamba.dart';
+import 'package:noctua/noctua.dart';
 import 'package:test/test.dart';
 
 import '../../../support/memory_no_replace_move.dart';
@@ -82,55 +83,68 @@ void main() {
     );
   }
 
-  Object? authoredResource(
+  Future<PluginInteractiveResourceResult> authoredResource(
     PluginCreationResourceName resource,
-    List<PluginInstructionBodyHandoff> handoffs,
-  ) {
+    PluginInteractiveBodyCollector collectBody,
+  ) async {
+    Future<(PluginBodyCollected, List<int>)> collect() async {
+      final outcome = await collectBody();
+      if (outcome is PluginBodyDiscarded) {
+        throw StateError('unexpected discard in the default test runner');
+      }
+      final collected = outcome as PluginBodyCollected;
+      return (collected, utf8.encode(collected.text));
+    }
+
     switch (resource.type) {
       case PluginCreationResourceType.skill:
-        final handoff = handoffs.singleWhere(
-          (value) => value.name == resource.name,
-        );
-        return PluginAuthoredSkill(
-          name: resource.name,
-          description: 'Alpha skill description',
-          bodyBytes: handoff.bodyBytes,
-          scriptFiles: const <PluginSkillFile>[
-            PluginSkillFile(basename: 'run.sh', bytes: <int>[1, 2, 3]),
-          ],
-          referenceFiles: const <PluginSkillFile>[
-            PluginSkillFile(basename: 'notes.txt', bytes: <int>[4, 5]),
-          ],
-          assetFiles: const <PluginSkillFile>[
-            PluginSkillFile(basename: 'pixel.png', bytes: <int>[6, 7, 8]),
-          ],
+        final (collected, bodyBytes) = await collect();
+        return PluginInteractiveSkillResult(
+          body: collected,
+          resource: PluginAuthoredSkill(
+            name: resource.name,
+            description: 'Alpha skill description',
+            bodyBytes: bodyBytes,
+            scriptFiles: const <PluginSkillFile>[
+              PluginSkillFile(basename: 'run.sh', bytes: <int>[1, 2, 3]),
+            ],
+            referenceFiles: const <PluginSkillFile>[
+              PluginSkillFile(basename: 'notes.txt', bytes: <int>[4, 5]),
+            ],
+            assetFiles: const <PluginSkillFile>[
+              PluginSkillFile(basename: 'pixel.png', bytes: <int>[6, 7, 8]),
+            ],
+          ),
         );
       case PluginCreationResourceType.agent:
-        final handoff = handoffs.singleWhere(
-          (value) => value.name == resource.name,
-        );
-        return PluginAuthoredAgent(
-          name: resource.name,
-          description: 'Reviewer agent description',
-          bodyBytes: handoff.bodyBytes,
-          tools: const <String>['Read', 'Grep'],
+        final (collected, bodyBytes) = await collect();
+        return PluginInteractiveAgentResult(
+          body: collected,
+          resource: PluginAuthoredAgent(
+            name: resource.name,
+            description: 'Reviewer agent description',
+            bodyBytes: bodyBytes,
+            tools: const <String>['Read', 'Grep'],
+          ),
         );
       case PluginCreationResourceType.mcpServer:
-        if (resource.name == 'remote') {
-          return PluginMcpServer(
-            name: resource.name,
-            transport: McpTransport.http,
-            url: 'https://example.test/mcp',
-            headers: const <String, String>{'X-Test': secretHeaderValue},
-          );
-        }
-        return PluginMcpServer(
-          name: resource.name,
-          transport: McpTransport.stdio,
-          command: 'backend-server',
-          args: const <String>['--serve'],
-          env: const <String, String>{'CONFIG_VALUE': secretEnvironmentValue},
-        );
+        final server = resource.name == 'remote'
+            ? PluginMcpServer(
+                name: resource.name,
+                transport: McpTransport.http,
+                url: 'https://example.test/mcp',
+                headers: const <String, String>{'X-Test': secretHeaderValue},
+              )
+            : PluginMcpServer(
+                name: resource.name,
+                transport: McpTransport.stdio,
+                command: 'backend-server',
+                args: const <String>['--serve'],
+                env: const <String, String>{
+                  'CONFIG_VALUE': secretEnvironmentValue,
+                },
+              );
+        return PluginInteractiveMcpResult(server);
     }
   }
 
@@ -143,6 +157,8 @@ void main() {
     PluginInteractiveBodyRunner? bodyRunner,
     PluginInteractiveDraftCleanupRunner? draftCleanupRunner,
     PluginInteractivePackageValidation? validatePackage,
+    NoctuaFormSessionAdapter? forms,
+    bool useDefaultResourceRunner = false,
   }) {
     final setup = setupFor(
       target,
@@ -154,6 +170,7 @@ void main() {
       fileSystem: fs,
       publication: publication,
       lifecycleOptions: lifecycleOptions,
+      forms: forms,
       setupRunner:
           setupRunner ??
           (seed) async {
@@ -183,14 +200,25 @@ void main() {
             );
             return outcome;
           },
-      resourceRunner:
-          resourceRunner ??
-          (setup, resource, handoffs) async {
-            events.add('resource:${resource.type.name}:${resource.name}');
-            return FormSessionResult.completed(
-              authoredResource(resource, handoffs),
-            );
-          },
+      resourceRunner: useDefaultResourceRunner
+          ? null
+          : resourceRunner ??
+                (setup, resource, collectBody) async {
+                  final instructionBearing =
+                      resource.type != PluginCreationResourceType.mcpServer;
+                  events.add(
+                    instructionBearing
+                        ? 'resource-pre:${resource.type.name}:${resource.name}'
+                        : 'resource:${resource.type.name}:${resource.name}',
+                  );
+                  final result = await authoredResource(resource, collectBody);
+                  if (instructionBearing) {
+                    events.add(
+                      'resource-post:${resource.type.name}:${resource.name}',
+                    );
+                  }
+                  return FormSessionResult.completed(result);
+                },
       metadataRunner:
           metadataRunner ??
           (seed) async {
@@ -272,10 +300,12 @@ void main() {
 
       expect(events, <String>[
         'setup',
+        'resource-pre:skill:alpha',
         'body:skill:alpha',
-        'resource:skill:alpha',
+        'resource-post:skill:alpha',
+        'resource-pre:agent:reviewer',
         'body:agent:reviewer',
-        'resource:agent:reviewer',
+        'resource-post:agent:reviewer',
         'resource:mcpServer:backend',
         'resource:mcpServer:remote',
         'metadata',
@@ -294,6 +324,77 @@ void main() {
       expect(output, isNot(contains(secretEnvironmentValue)));
       expect(output, isNot(contains(secretHeaderValue)));
       expect(output, isNot(contains(skillBody)));
+    });
+
+    test('the default resource runner places each editor handoff between pre-body and post-body surfaces', () async {
+      final forms = NoctuaFormSessionAdapter(
+        hasTerminal: () => true,
+        shutdown: () {},
+        runApplication: (component) async {
+          final form =
+              (component as FormCancellationScope).child as PaginatedForm;
+          final surface = form.fieldSets.single.name;
+          events.add('form:$surface');
+          final answers = <String, Object?>{};
+          switch (surface) {
+            case 'Skill alpha before instruction body':
+              answers[pluginSkillDescriptionLabel('alpha')] =
+                  'Alpha skill description';
+            case 'Skill alpha after instruction body':
+              answers[pluginSkillScriptsLabel('alpha')] = const <String>[];
+              answers[pluginSkillReferencesLabel('alpha')] = const <String>[];
+              answers[pluginSkillAssetsLabel('alpha')] = const <String>[];
+              answers[pluginSkillModelInvocableLabel('alpha')] = false;
+            case 'Agent reviewer':
+              answers[pluginAgentDescriptionLabel('reviewer')] =
+                  'Reviewer agent description';
+              answers[pluginAgentToolsLabel('reviewer')] = 'Read';
+            case 'MCP backend transport':
+              answers[pluginMcpTransportLabel('backend')] = McpTransport.stdio;
+            case 'MCP backend stdio':
+              answers[pluginMcpCommandLabel('backend')] = 'backend-server';
+              answers[pluginMcpArgsLabel('backend')] = '--serve';
+              answers[pluginMcpEnvLabel('backend')] =
+                  'CONFIG_VALUE=$secretEnvironmentValue';
+            case 'MCP remote transport':
+              answers[pluginMcpTransportLabel('remote')] = McpTransport.http;
+            case 'MCP remote HTTP':
+              answers[pluginMcpUrlLabel('remote')] = 'https://example.test/mcp';
+              answers[pluginMcpHeadersLabel('remote')] =
+                  'X-Test=$secretHeaderValue';
+            default:
+              fail('unexpected form surface: $surface');
+          }
+          await form.onSuccess(answers);
+        },
+      );
+
+      await runWorkflow(
+        buildWorkflow(
+          target: PluginTarget.claude,
+          forms: forms,
+          useDefaultResourceRunner: true,
+        ),
+        PluginTarget.claude,
+      );
+
+      expect(events, <String>[
+        'setup',
+        'form:Skill alpha before instruction body',
+        'body:skill:alpha',
+        'form:Skill alpha after instruction body',
+        'form:Agent reviewer',
+        'body:agent:reviewer',
+        'form:MCP backend transport',
+        'form:MCP backend stdio',
+        'form:MCP remote transport',
+        'form:MCP remote HTTP',
+        'metadata',
+        'validate',
+        'review',
+        'publish',
+        'cleanup:draft-alpha,draft-reviewer',
+      ]);
     });
 
     test('the fixed review is value-conscious and contains no content or secret values', () async {
@@ -317,6 +418,7 @@ void main() {
         values[pluginReviewAssetPathsLabel],
         contains('skills/alpha/assets/pixel.png'),
       );
+      expect(values[pluginReviewMetadataSummaryLabel], <String>['description']);
       expect(values[pluginReviewValidationLabel], contains('valid'));
       expect(values[pluginReviewSupportingFileCountsLabel], <String, int>{
         'scripts': 1,
@@ -448,6 +550,46 @@ void main() {
       expect(output, contains('draft-alpha'));
       expect(output, contains('draft-reviewer'));
       expect(output, contains('cleanup exploded'));
+    });
+  });
+
+  group('fixed commitment usage errors', () {
+    test('a committed Agent rejected by interactively chosen Generic exits as usage before forms and editor handoffs', () async {
+      final genericWithCommittedAgent = PluginCreationSetup(
+        packageName: 'demo-plugin',
+        target: PluginTarget.portable,
+        parent: '/workspace',
+        destination: '/workspace/demo-plugin',
+        skillNames: const <String>['alpha'],
+        agentNames: const <String>['reviewer'],
+        mcpServerNames: const <String>[],
+        committedSkillCount: 1,
+        committedAgentCount: 1,
+      );
+
+      await expectLater(
+        runWorkflow(
+          buildWorkflow(
+            target: PluginTarget.portable,
+            setupRunner: (_) async {
+              events.add('setup');
+              return FormSessionResult.completed(genericWithCommittedAgent);
+            },
+          ),
+          PluginTarget.portable,
+        ),
+        throwsA(
+          isA<MambaException>()
+              .having((error) => error.exitCode, 'exitCode', 4)
+              .having(
+                (error) => error.message,
+                'message',
+                contains('generic target does not support Agent'),
+              ),
+        ),
+      );
+      expect(events, <String>['setup']);
+      expect(publication.calls, 0);
     });
   });
 
@@ -586,8 +728,12 @@ void main() {
         runWorkflow(
           buildWorkflow(
             target: PluginTarget.claude,
-            resourceRunner: (setup, resource, handoffs) async {
-              events.add('resource:${resource.type.name}:${resource.name}');
+            resourceRunner: (setup, resource, collectBody) async {
+              events.add('resource-pre:${resource.type.name}:${resource.name}');
+              await collectBody();
+              events.add(
+                'resource-post:${resource.type.name}:${resource.name}',
+              );
               return FormSessionResult.cancelled();
             },
           ),
@@ -605,8 +751,9 @@ void main() {
       );
       expect(events, <String>[
         'setup',
+        'resource-pre:skill:alpha',
         'body:skill:alpha',
-        'resource:skill:alpha',
+        'resource-post:skill:alpha',
       ]);
       expect(publication.calls, 0);
       expect(
@@ -783,7 +930,11 @@ void main() {
           'skills/alpha/scripts/run.sh',
         ];
         final expectations = <PluginTarget, List<String>>{
-          PluginTarget.portable: <String>['mcp.json', 'plugin.json', ...skillFiles],
+          PluginTarget.portable: <String>[
+            'mcp.json',
+            'plugin.json',
+            ...skillFiles,
+          ],
           PluginTarget.claude: <String>[
             '.claude-plugin/plugin.json',
             '.mcp.json',
@@ -812,13 +963,14 @@ void main() {
 
           final root = '/workspace/demo-plugin';
           final actual = <String>[
-            for (final entity in fs
-                .directory(root)
-                .listSync(recursive: true, followLinks: false))
+            for (final entity
+                in fs
+                    .directory(root)
+                    .listSync(recursive: true, followLinks: false))
               if (fs
-                      .typeSync(entity.path, followLinks: false)
-                      .toString()
-                      .contains('file'))
+                  .typeSync(entity.path, followLinks: false)
+                  .toString()
+                  .contains('file'))
                 entity.path.substring(root.length + 1),
           ]..sort();
           expect(actual, entry.value, reason: '${target.spelling} tree');
@@ -842,9 +994,7 @@ void main() {
               contains('notFound'),
             );
           } else {
-            final agentText = utf8.decode(
-              fs.file(agentPath).readAsBytesSync(),
-            );
+            final agentText = utf8.decode(fs.file(agentPath).readAsBytesSync());
             expect(agentText, contains('name: "reviewer"'));
             expect(agentText, contains('Exact agent body'));
           }
@@ -890,12 +1040,11 @@ void main() {
         // state, no lifecycle enrollment, and no retained protected drafts
         // after accepted publication and cleanup.
         final outside = <String>[
-          for (final entity in fs.directory('/').listSync(
-            recursive: true,
-            followLinks: false,
-          ))
-            if (!entity.path.startsWith('/workspace/demo-plugin'))
-              entity.path,
+          for (final entity
+              in fs
+                  .directory('/')
+                  .listSync(recursive: true, followLinks: false))
+            if (!entity.path.startsWith('/workspace/demo-plugin')) entity.path,
         ];
         expect(
           outside.where((path) => path.contains('stage')),
@@ -914,9 +1063,10 @@ void main() {
         );
         // The state directory itself may exist, but it must carry no
         // plugin-scaffold content beyond the cleaned drafts.
-        if (fs.typeSync('/state', followLinks: false).toString().contains(
-          'directory',
-        )) {
+        if (fs
+            .typeSync('/state', followLinks: false)
+            .toString()
+            .contains('directory')) {
           expect(
             fs.directory('/state').listSync(recursive: true),
             isEmpty,

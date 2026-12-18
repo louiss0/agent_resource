@@ -72,19 +72,39 @@ final class FormTerminalUnavailableException implements Exception {
   String toString() => message;
 }
 
+/// Resolves the process-wide keyboard events of the active Nocterm binding.
+///
+/// Nocterm exposes this stream before key routing. That is the only reliable
+/// Noctua 1.0.0 cancellation seam because fields, navigation mode, help and
+/// transient pickers may consume the bubbled Escape key. Test bindings do not
+/// expose the terminal stream, so absence simply leaves bubbling cancellation
+/// in place unless a test injects [FormCancellationScope.keyboardEvents].
+Stream<KeyboardEvent>? _defaultTerminalKeyboardEvents() {
+  try {
+    final binding = NoctermBinding.instance;
+    return binding is TerminalBinding ? binding.keyboardEvents : null;
+  } on Object {
+    return null;
+  }
+}
+
 /// Cancellation key scope placed above a Noctua form.
 ///
-/// Noctua consumes Escape for some transient field interaction and Nocterm's
-/// Ctrl+C fallback is unmediated application shutdown. This scope therefore
-/// handles only events that bubble out of the form: Escape and Ctrl+C become
-/// one idempotent domain cancellation signal, then Nocterm is shut down
-/// cleanly with terminal state restoration.
-final class FormCancellationScope extends StatelessComponent {
+/// Escape and Ctrl+C are controlled cancellation in every form state. The
+/// scope keeps the legacy bubbling handler for test backends and additionally
+/// observes Nocterm's pre-routing keyboard stream. The raw observation is
+/// deliberate: Noctua consumes Escape while dismissing navigation mode, help,
+/// suggestions and picker state, so bubble-only cancellation is opportunistic
+/// rather than a product guarantee. Cancellation remains idempotent at the
+/// adapter callback, and terminal shutdown is performed through the normal
+/// clean Nocterm path.
+final class FormCancellationScope extends StatefulComponent {
   const FormCancellationScope({
     super.key,
     required this.onCancel,
     required this.child,
     this.shutdown = shutdownApp,
+    this.keyboardEvents = _defaultTerminalKeyboardEvents,
   });
 
   /// Domain cancellation callback. Implementations must make it idempotent.
@@ -96,27 +116,79 @@ final class FormCancellationScope extends StatelessComponent {
   /// Terminal shutdown seam, injectable for tests.
   final void Function() shutdown;
 
+  /// Pre-routing keyboard events, when the active backend exposes them.
+  ///
+  /// This is a resolver rather than a fixed stream because the terminal
+  /// binding exists only once Nocterm begins mounting the application.
+  final Stream<KeyboardEvent>? Function() keyboardEvents;
+
   /// Requests cancellation through the same path as a cancellation key.
   ///
   /// This is primarily a composition/test seam; real interaction normally
-  /// arrives through [Focusable.onKeyEvent].
+  /// arrives through the raw keyboard monitor or [Focusable.onKeyEvent].
   void requestCancellation() {
     onCancel();
     shutdown();
   }
 
   bool _handleKeyEvent(KeyboardEvent event) {
-    final isCancellation =
-        event.logicalKey == LogicalKey.escape ||
-        (event.logicalKey == LogicalKey.keyC && event.isControlPressed);
-    if (!isCancellation) return false;
+    if (!isFormCancellationKey(event)) return false;
     requestCancellation();
     return true;
   }
 
   @override
+  State<FormCancellationScope> createState() => _FormCancellationScopeState();
+}
+
+/// Whether [event] is one controlled-cancellation chord.
+bool isFormCancellationKey(KeyboardEvent event) {
+  return event.logicalKey == LogicalKey.escape ||
+      (event.logicalKey == LogicalKey.keyC && event.isControlPressed);
+}
+
+final class _FormCancellationScopeState extends State<FormCancellationScope> {
+  StreamSubscription<KeyboardEvent>? _keyboardSubscription;
+
+  @override
+  void initState() {
+    super.initState();
+    _subscribe();
+  }
+
+  @override
+  void didUpdateComponent(covariant FormCancellationScope oldComponent) {
+    super.didUpdateComponent(oldComponent);
+    if (!identical(oldComponent.keyboardEvents, component.keyboardEvents)) {
+      unawaited(_keyboardSubscription?.cancel());
+      _keyboardSubscription = null;
+      _subscribe();
+    }
+  }
+
+  void _subscribe() {
+    final stream = component.keyboardEvents();
+    if (stream == null) return;
+    _keyboardSubscription = stream.listen((event) {
+      if (isFormCancellationKey(event) && mounted) {
+        component.requestCancellation();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    unawaited(_keyboardSubscription?.cancel());
+    super.dispose();
+  }
+
+  @override
   Component build(BuildContext context) {
-    return Focusable(focused: true, onKeyEvent: _handleKeyEvent, child: child);
+    return Focusable(
+      focused: true,
+      onKeyEvent: component._handleKeyEvent,
+      child: component.child,
+    );
   }
 }
 
@@ -166,16 +238,19 @@ final class NoctuaFormSessionAdapter {
     bool Function()? hasTerminal,
     Future<void> Function(Component component)? runApplication,
     void Function()? shutdown,
+    Stream<KeyboardEvent>? Function()? keyboardEvents,
   }) : _hasTerminal =
            hasTerminal ?? (() => stdin.hasTerminal && stdout.hasTerminal),
        _runApplication =
            runApplication ??
            ((component) => runApp(component, enableHotReload: false)),
-       _shutdown = shutdown ?? shutdownApp;
+       _shutdown = shutdown ?? shutdownApp,
+       _keyboardEvents = keyboardEvents ?? _defaultTerminalKeyboardEvents;
 
   final bool Function() _hasTerminal;
   final Future<void> Function(Component component) _runApplication;
   final void Function() _shutdown;
+  final Stream<KeyboardEvent>? Function() _keyboardEvents;
 
   /// Runs one paginated form and interprets its fixed submission.
   ///
@@ -199,7 +274,14 @@ final class NoctuaFormSessionAdapter {
 
     var cancelled = false;
     var completed = false;
+    var shutdownRequested = false;
     Map<String, Object?>? submission;
+
+    void shutdownOnce() {
+      if (shutdownRequested) return;
+      shutdownRequested = true;
+      _shutdown();
+    }
 
     String? captureSuccess(Map<String, Object?> values) {
       if (!cancelled && !completed) {
@@ -207,7 +289,7 @@ final class NoctuaFormSessionAdapter {
           Map<String, Object?>.of(values),
         );
         completed = true;
-        _shutdown();
+        shutdownOnce();
       }
       return null;
     }
@@ -220,7 +302,12 @@ final class NoctuaFormSessionAdapter {
 
     final form = buildForm(captureSuccess);
     await _runApplication(
-      FormCancellationScope(onCancel: cancel, shutdown: _shutdown, child: form),
+      FormCancellationScope(
+        onCancel: cancel,
+        shutdown: shutdownOnce,
+        keyboardEvents: _keyboardEvents,
+        child: form,
+      ),
     );
 
     if (cancelled) return FormSessionResult<T>.cancelled();

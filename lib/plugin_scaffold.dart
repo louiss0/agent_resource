@@ -1,6 +1,5 @@
 import 'dart:io' show stdin, stdout;
 
-import 'package:crypto/crypto.dart';
 import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
@@ -8,7 +7,6 @@ import 'package:mamba/mamba.dart';
 import 'diagnostic_executor.dart';
 import 'src/plugin/plugin_package_emitter.dart';
 import 'src/plugin/plugin_placeholder_source.dart';
-import 'src/plugin/plugin_file_observation.dart';
 import 'src/plugin/interaction/plugin_interactive_scaffold_workflow.dart';
 import 'src/plugin/plugin_creation_setup.dart';
 import 'src/plugin/plugin_target.dart';
@@ -109,11 +107,11 @@ final class PluginScaffoldCommand extends AppCommand {
     PluginPublicationService? publication,
     this._hasTerminal,
     this._interactiveLane,
-    this._interactiveWorkflow,
     this._fileSystem = const local.LocalFileSystem(),
     super.recordVerbosity,
-  }) : _setup = setup ?? PluginScaffoldSetupService(),
-       _publication = publication ?? PluginPublicationService(),
+  }) : _setup = setup ?? PluginScaffoldSetupService(fileSystem: _fileSystem),
+       _publication =
+           publication ?? PluginPublicationService(fileSystem: _fileSystem),
        super(
          mandatoryPositionals: [_namePositional],
          discretionaryPositionals: [_descriptionPositional],
@@ -137,7 +135,6 @@ Interactive operation presents the creation forms; --no-interactive instead writ
   final PluginPublicationService _publication;
   final bool Function()? _hasTerminal;
   final PluginScaffoldInteractiveLane? _interactiveLane;
-  final PluginInteractiveScaffoldWorkflow? _interactiveWorkflow;
   final fslib.FileSystem _fileSystem;
 
   @override
@@ -238,17 +235,15 @@ Interactive operation presents the creation forms; --no-interactive instead writ
     final lane =
         _interactiveLane ??
         (invocation) =>
-            (_interactiveWorkflow ??
-                    PluginInteractiveScaffoldWorkflow(
-                      fileSystem: _fileSystem,
-                      publication: _publication,
-                      setupService: _setup,
-                    ))
-                .run(
-                  seed: invocation.seed,
-                  description: invocation.description,
-                  editor: invocation.editor,
-                );
+            PluginInteractiveScaffoldWorkflow(
+              fileSystem: _fileSystem,
+              publication: _publication,
+              setupService: _setup,
+            ).run(
+              seed: invocation.seed,
+              description: invocation.description,
+              editor: invocation.editor,
+            );
     return lane(
       PluginScaffoldInteractiveInvocation(
         seed: seed,
@@ -289,28 +284,17 @@ Interactive operation presents the creation forms; --no-interactive instead writ
       mcpNames: seed.committedMcpServerNames,
     );
     final package = const PluginPackageEmitter().emit(source, target);
-    final expected = <PluginScaffoldFileObservation>[
-      for (final file in package.files)
-        PluginScaffoldFileObservation(
-          path: file.path,
-          byteLength: file.bytes.length,
-          sha256: sha256.convert(file.bytes).toString(),
-        ),
-    ];
     final result = await _publication.publish(
-      PluginPublicationRequest(
+      PluginPublicationRequest.forPackage(
         destination: destination,
         package: package,
-        expected: expected,
       ),
     );
     if (result.status == PluginPublicationStatus.uncertain) {
       // An uncertain placement is recovery-required, never a success: the
       // report travels on stderr inside the exception with status 1.
       throw MambaException(
-        'The publication outcome is uncertain and requires reviewed '
-        'recovery: ${result.detail ?? 'the placement could not be verified'}'
-        '${result.stagedPath != null ? ' Staging evidence remains at ${result.stagedPath}.' : ''}',
+        pluginPublicationUncertainMessage(result),
         exitCode: 1,
       );
     }

@@ -286,27 +286,30 @@ void main() {
   });
 
   group('presentation validation', () {
-    test('accepts safe Claude icon and strict HTTPS presentation URLs', () {
-      _writeClaudeManifest(root, <String, Object?>{
-        'displayName': 'Demo Plugin',
-        'icon': './assets/icon.png',
-        'documentationUrl': 'https://example.com/docs',
-        'supportUrl': 'https://example.com/support',
-        'privacyPolicyUrl': 'https://example.com/privacy',
-        'termsOfServiceUrl': 'https://example.com/terms',
-      });
-      _writeText(p.join(root, 'assets', 'icon.png'), 'png-bytes');
+    test(
+      'accepts safe Claude icon and strict absolute HTTP(S) presentation URLs',
+      () {
+        _writeClaudeManifest(root, <String, Object?>{
+          'displayName': 'Demo Plugin',
+          'icon': './assets/icon.png',
+          'documentationUrl': 'http://example.com/docs',
+          'supportUrl': 'https://example.com/support',
+          'privacyPolicyUrl': 'https://example.com/privacy',
+          'termsOfServiceUrl': 'https://example.com/terms',
+        });
+        _writeText(p.join(root, 'assets', 'icon.png'), 'png-bytes');
 
-      final report = _validator.validate(root, PluginTarget.claude);
+        final report = _validator.validate(root, PluginTarget.claude);
 
-      expect(report.valid, isTrue, reason: _codes(report).join(', '));
-      expect(report.diagnostics, isEmpty);
-    });
+        expect(report.valid, isTrue, reason: _codes(report).join(', '));
+        expect(report.diagnostics, isEmpty);
+      },
+    );
 
-    test('rejects missing Claude icon assets and non-HTTPS URLs', () {
+    test('rejects missing Claude icon assets and non-strict URLs', () {
       _writeClaudeManifest(root, <String, Object?>{
         'icon': './assets/missing.png',
-        'documentationUrl': 'http://example.com/docs',
+        'documentationUrl': 'ftp://example.com/docs',
         'supportUrl': 'not-a-url',
       });
 
