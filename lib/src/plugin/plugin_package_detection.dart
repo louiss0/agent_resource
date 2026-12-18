@@ -107,11 +107,19 @@ PluginTargetDetection detectPluginPackageTarget(
   if (_hasClaudeMarker(fs, path)) {
     candidates.add(PluginTarget.claude);
   }
-  final schema = _rootManifestSchema(fs, path);
+  final schema = _manifestSchema(fs, path, pluginMarkerFileName);
   if (schema == PluginTargetDescriptor.portable.manifestSchema) {
     candidates.add(PluginTarget.portable);
   }
   if (schema == PluginTargetDescriptor.antigravity.manifestSchema) {
+    candidates.add(PluginTarget.antigravity);
+  }
+  final nestedSchema = _manifestSchema(
+    fs,
+    path,
+    '.antigravity-plugin/plugin.json',
+  );
+  if (nestedSchema == PluginTargetDescriptor.antigravity.manifestSchema) {
     candidates.add(PluginTarget.antigravity);
   }
   if (candidates.isEmpty) {
@@ -136,6 +144,11 @@ PluginTargetDetection detectPluginPackageTarget(
 bool _hasAnyMarker(fslib.FileSystem fs, String path) =>
     _hasClaudeMarker(fs, path) ||
     fs.typeSync(fs.path.join(path, pluginMarkerFileName), followLinks: false) !=
+        FileSystemEntityType.notFound ||
+    fs.typeSync(
+          fs.path.join(path, '.antigravity-plugin', 'plugin.json'),
+          followLinks: false,
+        ) !=
         FileSystemEntityType.notFound;
 
 /// Whether [path] carries the claude marker: a `.claude-plugin/`
@@ -153,11 +166,15 @@ bool _hasClaudeMarker(fslib.FileSystem fs, String path) {
       FileSystemEntityType.notFound;
 }
 
-/// The `$schema` string of a regular root `plugin.json`, or null when the
-/// manifest is absent, not a regular file, unreadable, oversized, not a
+/// The `$schema` string of a regular package-relative manifest, or null when
+/// the manifest is absent, not a regular file, unreadable, oversized, not a
 /// JSON object, or carries no string `$schema`.
-String? _rootManifestSchema(fslib.FileSystem fs, String path) {
-  final manifest = fs.path.join(path, pluginMarkerFileName);
+String? _manifestSchema(
+  fslib.FileSystem fs,
+  String path,
+  String relativeManifest,
+) {
+  final manifest = fs.path.join(path, relativeManifest);
   if (fs.typeSync(manifest, followLinks: false) != FileSystemEntityType.file) {
     return null;
   }
