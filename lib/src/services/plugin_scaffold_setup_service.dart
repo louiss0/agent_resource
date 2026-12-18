@@ -194,7 +194,7 @@ final class PluginScaffoldSetupService {
     final rawParent = seed.parent ?? answers.parent;
     final trimmedParent = rawParent.trim();
     final parent = _absolute(
-      trimmedParent.isEmpty ? _repositoryRootFallback() : trimmedParent,
+      trimmedParent.isEmpty ? defaultParent : trimmedParent,
     );
     var parentValid = true;
     if (!_isDirectory(parent)) {
@@ -413,26 +413,6 @@ final class PluginScaffoldSetupService {
       }
     }
     return null;
-  }
-
-  /// Finds the nearest `pubspec.yaml` ancestor for a blank parent answer.
-  ///
-  /// The prompt still offers the current authoring directory as its convenience
-  /// default. Only a deliberately blank/omitted parent uses this repository
-  /// fallback. Outside a pubspec ancestry there is no stronger repository
-  /// signal, so the current directory remains the safe fallback.
-  String _repositoryRootFallback() {
-    var directory = defaultParent;
-    while (true) {
-      final pubspec = _fileSystem.path.join(directory, 'pubspec.yaml');
-      if (_fileSystem.typeSync(pubspec, followLinks: false) ==
-          fslib.FileSystemEntityType.file) {
-        return directory;
-      }
-      final parent = _fileSystem.path.dirname(directory);
-      if (parent == directory) return defaultParent;
-      directory = parent;
-    }
   }
 
   String _absolute(String path) =>

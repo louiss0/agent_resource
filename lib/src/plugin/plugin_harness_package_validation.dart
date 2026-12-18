@@ -339,11 +339,11 @@ final class _Validation {
       _fieldType(key, 'a string');
       return;
     }
-    if (strictPluginHttpsUrlError(value) != null) {
+    if (strictPluginUrlError(value) != null) {
       scope.error(
         'PLUGIN_PRESENTATION_URL_INVALID',
         key,
-        '$key must be an absolute HTTPS URL without userinfo or a fragment.',
+        '$key must be an absolute HTTP(S) URL without userinfo or a fragment.',
       );
     }
   }

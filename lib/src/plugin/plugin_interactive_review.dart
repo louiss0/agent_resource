@@ -9,6 +9,7 @@ const pluginReviewAgentNamesLabel = 'Agent names';
 const pluginReviewMcpServerCountLabel = 'MCP server count';
 const pluginReviewMcpServerNamesLabel = 'MCP server names';
 const pluginReviewAssetPathsLabel = 'Asset paths';
+const pluginReviewMetadataSummaryLabel = 'Metadata summary';
 const pluginReviewValidationLabel = 'Validation';
 const pluginReviewWarningsLabel = 'Warnings';
 const pluginReviewSupportingFileCountsLabel = 'Supporting files';
@@ -17,7 +18,7 @@ const pluginReviewDraftNotesLabel = 'Draft notes';
 /// The compact, value-conscious data shown by the final fixed review.
 ///
 /// This type deliberately carries paths, names, counts, validation outcomes,
-/// warnings and draft notes only. It has no field for instruction bodies,
+/// warnings and metadata presence summaries only. It has no field for instruction bodies,
 /// file bytes, environment values, header values, credentials, or a plan
 /// fingerprint, so a review cannot accidentally render them.
 final class PluginInteractiveReview {
@@ -29,6 +30,7 @@ final class PluginInteractiveReview {
     this.agentNames = const <String>[],
     this.mcpServerNames = const <String>[],
     this.assetPaths = const <String>[],
+    this.metadataSummary = const <String>[],
     required this.validationSummary,
     this.warnings = const <String>[],
     this.supportingFileCounts = const <String, int>{},
@@ -55,6 +57,10 @@ final class PluginInteractiveReview {
 
   /// Package-relative paths of copied asset files.
   final List<String> assetPaths;
+
+  /// Present metadata field names/counts in declaration order. Entries never
+  /// carry metadata values; author details and keywords are summarized only.
+  final List<String> metadataSummary;
 
   /// A concise static-validation outcome such as `valid (0 errors, 1 warning)`.
   final String validationSummary;
@@ -94,10 +100,14 @@ final class PluginInteractiveReview {
         ),
       },
       pluginReviewAssetPathsLabel: List<String>.unmodifiable(assetPaths),
+      pluginReviewMetadataSummaryLabel: List<String>.unmodifiable(
+        metadataSummary,
+      ),
       pluginReviewValidationLabel: validationSummary,
       pluginReviewWarningsLabel: List<String>.unmodifiable(warnings),
-      pluginReviewSupportingFileCountsLabel:
-          Map<String, int>.unmodifiable(supportingFileCounts),
+      pluginReviewSupportingFileCountsLabel: Map<String, int>.unmodifiable(
+        supportingFileCounts,
+      ),
       pluginReviewDraftNotesLabel: List<String>.unmodifiable(draftNotes),
     };
   }

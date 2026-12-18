@@ -248,7 +248,7 @@ final class PluginMetadataPresentationService {
   }) {
     final trimmed = value.trim();
     if (trimmed.isEmpty) return null;
-    final error = strictPluginHttpsUrlError(trimmed);
+    final error = strictPluginUrlError(trimmed);
     if (error != null) {
       issues.add(
         PluginMetadataPresentationIssue(

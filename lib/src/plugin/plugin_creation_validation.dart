@@ -9,9 +9,8 @@ library;
 /// Returns null when [value] is a strict absolute HTTP(S) URL without
 /// userinfo or a fragment, otherwise a message stating the violation.
 ///
-/// This is the shared absolute HTTP(S) base rule. Creation-authored
-/// presentation URLs use the stricter [strictPluginHttpsUrlError] rule;
-/// MCP endpoint validation layers its localhost policy on this base rule.
+/// This is the shared absolute HTTP(S) base rule used by presentation URLs;
+/// MCP endpoint validation layers its localhost policy on the same rule.
 String? strictPluginUrlError(String value) {
   final uri = Uri.tryParse(value);
   if (uri == null || !uri.isAbsolute) {
@@ -19,32 +18,6 @@ String? strictPluginUrlError(String value) {
   }
   if (uri.scheme != 'https' && uri.scheme != 'http') {
     return 'The URL must use the http or https scheme.';
-  }
-  if (uri.host.isEmpty) {
-    return 'The URL must name a host.';
-  }
-  if (uri.userInfo.isNotEmpty) {
-    return 'The URL must not carry userinfo.';
-  }
-  if (uri.hasFragment) {
-    return 'The URL must not carry a fragment.';
-  }
-  return null;
-}
-
-/// Returns null when [value] is the stricter HTTPS-only presentation URL
-/// required for creation-authored harness presentation metadata.
-///
-/// The broader [strictPluginUrlError] rule is retained for MCP endpoints,
-/// where loopback HTTP is meaningful. Harness directory-listing presentation
-/// URLs are public references and therefore do not use plain HTTP.
-String? strictPluginHttpsUrlError(String value) {
-  final uri = Uri.tryParse(value);
-  if (uri == null || !uri.isAbsolute) {
-    return 'The URL must be an absolute HTTPS URL.';
-  }
-  if (uri.scheme != 'https') {
-    return 'The URL must use the https scheme.';
   }
   if (uri.host.isEmpty) {
     return 'The URL must name a host.';

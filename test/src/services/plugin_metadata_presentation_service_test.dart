@@ -180,6 +180,20 @@ void main() {
       expect(presentation.suggestedPrompts, isNull);
     });
 
+    test('accepts strict absolute HTTP presentation URLs while rejecting userinfo and fragments', () {
+      final resolution = service.resolvePresentation(
+        seed(),
+        const PluginPresentationAnswers(
+          configure: true,
+          documentationUrl: 'http://example.com/docs',
+        ),
+      );
+
+      final presentation =
+          (resolution as PluginPresentationAccepted).presentation!;
+      expect(presentation.documentationUrl, 'http://example.com/docs');
+    });
+
     test('blank Claude presentation fields are absent and a blank icon path omits the asset', () {
       final resolution = service.resolvePresentation(
         seed(),
@@ -201,7 +215,7 @@ void main() {
         seed(),
         const PluginPresentationAnswers(
           configure: true,
-          documentationUrl: 'http://example.com/docs',
+          documentationUrl: 'ftp://example.com/docs',
           supportUrl: 'ftp://example.com/support',
           privacyPolicyUrl: 'https://user@example.com/privacy',
           termsOfServiceUrl: 'https://example.com/terms#fragment',

@@ -501,10 +501,30 @@ Review the supplied changes.
       );
     });
 
+    test('accepts an absolute HTTP presentation URL', () {
+      final package = _emitter.emit(
+        PluginPackageSource(
+          metadata: PluginMetadata(name: 'demo-plugin'),
+          presentation: const PluginTargetPresentation(
+            documentationUrl: 'http://example.com/docs',
+          ),
+        ),
+        PluginTarget.claude,
+      );
+
+      expect(
+        utf8.decode(
+          package.files
+              .singleWhere((file) => file.path == '.claude-plugin/plugin.json')
+              .bytes,
+        ),
+        contains('"documentationUrl": "http://example.com/docs"'),
+      );
+    });
+
     test('refuses non-strict presentation URLs', () {
       for (final url in <String>[
         'not-a-url',
-        'http://example.com/docs',
         'ftp://example.com/docs',
         'https://user@example.com/docs',
         'https://example.com/docs#section',

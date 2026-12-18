@@ -3,10 +3,10 @@ import 'dart:convert';
 import 'package:agent_resource/agent_resource.dart';
 import 'package:agent_resource/plugin_scaffold.dart';
 import 'package:agent_resource/src/lifecycle/management_documents.dart';
-import 'package:agent_resource/src/plugin/interaction/plugin_interactive_scaffold_workflow.dart';
-import 'package:agent_resource/src/plugin/plugin_creation_setup.dart';
 import 'package:agent_resource/src/services/plugin_publication_service.dart';
 import 'package:agent_resource/src/services/plugin_scaffold_setup_service.dart';
+import 'package:file/file.dart';
+import 'package:file/local.dart';
 import 'package:file/memory.dart';
 import 'package:mamba/executor.dart';
 import 'package:test/test.dart';
@@ -20,10 +20,7 @@ void main() {
   late List<PluginScaffoldInteractiveInvocation> laneInvocations;
   late MambaExecutor<MambaExecutionResult> executor;
 
-  PluginScaffoldCommand buildCommand({
-    bool withLane = true,
-    PluginInteractiveScaffoldWorkflow? interactiveWorkflow,
-  }) {
+  PluginScaffoldCommand buildCommand() {
     return PluginScaffoldCommand(
       setup: PluginScaffoldSetupService(fileSystem: fs),
       publication: PluginPublicationService(
@@ -32,13 +29,10 @@ void main() {
         move: move,
       ),
       hasTerminal: () => terminal,
-      interactiveLane: withLane
-          ? (invocation) async {
-              laneInvocations.add(invocation);
-              return 'interactive-lane-output';
-            }
-          : null,
-      interactiveWorkflow: interactiveWorkflow,
+      interactiveLane: (invocation) async {
+        laneInvocations.add(invocation);
+        return 'interactive-lane-output';
+      },
     );
   }
 
@@ -104,12 +98,11 @@ void main() {
   List<String> filePathsUnder(String root) {
     final paths = <String>[];
     for (final entity
-        in fs
-            .directory(root)
-            .listSync(recursive: true, followLinks: false)) {
-      if (fs.typeSync(entity.path, followLinks: false).toString().contains(
-            'file',
-          )) {
+        in fs.directory(root).listSync(recursive: true, followLinks: false)) {
+      if (fs
+          .typeSync(entity.path, followLinks: false)
+          .toString()
+          .contains('file')) {
         paths.add(entity.path.substring(root.length + 1));
       }
     }
@@ -392,11 +385,7 @@ void main() {
       final root = '/sandbox/project/demo';
       expect(
         filePathsUnder(root),
-        equals(<String>[
-          'mcp.json',
-          'plugin.json',
-          'skills/alpha/SKILL.md',
-        ]),
+        equals(<String>['mcp.json', 'plugin.json', 'skills/alpha/SKILL.md']),
       );
 
       final manifest =
@@ -485,9 +474,9 @@ void main() {
         'alpha',
       ]);
       expectSuccess(result);
-      final manifest =
-          jsonDecode(textAt('/sandbox/project/demo/plugin.json'))
-              as Map<String, Object?>;
+      final manifest = jsonDecode(
+        textAt('/sandbox/project/demo/plugin.json'),
+      ) as Map<String, Object?>;
       expect(manifest.containsKey('description'), isFalse);
     });
 
@@ -522,84 +511,115 @@ void main() {
       ]);
       expectSuccess(result);
       expect(
-        fs.typeSync(
-          '/sandbox/parents/demo/skills/alpha/SKILL.md',
-          followLinks: false,
-        ).toString(),
+        fs
+            .typeSync(
+              '/sandbox/parents/demo/skills/alpha/SKILL.md',
+              followLinks: false,
+            )
+            .toString(),
         contains('file'),
       );
     });
 
-    test(
-      'an uncertain placement is recovery-required with status 1',
-      () async {
-        move.behavior = MemoryMoveBehavior.moveThenThrow;
-        final result = await executor.execute([
-          'plugin',
-          'scaffold',
-          'demo',
-          '--target',
-          'generic',
-          '--no-interactive',
-          '--skill',
-          'alpha',
-        ]);
-        expectFailure(result, exitCode: 1, message: 'recovery');
-      },
-    );
+    test('an uncertain placement is recovery-required with status 1', () async {
+      move.behavior = MemoryMoveBehavior.moveThenThrow;
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--skill',
+        'alpha',
+      ]);
+      expectFailure(result, exitCode: 1, message: 'recovery');
+    });
 
-    test(
-      'placeholder publication writes only the destination tree',
-      () async {
-        Map<String, String> filesystemSnapshot() {
-          final result = <String, String>{};
-          for (final entity in fs
-              .directory('/')
-              .listSync(recursive: true, followLinks: false)) {
-            result[entity.path] = fs.typeSync(entity.path).toString();
-          }
-          return result;
-        }
+    test('constructor filesystem is forwarded to both default collaborator services', () async {
+      const localFs = LocalFileSystem();
+      final recordingFs = _RecordingLocalFileSystem();
+      final temp = localFs.systemTempDirectory.createTempSync(
+        'plugin-scaffold-forwarding-',
+      );
+      addTearDown(() {
+        if (temp.existsSync()) temp.deleteSync(recursive: true);
+      });
+      executor = createExecutor(
+        fileSystem: fs,
+        pluginScaffold: PluginScaffoldCommand(fileSystem: recordingFs),
+      ).fake();
 
-        final before = filesystemSnapshot();
-        final result = await executor.execute([
-          'plugin',
-          'scaffold',
-          'demo',
-          '--target',
-          'generic',
-          '--no-interactive',
-          '--skill',
-          'alpha',
-          '--mcp',
-          'omega',
-        ]);
-        expectSuccess(result);
-        final after = filesystemSnapshot();
-        final added = <String>[
-          for (final path in after.keys)
-            if (!before.containsKey(path)) path,
-        ]..sort();
-        // Every added entity is inside the destination tree: no visible
-        // staging residue, no plan stores, no management records, no
-        // client state, no lifecycle enrollment and no user-state drafts —
-        // placeholders never open an editor or create drafts.
-        expect(added, isNotEmpty);
-        for (final path in added) {
-          final normalized = path.startsWith('/') ? path.substring(1) : path;
-          expect(
-            normalized.startsWith('sandbox/project/demo'),
-            isTrue,
-            reason: '$path is outside the destination tree',
-          );
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--skill',
+        'alpha',
+        '--parent',
+        temp.path,
+      ]);
+
+      expectSuccess(result);
+      // Setup performs the parent and occupancy checks; publication performs
+      // further staged/published tree type checks. Both must use the injected
+      // filesystem rather than silently falling back to LocalFileSystem.
+      expect(recordingFs.typeChecks, greaterThan(2));
+    });
+
+    test('placeholder publication writes only the destination tree', () async {
+      Map<String, String> filesystemSnapshot() {
+        final result = <String, String>{};
+        for (final entity
+            in fs
+                .directory('/')
+                .listSync(recursive: true, followLinks: false)) {
+          result[entity.path] = fs.typeSync(entity.path).toString();
         }
+        return result;
+      }
+
+      final before = filesystemSnapshot();
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--skill',
+        'alpha',
+        '--mcp',
+        'omega',
+      ]);
+      expectSuccess(result);
+      final after = filesystemSnapshot();
+      final added = <String>[
+        for (final path in after.keys)
+          if (!before.containsKey(path)) path,
+      ]..sort();
+      // Every added entity is inside the destination tree: no visible
+      // staging residue, no plan stores, no management records, no
+      // client state, no lifecycle enrollment and no user-state drafts —
+      // placeholders never open an editor or create drafts.
+      expect(added, isNotEmpty);
+      for (final path in added) {
+        final normalized = path.startsWith('/') ? path.substring(1) : path;
         expect(
-          added.where((path) => path.contains('stage')),
-          isEmpty,
-          reason: 'no visible staging residue',
+          normalized.startsWith('sandbox/project/demo'),
+          isTrue,
+          reason: '$path is outside the destination tree',
         );
-      },
-    );
+      }
+      expect(
+        added.where((path) => path.contains('stage')),
+        isEmpty,
+        reason: 'no visible staging residue',
+      );
+    });
   });
 
   group('plugin scaffold interactive gating', () {
@@ -618,22 +638,24 @@ void main() {
       expect(snapshot(), equals(before));
     });
 
-    test('validates pre-answers before terminal gating and delegation',
-        () async {
-      // A generic --agent commitment is a usage error even when the
-      // terminal is available and the lane exists.
-      final result = await executor.execute([
-        'plugin',
-        'scaffold',
-        'demo',
-        '--target',
-        'generic',
-        '--agent',
-        'alpha',
-      ]);
-      expectFailure(result, exitCode: 4, message: 'Agent');
-      expect(laneInvocations, isEmpty);
-    });
+    test(
+      'validates pre-answers before terminal gating and delegation',
+      () async {
+        // A generic --agent commitment is a usage error even when the
+        // terminal is available and the lane exists.
+        final result = await executor.execute([
+          'plugin',
+          'scaffold',
+          'demo',
+          '--target',
+          'generic',
+          '--agent',
+          'alpha',
+        ]);
+        expectFailure(result, exitCode: 4, message: 'Agent');
+        expect(laneInvocations, isEmpty);
+      },
+    );
 
     test('delegates the validated invocation to the forms lane', () async {
       final result = await executor.execute([
@@ -666,36 +688,6 @@ void main() {
       expect(invocation.seed.committedMcpServerNames, ['omega']);
     });
 
-    test(
-      'uses the composed interactive workflow when no lane override exists',
-      () async {
-      final workflow = _RecordingInteractiveWorkflow(fileSystem: fs);
-      executor = createExecutor(
-        fileSystem: fs,
-        pluginScaffold: buildCommand(
-          withLane: false,
-          interactiveWorkflow: workflow,
-        ),
-      ).fake();
-      final result = await executor.execute([
-        'plugin',
-        'scaffold',
-        'demo',
-        'A demo package.',
-        '--target',
-        'generic',
-        '--editor',
-        'code --wait',
-      ]);
-      final success = expectSuccess(result);
-      expect(success.output, contains('composed-workflow-output'));
-      expect(workflow.invocations, hasLength(1));
-      expect(workflow.invocations.single.seed.packageName, 'demo');
-      expect(workflow.invocations.single.description, 'A demo package.');
-      expect(workflow.invocations.single.editor, 'code --wait');
-      },
-    );
-
     test('interactive invocation writes nothing before the lane', () async {
       final before = snapshot();
       await executor.execute([
@@ -710,37 +702,14 @@ void main() {
   });
 }
 
-final class _RecordingInteractiveWorkflow
-    extends PluginInteractiveScaffoldWorkflow {
-  _RecordingInteractiveWorkflow({required super.fileSystem});
+final class _RecordingLocalFileSystem extends ForwardingFileSystem {
+  _RecordingLocalFileSystem() : super(const LocalFileSystem());
 
-  final List<_WorkflowInvocation> invocations = <_WorkflowInvocation>[];
+  var typeChecks = 0;
 
   @override
-  Future<String> run({
-    required PluginScaffoldSetupSeed seed,
-    String? description,
-    String? editor,
-  }) async {
-    invocations.add(
-      _WorkflowInvocation(
-        seed: seed,
-        description: description,
-        editor: editor,
-      ),
-    );
-    return 'composed-workflow-output';
+  FileSystemEntityType typeSync(String path, {bool followLinks = true}) {
+    typeChecks++;
+    return super.typeSync(path, followLinks: followLinks);
   }
-}
-
-final class _WorkflowInvocation {
-  const _WorkflowInvocation({
-    required this.seed,
-    required this.description,
-    required this.editor,
-  });
-
-  final PluginScaffoldSetupSeed seed;
-  final String? description;
-  final String? editor;
 }
