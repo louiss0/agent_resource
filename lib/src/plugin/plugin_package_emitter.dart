@@ -127,7 +127,7 @@ final class const PluginPackageEmitter() {
       );
     }
     String requireStrictUrl(String value, String field) {
-      final error = strictPluginUrlError(value);
+      final error = strictPluginHttpsUrlError(value);
       if (error != null) {
         throw _invalid('The presentation field "$field" is invalid: $error');
       }
@@ -138,7 +138,8 @@ final class const PluginPackageEmitter() {
       case PluginTarget.portable:
         throw StateError('unreachable: generic carries no presentation');
       case PluginTarget.claude:
-        if (presentation.logo != null || presentation.suggestedPrompts != null) {
+        if (presentation.logo != null ||
+            presentation.suggestedPrompts != null) {
           throw _invalid(
             'The claude target cannot express a logo or suggested prompts.',
           );
@@ -153,7 +154,10 @@ final class const PluginPackageEmitter() {
               'documentationUrl',
             ),
           if (presentation.supportUrl != null)
-            'supportUrl': requireStrictUrl(presentation.supportUrl!, 'supportUrl'),
+            'supportUrl': requireStrictUrl(
+              presentation.supportUrl!,
+              'supportUrl',
+            ),
           if (presentation.privacyPolicyUrl != null)
             'privacyPolicyUrl': requireStrictUrl(
               presentation.privacyPolicyUrl!,
@@ -178,6 +182,9 @@ final class const PluginPackageEmitter() {
         }
         final prompts = presentation.suggestedPrompts;
         if (prompts != null) {
+          if (prompts.length > 3) {
+            throw _invalid('At most three suggested prompts may be declared.');
+          }
           final seen = <String>{};
           for (final prompt in prompts) {
             if (prompt.trim().isEmpty) {
@@ -209,19 +216,33 @@ final class const PluginPackageEmitter() {
     // Field/target validation already ran inside the manifest emission;
     // the asset copy is physically independent of the manifest reference.
     final files = <PluginPackageFile>[];
-    for (final asset in <PluginPresentationAsset?>[
-      presentation.icon,
-      presentation.logo,
+    for (final entry in <(PluginPresentationAsset?, bool)>[
+      (presentation.icon, true),
+      (presentation.logo, false),
     ]) {
+      final asset = entry.$1;
       if (asset == null) continue;
+      final requiresDotPrefix = entry.$2;
+      if (requiresDotPrefix && !asset.packagePath.startsWith('./')) {
+        throw _invalid(
+          'The Claude presentation asset path "${asset.packagePath}" must '
+          'start with ./.',
+        );
+      }
       final normalized = asset.packagePath.startsWith('./')
           ? asset.packagePath.substring(2)
           : asset.packagePath;
       if (!isSafePluginPackagePath(normalized) ||
-          !(normalized == 'assets' || normalized.startsWith('assets/'))) {
+          !normalized.startsWith('assets/')) {
         throw _invalid(
           'The presentation asset path "${asset.packagePath}" is not a '
           'safe package path under assets/.',
+        );
+      }
+      if (!hasPluginPresentationAssetImageExtension(normalized)) {
+        throw _invalid(
+          'The presentation asset path "${asset.packagePath}" must end in '
+          'png, svg, jpg, jpeg, or webp.',
         );
       }
       files.add(PluginPackageFile(path: normalized, bytes: asset.bytes));
@@ -327,9 +348,7 @@ final class const PluginPackageEmitter() {
     final files = <PluginPackageFile>[];
     if (agents.isEmpty) return files;
     if (!descriptor.target.supportsAgents) {
-      throw _invalid(
-        'The generic target cannot express native Agents.',
-      );
+      throw _invalid('The generic target cannot express native Agents.');
     }
     final names = <String>{};
     for (final agent in agents) {
