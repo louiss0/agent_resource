@@ -637,6 +637,46 @@ void main() {
         throwsA(isA<MambaException>()),
       );
     });
+
+    test(
+      'setting a working copy aside preserves its bytes and frees the slot',
+      () async {
+        final draft = await service.prepare(options, createInputs());
+        final working = await service.prepareWorkingCopy(
+          options,
+          draft.draftId,
+        );
+        _replaceAtomically(fs, working, 'Edited body\n');
+
+        final aside = await service.setWorkingCopyAside(options, draft.draftId);
+
+        expect(aside, isNotNull);
+        expect(fs.file(aside!).readAsStringSync(), 'Edited body\n');
+        expect(
+          io.type(working, followLinks: false),
+          FileSystemEntityType.notFound,
+          reason: 'the working copy slot is free for a fresh empty seed',
+        );
+        // A fresh working copy comes from the immutable prepared snapshot.
+        final fresh = await service.prepareWorkingCopy(options, draft.draftId);
+        expect(fs.file(fresh).readAsStringSync(), body);
+        // A second aside never overwrites the first preserved copy.
+        _replaceAtomically(fs, fresh, 'Second edit\n');
+        final second = await service.setWorkingCopyAside(
+          options,
+          draft.draftId,
+        );
+        expect(second, isNot(aside));
+        expect(fs.file(aside).readAsStringSync(), 'Edited body\n');
+        expect(fs.file(second!).readAsStringSync(), 'Second edit\n');
+      },
+    );
+
+    test('setting aside without a working copy is a no-op', () async {
+      final draft = await service.prepare(options, createInputs());
+
+      expect(await service.setWorkingCopyAside(options, draft.draftId), isNull);
+    });
   });
 
   group('integrity', () {

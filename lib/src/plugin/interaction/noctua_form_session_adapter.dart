@@ -184,7 +184,7 @@ final class NoctuaFormSessionAdapter {
   /// of Noctua's fixed label-keyed map, then shuts the TUI down so completion
   /// is adapter-controlled rather than inferred from a key press.
   Future<FormSessionResult<T>> runPaginatedForm<T>({
-    required PaginatedForm Function(
+    required Component Function(
       SubmissionSuccessHandler<Map<String, Object?>> onSuccess,
     )
     buildForm,
