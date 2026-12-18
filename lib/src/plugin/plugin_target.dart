@@ -1,3 +1,5 @@
+import 'package:mamba/mamba.dart';
+
 import 'portable_plugin_package_report.dart';
 import 'portable_plugin_package_validator.dart';
 
@@ -6,7 +8,52 @@ import 'portable_plugin_package_validator.dart';
 /// `portable` is the Agent Plugins 1.0.0 package; `claude` and
 /// `antigravity` are each harness's native plugin envelope carrying the
 /// same authored Skills and MCP servers.
-enum PluginTarget { portable, claude, antigravity }
+///
+/// Spelling seam: the user-facing CLI spelling of the portable target is
+/// `generic`, never `portable`. The conversion happens exactly here, in
+/// this enum's [MambaEnumValue] implementation, which Mamba choice
+/// declarations use for parsing, help, defaults, and artifacts. Output
+/// rendering must use [PluginTargetSpelling.spelling] rather than [name],
+/// because [name] remains the internal `portable` spelling.
+enum PluginTarget implements MambaEnumValue {
+  portable,
+  claude,
+  antigravity;
+
+  /// The exact user-facing spelling accepted and displayed for this target.
+  @override
+  String get value => switch (this) {
+    PluginTarget.portable => 'generic',
+    PluginTarget.claude => 'claude',
+    PluginTarget.antigravity => 'antigravity',
+  };
+}
+
+/// User-facing spelling helpers for [PluginTarget].
+extension PluginTargetSpelling on PluginTarget {
+  /// The user-facing spelling of this target: `generic`, `claude`, or
+  /// `antigravity`. Never exposes the internal `portable` spelling.
+  String get spelling => value;
+
+  /// Whether the target expresses authored native Agents. The generic
+  /// (portable) contract carries Skills and MCP servers only.
+  bool get supportsAgents => this != PluginTarget.portable;
+
+  /// Whether the target's manifest expresses curated presentation fields
+  /// such as a display name, an icon or logo, and harness-specific URLs or
+  /// suggested prompts.
+  bool get supportsPresentation => this != PluginTarget.portable;
+
+  /// Parses one exact user-facing target spelling. Returns null for any
+  /// other input, including the internal `portable` spelling, which is
+  /// never user-facing.
+  static PluginTarget? parse(String text) {
+    for (final target in PluginTarget.values) {
+      if (target.value == text) return target;
+    }
+    return null;
+  }
+}
 
 /// The per-target package contract: where the manifest and MCP file live,
 /// the canonical `$schema` values, the recognized manifest and MCP
@@ -196,6 +243,35 @@ final class PluginTargetDescriptor {
   /// The manifest-name constraint stated to the operator, for example when
   /// rejecting an answer at prompt time.
   final String nameRule;
+
+  /// Whether this target's plugin envelope expresses authored native
+  /// Agents. The generic (portable) contract carries Skills and MCP
+  /// servers only, so Generic agents are invalid.
+  bool get supportsAgents => target.supportsAgents;
+
+  /// Whether this target's manifest expresses curated presentation fields.
+  bool get supportsPresentation => target.supportsPresentation;
+
+  /// Whether this target's MCP file shape can express a stdio working
+  /// directory. Claude's documented `.mcp.json` plugin shape cannot, so a
+  /// `cwd` there is inexpressible rather than silently dropped.
+  bool get supportsMcpCwd => target != PluginTarget.claude;
+
+  /// The package-relative path of one authored native Agent definition.
+  ///
+  /// Both supporting harnesses emit the flat `agents/<name>.md` layout: it
+  /// is Claude's documented plugin component shape and Antigravity's
+  /// canonical flat native form (its `<name>/agent.md` directory form is
+  /// inventoried by validation but is not the emission shape).
+  ///
+  /// Throws [StateError] for targets that do not support Agents; callers
+  /// must check [supportsAgents] first.
+  String agentDefinitionPath(String name) {
+    if (!supportsAgents) {
+      throw StateError('The generic target expresses no native Agents.');
+    }
+    return 'agents/$name.md';
+  }
 
   /// Returns null when [name] satisfies this target's manifest-name
   /// constraint, otherwise a message stating the rule that was violated.

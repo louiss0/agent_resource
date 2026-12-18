@@ -246,7 +246,7 @@ void main() {
       });
 
       test('an explicit --target still requires an eligible root', () async {
-        final result = await run(['/sandbox/missing', '--target', 'portable']);
+        final result = await run(['/sandbox/missing', '--target', 'generic']);
 
         expectFailure(result, exitCode: 4);
       });
@@ -301,7 +301,7 @@ void main() {
           final root = _emitPackage(fs, target: PluginTarget.claude);
 
           final failure = expectFailure(
-            await run([root, '--target', 'portable']),
+            await run([root, '--target', 'generic']),
             exitCode: 2,
           );
 
@@ -439,7 +439,7 @@ void main() {
 
           // Explicit target: zero diagnostics, exit 0.
           final explicit = expectSuccess(
-            await run([root, '--target', target.name]),
+            await run([root, '--target', target.spelling]),
           );
           expect(explicit.output, contains('plugin validate: valid'));
           expect(explicit.output, contains('diagnostics: none'));
@@ -502,7 +502,7 @@ void main() {
         'name': 'demo-plugin',
       });
       expect(
-        await diagnosticCodes(portable, const <String>['--target', 'portable']),
+        await diagnosticCodes(portable, const <String>['--target', 'generic']),
         <Object?>['PLUGIN_SCHEMA_MISSING'],
       );
 
