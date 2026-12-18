@@ -15,14 +15,15 @@ Test names omit `group(...)` prefixes; paths are repository-relative.
   amended flags and none of the removed controls),
   `rejects every removed scaffold control` (`--mode`, `--name`, `--format`,
   `--dry-run`, `--apply`, `--plan-id`, `--yes`, `--show-content`,
-  `--unattended` rejected at parse time),
+  `--unattended`, `--editor` rejected at parse time),
   `rejects the internal portable target spelling`,
   `rejects a blank resource name`,
   `rejects a path-unsafe resource name`,
   `rejects duplicate and case-colliding resource names`,
   `rejects Agent commitments for the generic target`,
   `requires an explicit --target` / `requires at least one resource flag` /
-  `conflicts with --editor` (the three `--no-interactive` usage rules),
+  `requires --no-interactive when --schema is passed` (the three
+  `--no-interactive` usage rules),
   `rejects a manifest name outside the target grammar`.
 - `test/plugin_scaffold_process_test.dart`:
   `rejects removed scaffold controls before any write`,
@@ -61,15 +62,12 @@ Test names omit `group(...)` prefixes; paths are repository-relative.
   — every family exits 7 with no destination/package writes:
   `setup cancellation exits 7 before bodies, resources, or destination
   writes` (setup form),
-  `resource-form cancellation exits 7 after retaining the already edited
-  draft` (generated resource forms),
+  `resource-form cancellation exits 7 without creating drafts` (generated
+  resource forms),
   `metadata cancellation exits 7 before emission, review, or publication`
   (metadata/presentation form),
   `review cancellation exits 7 before publication` (review/publication
   form).
-- `test/src/plugin/interaction/plugin_editor_handoff_test.dart`:
-  `a cancelled confirmation form declines the re-edit` (editor re-edit
-  confirmation family).
 
 ## §0.12.4 — Noctua PaginatedForm sequencing
 
@@ -140,11 +138,10 @@ Test names omit `group(...)` prefixes; paths are repository-relative.
 ## §0.12.8 — fresh Skill/Agent/MCP forms
 
 - `test/src/plugin/interaction/plugin_resource_authoring_form_test.dart`:
-  `uses fixed text for the committed name, required order, file pickers,
-  editor marker, and checkbox last default false` (committed names never
-  editable),
-  `orders fixed name, required description, newline tools, then the editor
-  handoff marker`.
+  `orders fixed name, required description, required multiline body, file
+  pickers, then checkbox default false` (committed names never editable),
+  `orders fixed name, required description, newline tools, then required
+  multiline body`.
 - `test/src/plugin/plugin_resource_authoring_test.dart`:
   `rejects duplicates, blank descriptions, missing bodies, and Generic
   agents with targeted issues` (required descriptions, nonblank bodies),
@@ -159,29 +156,23 @@ Test names omit `group(...)` prefixes; paths are repository-relative.
 
 ## §0.12.9 — editor/draft behavior
 
-- `test/src/services/plugin_body_collection_service_test.dart`:
-  `the editor opens an empty working file seed`,
-  `an invalid completed body explains the problem and re-edits by
-  confirmation` (invalid-body re-edit),
-  `the working copy content is retained for the re-edit round`,
-  `declining re-edit discards only that resource and reports the draft`
-  (discarded resource recovery notices),
-  `editor cancellation discards the resource and retains the draft`.
+The #247 amendment removes the plugin-creation external-editor handoff
+entirely: Skill and Agent instruction bodies are ordinary multiline form
+fields, the workflow creates no drafts, and
+`plugin_editor_handoff.dart`/`plugin_body_collection_service.dart` are
+deleted. What remains:
+
 - `test/src/services/editor_interaction_service_test.dart` and
   `test/src/services/editor_interaction_transport_test.dart`: clean
-  terminal handoff, documented waits, batch-launcher refusal, redaction.
-- `test/src/plugin/interaction/plugin_editor_handoff_test.dart`:
-  guidance printing, draft id/path notices, re-edit confirmation form.
+  terminal handoff, documented waits, batch-launcher refusal, redaction
+  (machinery retained for non-plugin authoring lanes).
 - `test/src/plugin/interaction/plugin_interactive_scaffold_workflow_test.dart`:
-  `composes setup, ..., one publication, and cleanup` (published-only
-  draft cleanup),
-  `declining publication exits 7, publishes nothing, performs no cleanup,
-  and retains drafts`,
-  `resource-form cancellation exits 7 after retaining the already edited
-  draft`,
-  `cleanup failure is success plus a warning naming retained published
-  drafts only` and `an operational cleanup exception is success plus
-  warnings for retained drafts` (cleanup-failure warnings).
+  `composes setup, strict resource order, metadata, validation, review,
+  and one publication`,
+  `declining publication exits 7, publishes nothing, and creates no
+  drafts`,
+  `resource-form cancellation exits 7 without creating drafts`,
+  `metadata cancellation exits 7 before emission, review, or publication`.
 
 ## §0.12.10 — supporting files and presentation assets
 
@@ -251,13 +242,12 @@ Test names omit `group(...)` prefixes; paths are repository-relative.
 - `test/src/plugin/interaction/plugin_interactive_scaffold_workflow_test.dart`:
   `the fixed review is value-conscious and contains no content or secret
   values` (no content or secret values displayed),
-  `declining publication exits 7, publishes nothing, performs no cleanup,
-  and retains drafts` (decline exits 7),
+  `declining publication exits 7, publishes nothing, and creates no
+  drafts` (decline exits 7),
   `the workflow invokes the publication boundary exactly once and does not
   retry occupancy` (same-invocation-only publication; Noctua retry never
   owns the publication side effect),
-  `an uncertain placement is recovery-required and published drafts are
-  not cleaned`.
+  `an uncertain placement is recovery-required`.
 - `test/src/plugin/interaction/plugin_review_publication_form_test.dart`:
   `renders FormReview.fixed before the confirmation and defaults
   publication to no`,
@@ -297,6 +287,53 @@ Test names omit `group(...)` prefixes; paths are repository-relative.
 - `test/src/plugin/plugin_target_spelling_test.dart`: the `generic`
   user-facing spelling seam.
 
+## Issue #247 amendment — multiline bodies and `--schema` mode
+
+- Multiline instruction bodies:
+  `test/src/plugin/interaction/plugin_resource_authoring_form_test.dart`
+  `orders fixed name, required description, required multiline body, file
+  pickers, then checkbox default false`,
+  `orders fixed name, required description, newline tools, then required
+  multiline body`,
+  `Enter inside Skill body field inserts a newline and exact multiline
+  content round-trips`,
+  `blank and oversized body validation focuses the body input`;
+  `test/src/plugin/plugin_resource_authoring_test.dart`
+  `builds a PluginAuthoredSkill with trimmed description, exact body, and
+  byte-exact copied files`,
+  `rejects an empty or blank instruction body with a targeted issue`;
+  `test/src/plugin/interaction/plugin_interactive_scaffold_workflow_test.dart`
+  `the default resource runner authors Skill and Agent in single
+  continuous forms without editor handoff`.
+- `--schema` mode:
+  `test/plugin_scaffold_test.dart` group `plugin scaffold --schema mode`
+  (`requires --target and at least one resource flag`,
+  `rejects malformed JSON, bare names, non-objects, and arrays without
+  writing`,
+  `rejects unknown fields, wrong types, null values, and missing required
+  fields`,
+  `publishes valid authored Skill, Agent, stdio MCP, and HTTP MCP packages
+  across targets`,
+  `rejects blank bodies, blank descriptions, duplicate/case-colliding
+  names, and generic Agents`,
+  `rejects supporting-file duplicate basenames and budget failures
+  without writing`,
+  `rejects cross-transport MCP fields, Claude cwd, and credential-like
+  keys without echoing values`,
+  `refuses occupied destination and preserves existing content`),
+  `publishes authored packages for the generic and claude targets`,
+  `requires --no-interactive when --schema is passed`;
+  `test/src/plugin/plugin_schema_parser_test.dart` decode rules,
+  resource parsing, blank-cwd normalization, and field-targeted issue
+  reporting;
+  `test/src/plugin/plugin_resource_authoring_test.dart` group
+  `structured schema resolution`;
+  `test/plugin_scaffold_process_test.dart` `enforces --no-interactive
+  requirements and conflicts` (process-level `--schema` gate) and
+  `publishes an authored schema package without a terminal` (process-level
+  terminal-free schema publication, exact body bytes, malformed-JSON
+  usage error, occupied-destination refusal).
+
 ## Retained machinery note
 
 The amendment removes the import/migration and stored-plan scaffold lanes
@@ -317,8 +354,15 @@ What survives is explicitly retained machinery:
   — the validation core `plugin validate` and pre-review static
   validation share.
 - `lib/src/services/instruction_draft_service.dart` — the protected
-  user-state draft machinery; the only pre-publication writes form
-  sessions may perform.
+  user-state draft machinery; retained for the non-plugin authoring
+  lanes (guided authoring, context templates, `agent create`). The
+  plugin-creation lane no longer creates drafts.
 - `lib/src/services/acquisition_service.dart` and
   `guided_authoring_service.dart` — broadly used pack/skill/agent lane
   machinery unrelated to the removed plugin import surface.
+
+Removed by the #247 amendment (multiline bodies and `--schema` mode):
+`lib/src/plugin/interaction/plugin_editor_handoff.dart` and
+`lib/src/services/plugin_body_collection_service.dart` — the
+plugin-creation external-editor handoff is gone entirely; bodies are
+authored inline and `--schema` publishes fully authored JSON resources.

@@ -6,9 +6,13 @@ import 'package:mamba/mamba.dart';
 
 import 'diagnostic_executor.dart';
 import 'src/plugin/plugin_package_emitter.dart';
+import 'src/plugin/plugin_package_report.dart';
+import 'src/plugin/plugin_package_source.dart';
+import 'src/plugin/plugin_package_validator.dart';
 import 'src/plugin/plugin_placeholder_source.dart';
 import 'src/plugin/interaction/plugin_interactive_scaffold_workflow.dart';
 import 'src/plugin/plugin_creation_setup.dart';
+import 'src/plugin/plugin_schema_parser.dart';
 import 'src/plugin/plugin_target.dart';
 import 'src/services/plugin_publication_service.dart';
 import 'src/services/plugin_scaffold_setup_service.dart';
@@ -30,27 +34,31 @@ final _parentOption = StringOption(
   'parent',
   description: 'The parent directory; defaults to the working directory.',
 );
-final _editorOption = StringOption(
-  'editor',
-  description: 'The editor command pre-answer for instruction authoring.',
-);
 final _skillOption = RepeatableStringOption(
   'skill',
-  description: 'Commit one Skill resource name; repeatable, name-only.',
+  description:
+      'Commit one Skill name, or one Skill JSON object in --schema mode.',
 );
 final _agentOption = RepeatableStringOption(
   'agent',
-  description: 'Commit one Agent resource name; repeatable, name-only.',
+  description:
+      'Commit one Agent name, or one Agent JSON object in --schema mode.',
 );
 final _mcpOption = RepeatableStringOption(
   'mcp',
-  description: 'Commit one MCP server entry name; repeatable, name-only.',
+  description:
+      'Commit one MCP server name, or one MCP JSON object in --schema mode.',
 );
 
 const _noInteractiveFlag = BooleanFlag(
   'no-interactive',
   description:
-      'Create deterministic placeholder resources without any interaction.',
+      'Create resources without any terminal interaction (placeholders by default, or authored JSON with --schema).',
+);
+const _schemaFlag = BooleanFlag(
+  'schema',
+  description:
+      'With --no-interactive, accept one JSON object per --skill, --agent, or --mcp.',
 );
 
 /// The fixed invocation handed to the interactive forms lane.
@@ -58,13 +66,11 @@ const _noInteractiveFlag = BooleanFlag(
 /// The lane is owned by the creation-forms tickets: this command only
 /// parses, validates and gates before delegating. [seed] carries the
 /// positional name and every validated pre-answer; [description] is the
-/// optional positional manifest description seed; [editor] is the optional
-/// `--editor` pre-answer.
+/// optional positional manifest description seed.
 final class PluginScaffoldInteractiveInvocation {
   const PluginScaffoldInteractiveInvocation({
     required this.seed,
     this.description,
-    this.editor,
   });
 
   /// The validated positional and committed flag pre-answers.
@@ -72,14 +78,11 @@ final class PluginScaffoldInteractiveInvocation {
 
   /// The optional positional manifest description seed.
   final String? description;
-
-  /// The optional `--editor` pre-answer.
-  final String? editor;
 }
 
 /// The interactive forms lane contract. Implementations own every Noctua
-/// form, the editor handoff, review and the interactive publication flow;
-/// they are composed outside this command.
+/// form, review and the interactive publication flow; they are composed
+/// outside this command.
 typedef PluginScaffoldInteractiveLane = Future<String> Function(
   PluginScaffoldInteractiveInvocation invocation,
 );
@@ -87,18 +90,21 @@ typedef PluginScaffoldInteractiveLane = Future<String> Function(
 /// The `plugin scaffold` command surface.
 ///
 /// The exact surface is the positional `<name> [description]`, `--target`,
-/// `--parent`, the repeatable name-only `--skill`, `--agent` and `--mcp`
-/// resource commitments, `--editor` and `--no-interactive`. Every prior
-/// scaffold control — `--mode`, `--name`, TOML fragments,
+/// `--parent`, the repeatable `--skill`, `--agent` and `--mcp` resource
+/// flags and `--no-interactive`/`--schema`. Every prior scaffold control —
+/// `--mode`, `--name`, `--editor`, TOML fragments,
 /// metadata/presentation/asset flags, `--unattended`, `--format`,
 /// `--dry-run`, `--apply`, `--plan-id`, `--yes`, `--show-content` and every
 /// import or migration control — is removed and rejected by the parser as
 /// an unknown option.
 ///
-/// `--no-interactive` is the deterministic placeholder path: it requires an
-/// explicit `--target` and at least one resource flag, conflicts with
-/// `--editor`, never asks questions and publishes the inert placeholder
-/// tree through the verified no-replace publication boundary. Interactive
+/// `--no-interactive` is the deterministic terminal-free path: it requires
+/// an explicit `--target` and at least one resource flag, never asks
+/// questions and publishes through the verified no-replace publication
+/// boundary. Without `--schema` the resource flags carry bare names and
+/// the inert placeholder tree is published; with `--schema` each flag
+/// occurrence carries one JSON object describing a fully authored
+/// resource, which is validated before anything is written. Interactive
 /// invocation requires a usable terminal and delegates to the creation
 /// forms lane after parsing, pre-answer validation and terminal gating.
 final class PluginScaffoldCommand extends AppCommand {
@@ -118,16 +124,29 @@ final class PluginScaffoldCommand extends AppCommand {
          options: [
            _targetOption,
            _parentOption,
-           _editorOption,
            _skillOption,
            _agentOption,
            _mcpOption,
          ],
-         flags: [_noInteractiveFlag],
+         flags: [_noInteractiveFlag, _schemaFlag],
          longDescription: '''Author one plugin package for one target.
 
-The positional <name> is the manifest name; [description] seeds the manifest description. The repeatable --skill, --agent and --mcp flags commit resource names only — never content — before the forms begin.
-Interactive operation presents the creation forms; --no-interactive instead writes deterministic placeholder files for exactly the committed resource names and never asks questions. Placeholders are incomplete author-only skeletons and may fail `plugin validate` until edited.
+The positional <name> is the manifest name; [description] seeds the manifest description.
+
+Operation modes:
+1. Interactive authoring (default): presents guided forms with multiline instruction-body fields for Skills and Agents. Repeatable --skill, --agent and --mcp flags commit resource names only before the forms begin.
+2. Placeholder creation (--no-interactive): writes deterministic inert placeholder skeletons for bare resource names without a terminal. Placeholders may fail `plugin validate` until edited.
+3. Schema authoring (--no-interactive --schema): accepts one complete JSON object per --skill, --agent or --mcp occurrence, validates the authored package before writing, and publishes without prompts or review.
+
+Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quotes in POSIX shells, and never pass real credential values in command-line arguments):
+  Skill:
+    --skill '{"name":"reviewer","description":"Reviews code.","body":"# Review instructions\\n\\nRead the diff carefully.","modelInvocable":false,"scriptFiles":["./tools/review.sh"],"referenceFiles":["./docs/review-policy.md"],"assetFiles":["./images/example.png"]}'
+  Agent:
+    --agent '{"name":"security-reviewer","description":"Reviews changes for security issues.","body":"# Security instructions\\n\\nLook for vulnerabilities.","tools":["read_file","grep"]}'
+  MCP stdio:
+    --mcp '{"name":"local-tools","transport":"stdio","command":"node","args":["./server.js"],"env":{"LOG_LEVEL":"info"},"cwd":"\${PLUGIN_ROOT}"}'
+  MCP HTTP:
+    --mcp '{"name":"remote-search","transport":"http","url":"https://example.com/mcp","headers":{"Accept":"application/json"}}'
 ''',
        );
 
@@ -142,7 +161,7 @@ Interactive operation presents the creation forms; --no-interactive instead writ
 
   @override
   String get shortDescription =>
-      'Author one plugin package through guided forms or placeholders.';
+      'Author one plugin package through guided forms, placeholders, or JSON.';
 
   @override
   Future<String> run(ValueOf valueOf, List<String> args) async {
@@ -156,11 +175,18 @@ Interactive operation presents the creation forms; --no-interactive instead writ
         : rawDescription;
     final target = valueOf(_targetOption);
     final parent = valueOf(_parentOption);
-    final editor = valueOf(_editorOption);
     final skills = valueOf(_skillOption) ?? const <String>[];
     final agents = valueOf(_agentOption) ?? const <String>[];
     final mcps = valueOf(_mcpOption) ?? const <String>[];
     final noInteractive = valueOf(_noInteractiveFlag);
+    final schema = valueOf(_schemaFlag);
+
+    if (schema && !noInteractive) {
+      throw MambaException(
+        '--schema requires --no-interactive.',
+        exitCode: 4,
+      );
+    }
 
     if (noInteractive) {
       if (target == null) {
@@ -169,20 +195,25 @@ Interactive operation presents the creation forms; --no-interactive instead writ
           exitCode: 4,
         );
       }
-      if (editor != null) {
-        throw MambaException(
-          '--no-interactive conflicts with --editor; placeholders never '
-          'open an editor.',
-          exitCode: 4,
-        );
-      }
       if (skills.isEmpty && agents.isEmpty && mcps.isEmpty) {
         throw MambaException(
           '--no-interactive requires at least one of --skill, --agent or '
-          '--mcp; it creates placeholders only for committed resource names.',
+          '--mcp; it creates resources only for explicit resource flags.',
           exitCode: 4,
         );
       }
+    }
+
+    if (schema) {
+      return _publishSchema(
+        packageName: name,
+        target: target!,
+        parent: parent,
+        description: description,
+        skillJsonList: skills,
+        agentJsonList: agents,
+        mcpJsonList: mcps,
+      );
     }
 
     final seed = PluginScaffoldSetupSeed(
@@ -201,7 +232,7 @@ Interactive operation presents the creation forms; --no-interactive instead writ
     }
 
     if (!noInteractive) {
-      return _runInteractive(seed, description, editor);
+      return _runInteractive(seed, description);
     }
     return _publishPlaceholders(
       seed: seed,
@@ -220,7 +251,6 @@ Interactive operation presents the creation forms; --no-interactive instead writ
   Future<String> _runInteractive(
     PluginScaffoldSetupSeed seed,
     String? description,
-    String? editor,
   ) async {
     final terminal =
         _hasTerminal?.call() ?? (stdin.hasTerminal && stdout.hasTerminal);
@@ -242,13 +272,11 @@ Interactive operation presents the creation forms; --no-interactive instead writ
             ).run(
               seed: invocation.seed,
               description: invocation.description,
-              editor: invocation.editor,
             );
     return lane(
       PluginScaffoldInteractiveInvocation(
         seed: seed,
         description: description,
-        editor: editor,
       ),
     );
   }
@@ -312,6 +340,139 @@ Interactive operation presents the creation forms; --no-interactive instead writ
       'carry no real instructions, name no real executable or endpoint, and '
       'may fail `plugin validate` until edited.',
     );
+    return buffer.toString();
+  }
+
+  /// The terminal-free `--no-interactive --schema` authored publication.
+  Future<String> _publishSchema({
+    required String packageName,
+    required PluginTarget target,
+    required String? parent,
+    required String? description,
+    required List<String> skillJsonList,
+    required List<String> agentJsonList,
+    required List<String> mcpJsonList,
+  }) async {
+    final PluginParsedSchemaResources parsed;
+    try {
+      _setup.preflightSeed(
+        PluginScaffoldSetupSeed(
+          packageName: packageName,
+          target: target,
+          parent: parent,
+          explicitParent: parent != null,
+        ),
+      );
+      parsed = PluginSchemaParser(fileSystem: _fileSystem).parse(
+        target: target,
+        skillJsonList: skillJsonList,
+        agentJsonList: agentJsonList,
+        mcpJsonList: mcpJsonList,
+      );
+      _setup.preflightSeed(
+        PluginScaffoldSetupSeed(
+          packageName: packageName,
+          target: target,
+          parent: parent,
+          explicitParent: parent != null,
+          committedSkillNames: <String>[
+            for (final skill in parsed.skills) skill.name,
+          ],
+          committedAgentNames: <String>[
+            for (final agent in parsed.agents) agent.name,
+          ],
+          committedMcpServerNames: <String>[
+            for (final server in parsed.mcpServers) server.name,
+          ],
+        ),
+      );
+    } on PluginScaffoldSetupUsageException catch (error) {
+      throw MambaException(error.message, exitCode: error.exitCode);
+    } on PluginSchemaParseException catch (error) {
+      throw MambaException(error.message, exitCode: error.exitCode);
+    }
+
+    final String destination;
+    try {
+      destination = _setup.resolveNonInteractiveDestination(
+        parent,
+        packageName,
+      );
+    } on PluginScaffoldSetupUsageException catch (error) {
+      throw MambaException(error.message, exitCode: error.exitCode);
+    }
+
+    final source = PluginPackageSource(
+      metadata: PluginMetadata(name: packageName, description: description),
+      authoredSkills: parsed.skills,
+      agents: parsed.agents,
+      mcpServers: parsed.mcpServers,
+    );
+    final PluginEmittedPackage package;
+    try {
+      package = const PluginPackageEmitter().emit(source, target);
+    } on MambaException catch (error) {
+      throw MambaException(error.message, exitCode: 4);
+    }
+
+    final validation = validatePluginPackageInMemory(package);
+    if (!validation.valid) {
+      throw MambaException(
+        _renderSchemaValidationFailure(validation),
+        exitCode: 4,
+      );
+    }
+
+    final result = await _publication.publish(
+      PluginPublicationRequest.forPackage(
+        destination: destination,
+        package: package,
+        validateStaged: (stagedRoot) async {
+          final report = PluginPackageValidator(
+            fileSystem: _fileSystem,
+          ).validate(stagedRoot, target);
+          if (!report.valid) {
+            throw MambaException(
+              'The staged package no longer passes static validation; '
+              'nothing was published.\n'
+              '${_renderSchemaValidationFailure(report)}',
+              exitCode: 4,
+            );
+          }
+        },
+      ),
+    );
+    if (result.status == PluginPublicationStatus.uncertain) {
+      throw MambaException(
+        pluginPublicationUncertainMessage(result),
+        exitCode: 1,
+      );
+    }
+
+    final buffer = StringBuffer()
+      ..writeln(
+        'Scaffolded authored plugin package '
+        '"$packageName" for ${target.spelling} at $destination.',
+      )
+      ..writeln('Files:');
+    for (final file in package.files) {
+      buffer.writeln('  ${file.path}');
+    }
+    return buffer.toString();
+  }
+
+  static String _renderSchemaValidationFailure(PluginPackageReport report) {
+    final buffer = StringBuffer(
+      'Static plugin package validation failed; nothing was published.\n'
+      'Diagnostics:',
+    );
+    for (final diagnostic in report.diagnostics) {
+      buffer.write(
+        '\n  [${diagnostic.severity.name}] ${diagnostic.code}'
+        '${diagnostic.field == null ? '' : ' ${diagnostic.field}'}: '
+        '${diagnostic.message}',
+      );
+    }
     return buffer.toString();
   }
 }

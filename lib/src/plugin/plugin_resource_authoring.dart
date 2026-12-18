@@ -75,34 +75,11 @@ Map<String, Object?> redactedPluginMcpServerFields(PluginMcpServer server) {
   };
 }
 
-/// The narrow editor handoff seam for one fresh instruction-bearing resource.
-///
-/// This type deliberately carries only the resource identity and exact edited
-/// body bytes. It does not launch an editor, own a draft, or encode terminal
-/// orchestration; the editor lane supplies these values at the resource
-/// boundary. Creation validation still treats a missing, non-UTF-8, or blank
-/// body as invalid because the emitted domain model requires one.
-final class PluginInstructionBodyHandoff {
-  PluginInstructionBodyHandoff({
-    required this.type,
-    required this.name,
-    required List<int> bodyBytes,
-  }) : bodyBytes = List<int>.unmodifiable(bodyBytes);
-
-  /// The resource kind the body belongs to.
-  final PluginCreationResourceType type;
-
-  /// The fixed resource name.
-  final String name;
-
-  /// Exact edited UTF-8 body bytes. They are never trimmed or normalized.
-  final List<int> bodyBytes;
-}
-
 /// UI-independent answers of one generated Skill field set.
 final class PluginSkillAuthoringAnswers {
   const PluginSkillAuthoringAnswers({
     this.description = '',
+    this.body = '',
     this.scriptFilePaths = const <String>[],
     this.referenceFilePaths = const <String>[],
     this.assetFilePaths = const <String>[],
@@ -111,6 +88,9 @@ final class PluginSkillAuthoringAnswers {
 
   /// Raw required description answer.
   final String description;
+
+  /// Raw required multiline instruction body answer.
+  final String body;
 
   /// Exact local source paths selected for `scripts/`.
   final List<String> scriptFilePaths;
@@ -127,53 +107,20 @@ final class PluginSkillAuthoringAnswers {
 
 /// UI-independent answers of one generated Agent field set.
 final class PluginAgentAuthoringAnswers {
-  const PluginAgentAuthoringAnswers({this.description = '', this.tools = ''});
+  const PluginAgentAuthoringAnswers({
+    this.description = '',
+    this.tools = '',
+    this.body = '',
+  });
 
   /// Raw required description answer.
   final String description;
 
   /// Raw newline-delimited optional tool list.
   final String tools;
-}
 
-/// The validated Skill answers captured before the external-editor handoff.
-///
-/// Splitting at this boundary lets the editor open after the required
-/// description but before supporting-file and invocation questions while the
-/// logical wireframe remains one resource field-set sequence.
-final class PluginSkillAuthoringPrelude {
-  const PluginSkillAuthoringPrelude({
-    required this.resourceName,
-    required this.description,
-  });
-
-  /// The fixed resource name this partial value belongs to.
-  final String resourceName;
-
-  /// The normalized nonblank description.
-  final String description;
-}
-
-/// The validated Agent answers captured before the external-editor handoff.
-///
-/// Agents have no post-editor input surface: description and tools precede
-/// the handoff, and the exact collected body completes the resource.
-final class PluginAgentAuthoringPrelude {
-  const PluginAgentAuthoringPrelude({
-    required this.resourceName,
-    required this.description,
-    this.tools = '',
-  });
-
-  /// The fixed resource name this partial value belongs to.
-  final String resourceName;
-
-  /// The normalized nonblank description.
-  final String description;
-
-  /// The raw newline-delimited tools answer. Entries are validated here but
-  /// preserved in raw form so final conversion remains single-owner parsing.
-  final String tools;
+  /// Raw required multiline instruction body answer.
+  final String body;
 }
 
 /// UI-independent answers of generated MCP transport and detail field sets.
@@ -261,27 +208,20 @@ final class PluginResourceAuthoringRejected<T>
 /// packages.
 ///
 /// The service owns newline parsing, target/transport shape rules, file
-/// admission and copy budgets, editor-handoff body validation, and conversion
+/// admission and copy budgets, instruction-body validation, and conversion
 /// to the emitter/model foundation types. Noctua composition code only
 /// extracts fixed answers and maps [PluginResourceValidationIssue] to Noctua
 /// issues, preserving form state after failures.
 final class PluginResourceAuthoring {
   PluginResourceAuthoring({
     this.fileSystem = const local.LocalFileSystem(),
-    List<PluginInstructionBodyHandoff> bodyHandoffs =
-        const <PluginInstructionBodyHandoff>[],
     this.maxFileBytes = defaultPluginResourceFileBytes,
     this.maxAggregateBytes = defaultPluginResourceAggregateBytes,
     this.maxInstructionBodyBytes = defaultPluginInstructionBodyBytes,
-  }) : bodyHandoffs = List<PluginInstructionBodyHandoff>.unmodifiable(
-         bodyHandoffs,
-       );
+  });
 
   /// The filesystem supporting files are admitted and read through.
   final fslib.FileSystem fileSystem;
-
-  /// Exact body bytes supplied at editor handoff boundaries.
-  final List<PluginInstructionBodyHandoff> bodyHandoffs;
 
   /// Maximum bytes admitted for one copied supporting file.
   final int maxFileBytes;
@@ -289,47 +229,8 @@ final class PluginResourceAuthoring {
   /// Maximum total bytes admitted for one Skill's copied supporting files.
   final int maxAggregateBytes;
 
-  /// Maximum exact bytes admitted for one edited instruction body.
+  /// Maximum exact bytes admitted for one instruction body.
   final int maxInstructionBodyBytes;
-
-  /// Validates the Skill inputs that precede the editor handoff.
-  PluginResourceAuthoringResolution<PluginSkillAuthoringPrelude>
-  resolveSkillPrelude(PluginCreationResourceName resource, String description) {
-    final issues = _skillDescriptionIssues(resource.name, description);
-    if (issues.isNotEmpty) {
-      return PluginResourceAuthoringRejected<PluginSkillAuthoringPrelude>(
-        issues,
-      );
-    }
-    return PluginResourceAuthoringAccepted<PluginSkillAuthoringPrelude>(
-      PluginSkillAuthoringPrelude(
-        resourceName: resource.name,
-        description: description.trim(),
-      ),
-    );
-  }
-
-  /// Validates the Agent inputs that precede the editor handoff.
-  PluginResourceAuthoringResolution<PluginAgentAuthoringPrelude>
-  resolveAgentPrelude(
-    PluginCreationResourceName resource,
-    PluginTarget target,
-    PluginAgentAuthoringAnswers answers,
-  ) {
-    final issues = _agentPreludeIssues(resource, target, answers);
-    if (issues.isNotEmpty) {
-      return PluginResourceAuthoringRejected<PluginAgentAuthoringPrelude>(
-        issues,
-      );
-    }
-    return PluginResourceAuthoringAccepted<PluginAgentAuthoringPrelude>(
-      PluginAgentAuthoringPrelude(
-        resourceName: resource.name,
-        description: answers.description.trim(),
-        tools: answers.tools,
-      ),
-    );
-  }
 
   /// Validates and converts one fresh Skill field-set submission.
   PluginResourceAuthoringResolution<PluginAuthoredSkill> resolveSkill(
@@ -342,10 +243,8 @@ final class PluginResourceAuthoring {
     ).toList();
     final description = answers.description.trim();
 
-    final bodyError = _bodyError(
-      PluginCreationResourceType.skill,
-      resource.name,
-    );
+    final bodyBytes = utf8.encode(answers.body);
+    final bodyError = _bodyError(answers.body, bodyBytes);
     if (bodyError != null) {
       issues.add(
         PluginResourceValidationIssue(
@@ -362,12 +261,11 @@ final class PluginResourceAuthoring {
       return PluginResourceAuthoringRejected<PluginAuthoredSkill>(issues);
     }
 
-    final body = _bodyFor(PluginCreationResourceType.skill, resource.name)!;
     return PluginResourceAuthoringAccepted<PluginAuthoredSkill>(
       PluginAuthoredSkill(
         name: resource.name,
         description: description,
-        bodyBytes: body,
+        bodyBytes: bodyBytes,
         modelInvocable: answers.modelInvocable,
         scriptFiles: admission.scriptFiles,
         referenceFiles: admission.referenceFiles,
@@ -385,14 +283,12 @@ final class PluginResourceAuthoring {
     PluginTarget target,
     PluginAgentAuthoringAnswers answers,
   ) {
-    final issues = _agentPreludeIssues(resource, target, answers);
+    final issues = _agentFieldIssues(resource, target, answers);
     final description = answers.description.trim();
     final parsedTools = parseNewlineList(answers.tools);
 
-    final bodyError = _bodyError(
-      PluginCreationResourceType.agent,
-      resource.name,
-    );
+    final bodyBytes = utf8.encode(answers.body);
+    final bodyError = _bodyError(answers.body, bodyBytes);
     if (bodyError != null) {
       issues.add(
         PluginResourceValidationIssue(
@@ -409,8 +305,84 @@ final class PluginResourceAuthoring {
       PluginAuthoredAgent(
         name: resource.name,
         description: description,
-        bodyBytes: _bodyFor(PluginCreationResourceType.agent, resource.name)!,
+        bodyBytes: bodyBytes,
         tools: parsedTools.entries.isEmpty ? null : parsedTools.entries,
+      ),
+    );
+  }
+
+  /// Validates and converts one structured Agent submission (e.g. schema mode).
+  PluginResourceAuthoringResolution<PluginAuthoredAgent> resolveAgentStructured(
+    PluginCreationResourceName resource,
+    PluginTarget target, {
+    required String description,
+    required String body,
+    List<String> tools = const <String>[],
+  }) {
+    final issues = <PluginResourceValidationIssue>[];
+    if (!pluginCreationTargetSupportsAgents(target)) {
+      issues.add(
+        PluginResourceValidationIssue(
+          label: pluginAgentDescriptionLabel(resource.name),
+          code: 'unsupported-agent',
+          message: 'The generic target does not support Agent resources.',
+        ),
+      );
+    }
+    final trimmedDescription = description.trim();
+    if (trimmedDescription.isEmpty) {
+      issues.add(
+        PluginResourceValidationIssue(
+          label: pluginAgentDescriptionLabel(resource.name),
+          code: 'required-description',
+          message: 'Describe the Agent.',
+        ),
+      );
+    }
+    final normalizedTools = tools.map((tool) => tool.trim()).toList();
+    final seenTools = <String>{};
+    for (final tool in normalizedTools) {
+      if (tool.isEmpty) {
+        issues.add(
+          PluginResourceValidationIssue(
+            label: pluginAgentToolsLabel(resource.name),
+            code: 'blank-tool',
+            message: 'Tool entries must not be blank.',
+          ),
+        );
+        break;
+      }
+      if (!seenTools.add(tool)) {
+        issues.add(
+          PluginResourceValidationIssue(
+            label: pluginAgentToolsLabel(resource.name),
+            code: 'duplicate-tool',
+            message: 'The tool "$tool" is declared twice.',
+          ),
+        );
+        break;
+      }
+    }
+    final bodyBytes = utf8.encode(body);
+    final bodyError = _bodyError(body, bodyBytes);
+    if (bodyError != null) {
+      issues.add(
+        PluginResourceValidationIssue(
+          label: pluginAgentBodyLabel(resource.name),
+          code: bodyError.code,
+          message: bodyError.message,
+        ),
+      );
+    }
+    if (issues.isNotEmpty) {
+      return PluginResourceAuthoringRejected<PluginAuthoredAgent>(issues);
+    }
+    return PluginResourceAuthoringAccepted<PluginAuthoredAgent>(
+      PluginAuthoredAgent(
+        name: resource.name,
+        description: trimmedDescription,
+        bodyBytes: bodyBytes,
+        tools: normalizedTools.isEmpty ? null : normalizedTools,
       ),
     );
   }
@@ -441,7 +413,7 @@ final class PluginResourceAuthoring {
     return const <PluginResourceValidationIssue>[];
   }
 
-  List<PluginResourceValidationIssue> _agentPreludeIssues(
+  List<PluginResourceValidationIssue> _agentFieldIssues(
     PluginCreationResourceName resource,
     PluginTarget target,
     PluginAgentAuthoringAnswers answers,
@@ -523,6 +495,96 @@ final class PluginResourceAuthoring {
     };
   }
 
+  /// Validates and converts one structured stdio MCP server (e.g. schema mode).
+  PluginResourceAuthoringResolution<PluginMcpServer> resolveStdioMcpStructured(
+    PluginCreationResourceName resource,
+    PluginTarget target, {
+    required String command,
+    List<String> args = const <String>[],
+    Map<String, String> env = const <String, String>{},
+    String? cwd,
+  }) {
+    final issues = <PluginResourceValidationIssue>[];
+    final trimmedCommand = command.trim();
+    _addStdioCommandIssues(
+      issues,
+      label: pluginMcpCommandLabel(resource.name),
+      command: trimmedCommand,
+    );
+
+    final normalizedEnv = _validateStructuredMap(
+      env,
+      label: pluginMcpEnvLabel(resource.name),
+      issues: issues,
+      headerNames: false,
+      caseSensitiveKeys: true,
+      noun: 'environment',
+    );
+    _addReservedPortableEnvIssue(
+      issues,
+      label: pluginMcpEnvLabel(resource.name),
+      target: target,
+      envKeys: normalizedEnv.keys,
+    );
+
+    final trimmedCwd = cwd?.trim() ?? '';
+    _addStdioCwdIssues(
+      issues,
+      label: pluginMcpCwdLabel(resource.name),
+      target: target,
+      cwd: trimmedCwd,
+    );
+
+    if (issues.isNotEmpty) {
+      return PluginResourceAuthoringRejected<PluginMcpServer>(issues);
+    }
+    return PluginResourceAuthoringAccepted<PluginMcpServer>(
+      PluginMcpServer(
+        name: resource.name,
+        transport: McpTransport.stdio,
+        command: trimmedCommand,
+        args: args.map((arg) => arg.trim()).toList(),
+        env: normalizedEnv,
+        cwd: trimmedCwd.isEmpty ? null : trimmedCwd,
+      ),
+    );
+  }
+
+  /// Validates and converts one structured HTTP MCP server (e.g. schema mode).
+  PluginResourceAuthoringResolution<PluginMcpServer> resolveHttpMcpStructured(
+    PluginCreationResourceName resource, {
+    required String url,
+    Map<String, String> headers = const <String, String>{},
+  }) {
+    final issues = <PluginResourceValidationIssue>[];
+    final trimmedUrl = url.trim();
+    _addHttpUrlIssues(
+      issues,
+      label: pluginMcpUrlLabel(resource.name),
+      url: trimmedUrl,
+    );
+
+    final normalizedHeaders = _validateStructuredMap(
+      headers,
+      label: pluginMcpHeadersLabel(resource.name),
+      issues: issues,
+      headerNames: true,
+      caseSensitiveKeys: false,
+      noun: 'header',
+    );
+    if (issues.isNotEmpty) {
+      return PluginResourceAuthoringRejected<PluginMcpServer>(issues);
+    }
+    return PluginResourceAuthoringAccepted<PluginMcpServer>(
+      PluginMcpServer(
+        name: resource.name,
+        transport: McpTransport.http,
+        url: trimmedUrl,
+        headers: normalizedHeaders,
+      ),
+    );
+  }
+
   PluginResourceAuthoringResolution<PluginMcpServer> _resolveStdioMcp(
     PluginCreationResourceName resource,
     PluginTarget target,
@@ -545,23 +607,11 @@ final class PluginResourceAuthoring {
     );
 
     final command = answers.command?.trim() ?? '';
-    if (command.isEmpty) {
-      issues.add(
-        PluginResourceValidationIssue(
-          label: pluginMcpCommandLabel(resource.name),
-          code: 'required-command',
-          message: 'The stdio command must not be blank.',
-        ),
-      );
-    } else if (!_isValidMcpCommand(command)) {
-      issues.add(
-        PluginResourceValidationIssue(
-          label: pluginMcpCommandLabel(resource.name),
-          code: 'invalid-command',
-          message: 'The stdio command must be a bare executable name or a safe ./ package-relative path.',
-        ),
-      );
-    }
+    _addStdioCommandIssues(
+      issues,
+      label: pluginMcpCommandLabel(resource.name),
+      command: command,
+    );
 
     final args = parseNewlineList(answers.args).entries;
     final env = _validateKeyValues(
@@ -572,42 +622,20 @@ final class PluginResourceAuthoring {
       caseSensitiveKeys: true,
       noun: 'environment',
     );
-    if (target == PluginTarget.portable &&
-        env.keys.any((key) => key == 'PLUGIN_ROOT' || key == 'PLUGIN_DATA')) {
-      issues.add(
-        PluginResourceValidationIssue(
-          label: pluginMcpEnvLabel(resource.name),
-          code: 'reserved-environment-key',
-          message:
-              'The generic target reserves PLUGIN_ROOT and PLUGIN_DATA; '
-              'MCP environment entries must not override them.',
-        ),
-      );
-    }
+    _addReservedPortableEnvIssue(
+      issues,
+      label: pluginMcpEnvLabel(resource.name),
+      target: target,
+      envKeys: env.keys,
+    );
 
     final cwd = answers.cwd?.trim() ?? '';
-    if (cwd.isNotEmpty && target == PluginTarget.claude) {
-      issues.add(
-        PluginResourceValidationIssue(
-          label: pluginMcpCwdLabel(resource.name),
-          code: 'unsupported-cwd',
-          message:
-              'The claude target cannot express a stdio working directory.',
-        ),
-      );
-    } else if (cwd.isNotEmpty &&
-        target == PluginTarget.portable &&
-        !_isValidPortableCwd(cwd)) {
-      issues.add(
-        PluginResourceValidationIssue(
-          label: pluginMcpCwdLabel(resource.name),
-          code: 'invalid-cwd',
-          message:
-              'The generic target cwd must stay inside ./, '
-              r'${PLUGIN_ROOT}, or ${PLUGIN_DATA}.',
-        ),
-      );
-    }
+    _addStdioCwdIssues(
+      issues,
+      label: pluginMcpCwdLabel(resource.name),
+      target: target,
+      cwd: cwd,
+    );
 
     if (issues.isNotEmpty) {
       return PluginResourceAuthoringRejected<PluginMcpServer>(issues);
@@ -659,26 +687,11 @@ final class PluginResourceAuthoring {
     );
 
     final url = answers.url?.trim() ?? '';
-    if (url.isEmpty) {
-      issues.add(
-        PluginResourceValidationIssue(
-          label: pluginMcpUrlLabel(resource.name),
-          code: 'required-url',
-          message: 'The streamable HTTP URL must not be blank.',
-        ),
-      );
-    } else {
-      final error = mcpHttpEndpointError(url);
-      if (error != null) {
-        issues.add(
-          PluginResourceValidationIssue(
-            label: pluginMcpUrlLabel(resource.name),
-            code: 'invalid-url',
-            message: error,
-          ),
-        );
-      }
-    }
+    _addHttpUrlIssues(
+      issues,
+      label: pluginMcpUrlLabel(resource.name),
+      url: url,
+    );
 
     final headers = _validateKeyValues(
       answers.headers,
@@ -699,6 +712,110 @@ final class PluginResourceAuthoring {
         headers: headers,
       ),
     );
+  }
+
+  void _addStdioCommandIssues(
+    List<PluginResourceValidationIssue> issues, {
+    required String label,
+    required String command,
+  }) {
+    if (command.isEmpty) {
+      issues.add(
+        PluginResourceValidationIssue(
+          label: label,
+          code: 'required-command',
+          message: 'The stdio command must not be blank.',
+        ),
+      );
+    } else if (!_isValidMcpCommand(command)) {
+      issues.add(
+        PluginResourceValidationIssue(
+          label: label,
+          code: 'invalid-command',
+          message:
+              'The stdio command must be a bare executable name or a safe ./ package-relative path.',
+        ),
+      );
+    }
+  }
+
+  void _addReservedPortableEnvIssue(
+    List<PluginResourceValidationIssue> issues, {
+    required String label,
+    required PluginTarget target,
+    required Iterable<String> envKeys,
+  }) {
+    if (target == PluginTarget.portable &&
+        envKeys.any((key) => key == 'PLUGIN_ROOT' || key == 'PLUGIN_DATA')) {
+      issues.add(
+        PluginResourceValidationIssue(
+          label: label,
+          code: 'reserved-environment-key',
+          message:
+              'The generic target reserves PLUGIN_ROOT and PLUGIN_DATA; '
+              'MCP environment entries must not override them.',
+        ),
+      );
+    }
+  }
+
+  /// Adds stdio `cwd` issues. An empty (blank) cwd means the field was
+  /// omitted, matching the interactive form contract.
+  void _addStdioCwdIssues(
+    List<PluginResourceValidationIssue> issues, {
+    required String label,
+    required PluginTarget target,
+    required String cwd,
+  }) {
+    if (cwd.isEmpty) return;
+    if (target == PluginTarget.claude) {
+      issues.add(
+        PluginResourceValidationIssue(
+          label: label,
+          code: 'unsupported-cwd',
+          message:
+              'The claude target cannot express a stdio working directory.',
+        ),
+      );
+    } else if (target == PluginTarget.portable &&
+        !_isValidPortableCwd(cwd)) {
+      issues.add(
+        PluginResourceValidationIssue(
+          label: label,
+          code: 'invalid-cwd',
+          message:
+              'The generic target cwd must stay inside ./, '
+              r'${PLUGIN_ROOT}, or ${PLUGIN_DATA}.',
+        ),
+      );
+    }
+  }
+
+  void _addHttpUrlIssues(
+    List<PluginResourceValidationIssue> issues, {
+    required String label,
+    required String url,
+  }) {
+    if (url.isEmpty) {
+      issues.add(
+        PluginResourceValidationIssue(
+          label: label,
+          code: 'required-url',
+          message: 'The streamable HTTP URL must not be blank.',
+        ),
+      );
+      return;
+    }
+    final error = mcpHttpEndpointError(url);
+    if (error != null) {
+      issues.add(
+        PluginResourceValidationIssue(
+          label: label,
+          code: 'invalid-url',
+          message: error,
+        ),
+      );
+    }
   }
 
   static bool _hasScalar(String? value) =>
@@ -873,6 +990,81 @@ final class PluginResourceAuthoring {
       }
       values.putIfAbsent(entry.key, () => entry.value);
     }
+    _addKeyValueMapIssues(
+      issues,
+      label: label,
+      noun: noun,
+      caseSensitiveKeys: caseSensitiveKeys,
+      duplicates: duplicates,
+      credentialKeys: credentialKeys,
+      invalidHeaderNames: invalidHeaderNames,
+    );
+    return values;
+  }
+
+  /// Validates one structured key/value map the same way the newline-list
+  /// form does — edge-trimmed keys and values, duplicate detection on the
+  /// trimmed (and case-folded for headers) key — and returns the normalized
+  /// map to store. The normalized map is only consumed when no issues were
+  /// recorded, so post-trim key collisions always surface as duplicates.
+  Map<String, String> _validateStructuredMap(
+    Map<String, String> map, {
+    required String label,
+    required List<PluginResourceValidationIssue> issues,
+    required bool headerNames,
+    required bool caseSensitiveKeys,
+    required String noun,
+  }) {
+    final normalized = <String, String>{};
+    final seen = <String>{};
+    final duplicates = <String>[];
+    final credentialKeys = <String>[];
+    final invalidHeaderNames = <String>[];
+    for (final entry in map.entries) {
+      final key = entry.key.trim();
+      if (key.isEmpty) {
+        issues.add(
+          PluginResourceValidationIssue(
+            label: label,
+            code: 'invalid-key-value-entry',
+            message: 'The $noun key must not be blank.',
+          ),
+        );
+        continue;
+      }
+      final duplicateKey = caseSensitiveKeys ? key : key.toLowerCase();
+      if (!seen.add(duplicateKey) && !duplicates.contains(key)) {
+        duplicates.add(key);
+      }
+      if (_isCredentialLikeKey(key) && !credentialKeys.contains(key)) {
+        credentialKeys.add(key);
+      }
+      if (headerNames && !isValidHttpFieldName(key)) {
+        invalidHeaderNames.add(key);
+      }
+      normalized.putIfAbsent(key, () => entry.value.trim());
+    }
+    _addKeyValueMapIssues(
+      issues,
+      label: label,
+      noun: noun,
+      caseSensitiveKeys: caseSensitiveKeys,
+      duplicates: duplicates,
+      credentialKeys: credentialKeys,
+      invalidHeaderNames: invalidHeaderNames,
+    );
+    return normalized;
+  }
+
+  void _addKeyValueMapIssues(
+    List<PluginResourceValidationIssue> issues, {
+    required String label,
+    required String noun,
+    required bool caseSensitiveKeys,
+    required List<String> duplicates,
+    required List<String> credentialKeys,
+    required List<String> invalidHeaderNames,
+  }) {
     if (duplicates.isNotEmpty) {
       issues.add(
         PluginResourceValidationIssue(
@@ -903,7 +1095,6 @@ final class PluginResourceAuthoring {
         ),
       );
     }
-    return values;
   }
 
   /// Whether a copied file basename is creatable across supported desktop
@@ -924,45 +1115,26 @@ final class PluginResourceAuthoring {
     }.contains(deviceStem);
   }
 
-  List<int>? _bodyFor(PluginCreationResourceType type, String name) {
-    for (final handoff in bodyHandoffs) {
-      if (handoff.type == type && handoff.name == name) {
-        return handoff.bodyBytes;
-      }
-    }
-    return null;
-  }
-
-  ({String code, String message})? _bodyError(
-    PluginCreationResourceType type,
-    String name,
-  ) {
-    final bytes = _bodyFor(type, name);
-    if (bytes == null) {
+  ({String code, String message})? _bodyError(String body, List<int> bytes) {
+    if (body.trim().isEmpty) {
       return (
-        code: 'missing-instruction-body',
-        message: 'The external-editor handoff did not supply a body.',
+        code: 'blank-instruction-body',
+        message: 'The instruction body must not be blank.',
+      );
+    }
+    // `String.runes` yields supplementary code points for valid surrogate
+    // pairs, so a rune inside the surrogate range is necessarily unpaired
+    // and cannot be encoded as UTF-8.
+    if (body.runes.any((rune) => rune >= 0xD800 && rune <= 0xDFFF)) {
+      return (
+        code: 'invalid-instruction-body',
+        message: 'The instruction body must be valid Unicode text.',
       );
     }
     if (bytes.length > maxInstructionBodyBytes) {
       return (
         code: 'instruction-body-over-limit',
-        message: 'The edited instruction body exceeds the size limit.',
-      );
-    }
-    final String decoded;
-    try {
-      decoded = utf8.decode(bytes);
-    } on FormatException {
-      return (
-        code: 'invalid-instruction-body',
-        message: 'The edited instruction body is not valid UTF-8.',
-      );
-    }
-    if (decoded.trim().isEmpty) {
-      return (
-        code: 'blank-instruction-body',
-        message: 'The edited instruction body must not be blank.',
+        message: 'The instruction body exceeds the size limit.',
       );
     }
     return null;

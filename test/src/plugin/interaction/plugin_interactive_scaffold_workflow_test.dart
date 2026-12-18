@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:agent_resource/src/lifecycle/management_documents.dart';
 import 'package:agent_resource/src/mcp/mcp_types.dart';
 import 'package:agent_resource/src/plugin/interaction/noctua_form_session_adapter.dart';
 import 'package:agent_resource/src/plugin/interaction/plugin_interactive_scaffold_workflow.dart';
@@ -11,11 +12,8 @@ import 'package:agent_resource/src/plugin/plugin_package_report.dart';
 import 'package:agent_resource/src/plugin/plugin_package_source.dart';
 import 'package:agent_resource/src/plugin/plugin_resource_authoring.dart';
 import 'package:agent_resource/src/plugin/plugin_target.dart';
-import 'package:agent_resource/src/services/lifecycle_state_service.dart';
-import 'package:agent_resource/src/services/plugin_body_collection_service.dart';
 import 'package:agent_resource/src/services/plugin_publication_service.dart';
 import 'package:agent_resource/src/skill_validation.dart';
-import 'package:crypto/crypto.dart';
 import 'package:file/memory.dart';
 import 'package:mamba/mamba.dart';
 import 'package:noctua/noctua.dart';
@@ -30,9 +28,7 @@ void main() {
   const agentBody = 'Exact agent body\\r\\nPreserve CRLF.\\r\\n';
 
   late MemoryFileSystem fs;
-  late LifecycleOptions lifecycleOptions;
   late List<String> events;
-  late List<String> cleanedDrafts;
   late PluginInteractiveReview? capturedReview;
   late bool publishDecision;
   late _RecordingPublication publication;
@@ -68,43 +64,16 @@ void main() {
         committedMcpServerNames: const <String>['backend', 'remote'],
       );
 
-  PluginBodyCollected collectedBody(String name, PluginBodyResourceKind kind) {
-    final text = kind == PluginBodyResourceKind.skill ? skillBody : agentBody;
-    final bytes = utf8.encode(text);
-    final path = '/state/draft-$name';
-    fs.directory(path).createSync(recursive: true);
-    fs.file('$path/body.md').writeAsBytesSync(bytes);
-    return PluginBodyCollected(
-      draftId: 'draft-$name',
-      draftPath: path,
-      text: text,
-      byteLength: bytes.length,
-      sha256: sha256.convert(bytes).toString(),
-    );
-  }
-
   Future<PluginInteractiveResourceResult> authoredResource(
     PluginCreationResourceName resource,
-    PluginInteractiveBodyCollector collectBody,
   ) async {
-    Future<(PluginBodyCollected, List<int>)> collect() async {
-      final outcome = await collectBody();
-      if (outcome is PluginBodyDiscarded) {
-        throw StateError('unexpected discard in the default test runner');
-      }
-      final collected = outcome as PluginBodyCollected;
-      return (collected, utf8.encode(collected.text));
-    }
-
     switch (resource.type) {
       case PluginCreationResourceType.skill:
-        final (collected, bodyBytes) = await collect();
         return PluginInteractiveSkillResult(
-          body: collected,
-          resource: PluginAuthoredSkill(
+          PluginAuthoredSkill(
             name: resource.name,
             description: 'Alpha skill description',
-            bodyBytes: bodyBytes,
+            bodyBytes: utf8.encode(skillBody),
             scriptFiles: const <PluginSkillFile>[
               PluginSkillFile(basename: 'run.sh', bytes: <int>[1, 2, 3]),
             ],
@@ -117,13 +86,11 @@ void main() {
           ),
         );
       case PluginCreationResourceType.agent:
-        final (collected, bodyBytes) = await collect();
         return PluginInteractiveAgentResult(
-          body: collected,
-          resource: PluginAuthoredAgent(
+          PluginAuthoredAgent(
             name: resource.name,
             description: 'Reviewer agent description',
-            bodyBytes: bodyBytes,
+            bodyBytes: utf8.encode(agentBody),
             tools: const <String>['Read', 'Grep'],
           ),
         );
@@ -154,8 +121,6 @@ void main() {
     PluginInteractiveResourceRunner? resourceRunner,
     PluginInteractiveMetadataRunner? metadataRunner,
     PluginInteractiveReviewRunner? reviewRunner,
-    PluginInteractiveBodyRunner? bodyRunner,
-    PluginInteractiveDraftCleanupRunner? draftCleanupRunner,
     PluginInteractivePackageValidation? validatePackage,
     NoctuaFormSessionAdapter? forms,
     bool useDefaultResourceRunner = false,
@@ -169,7 +134,6 @@ void main() {
     return PluginInteractiveScaffoldWorkflow(
       fileSystem: fs,
       publication: publication,
-      lifecycleOptions: lifecycleOptions,
       forms: forms,
       setupRunner:
           setupRunner ??
@@ -177,46 +141,14 @@ void main() {
             events.add('setup');
             return FormSessionResult.completed(setup);
           },
-      bodyRunner:
-          bodyRunner ??
-          (
-            options, {
-            required kind,
-            required name,
-            required profile,
-            editorChoice,
-            validateBody,
-          }) async {
-            events.add('body:${kind.name}:$name');
-            final outcome = collectedBody(name, kind);
-            expect(
-              validateBody?.call(
-                PluginBodyCandidate(
-                  text: outcome.text,
-                  byteLength: outcome.byteLength,
-                ),
-              ),
-              isNull,
-            );
-            return outcome;
-          },
       resourceRunner: useDefaultResourceRunner
           ? null
           : resourceRunner ??
-                (setup, resource, collectBody) async {
-                  final instructionBearing =
-                      resource.type != PluginCreationResourceType.mcpServer;
+                (setup, resource) async {
                   events.add(
-                    instructionBearing
-                        ? 'resource-pre:${resource.type.name}:${resource.name}'
-                        : 'resource:${resource.type.name}:${resource.name}',
+                    'resource:${resource.type.name}:${resource.name}',
                   );
-                  final result = await authoredResource(resource, collectBody);
-                  if (instructionBearing) {
-                    events.add(
-                      'resource-post:${resource.type.name}:${resource.name}',
-                    );
-                  }
+                  final result = await authoredResource(resource);
                   return FormSessionResult.completed(result);
                 },
       metadataRunner:
@@ -239,20 +171,6 @@ void main() {
             capturedReview = review;
             return FormSessionResult.completed(publishDecision);
           },
-      draftCleanupRunner:
-          draftCleanupRunner ??
-          (options, draftIds) async {
-            final ids = draftIds.toList();
-            events.add('cleanup:${ids.join(',')}');
-            cleanedDrafts.addAll(ids);
-            for (final id in ids) {
-              fs.directory('/state/$id').deleteSync(recursive: true);
-            }
-            return PluginDraftCleanupReport(
-              cleanedDraftIds: ids,
-              failures: const <PluginDraftCleanupFailure>[],
-            );
-          },
       validatePackage:
           validatePackage ??
           (package) {
@@ -268,7 +186,6 @@ void main() {
   ) => workflow.run(
     seed: seedFor(target),
     description: 'A demonstration plugin',
-    editor: 'test-editor',
   );
 
   setUp(() {
@@ -276,23 +193,14 @@ void main() {
     fs.directory('/workspace').createSync(recursive: true);
     fs.directory('/home/user').createSync(recursive: true);
     fs.currentDirectory = '/workspace';
-    lifecycleOptions = LifecycleOptions(
-      processWorkingDirectory: '/workspace',
-      environment: const <String, String>{'HOME': '/home/user'},
-      scope: LifecycleScope.user,
-      cwd: '/workspace',
-      home: '/home/user',
-      stateDir: '/state',
-    );
     events = <String>[];
-    cleanedDrafts = <String>[];
     capturedReview = null;
     publishDecision = true;
     publication = _RecordingPublication(onPublish: () => events.add('publish'));
   });
 
   group('end-to-end ordering and success', () {
-    test('composes setup, strict resource order, metadata, validation, review, one publication, and cleanup', () async {
+    test('composes setup, strict resource order, metadata, validation, review, and one publication', () async {
       final output = await runWorkflow(
         buildWorkflow(target: PluginTarget.claude),
         PluginTarget.claude,
@@ -300,24 +208,18 @@ void main() {
 
       expect(events, <String>[
         'setup',
-        'resource-pre:skill:alpha',
-        'body:skill:alpha',
-        'resource-post:skill:alpha',
-        'resource-pre:agent:reviewer',
-        'body:agent:reviewer',
-        'resource-post:agent:reviewer',
+        'resource:skill:alpha',
+        'resource:agent:reviewer',
         'resource:mcpServer:backend',
         'resource:mcpServer:remote',
         'metadata',
         'validate',
         'review',
         'publish',
-        'cleanup:draft-alpha,draft-reviewer',
       ]);
       expect(publication.calls, 1);
       expect(publication.requests.single.destination, '/workspace/demo-plugin');
       expect(publication.requests.single.validateStaged, isNotNull);
-      expect(cleanedDrafts, <String>['draft-alpha', 'draft-reviewer']);
       expect(output, contains('Published plugin package'));
       expect(output, contains('/workspace/demo-plugin'));
       expect(output, contains('Next steps'));
@@ -326,7 +228,7 @@ void main() {
       expect(output, isNot(contains(skillBody)));
     });
 
-    test('the default resource runner places each editor handoff between pre-body and post-body surfaces', () async {
+    test('the default resource runner authors Skill and Agent in single continuous forms without editor handoff', () async {
       final forms = NoctuaFormSessionAdapter(
         hasTerminal: () => true,
         shutdown: () {},
@@ -337,10 +239,10 @@ void main() {
           events.add('form:$surface');
           final answers = <String, Object?>{};
           switch (surface) {
-            case 'Skill alpha before instruction body':
+            case 'Skill alpha':
               answers[pluginSkillDescriptionLabel('alpha')] =
                   'Alpha skill description';
-            case 'Skill alpha after instruction body':
+              answers[pluginSkillBodyLabel('alpha')] = skillBody;
               answers[pluginSkillScriptsLabel('alpha')] = const <String>[];
               answers[pluginSkillReferencesLabel('alpha')] = const <String>[];
               answers[pluginSkillAssetsLabel('alpha')] = const <String>[];
@@ -349,6 +251,7 @@ void main() {
               answers[pluginAgentDescriptionLabel('reviewer')] =
                   'Reviewer agent description';
               answers[pluginAgentToolsLabel('reviewer')] = 'Read';
+              answers[pluginAgentBodyLabel('reviewer')] = agentBody;
             case 'MCP backend transport':
               answers[pluginMcpTransportLabel('backend')] = McpTransport.stdio;
             case 'MCP backend stdio':
@@ -380,11 +283,8 @@ void main() {
 
       expect(events, <String>[
         'setup',
-        'form:Skill alpha before instruction body',
-        'body:skill:alpha',
-        'form:Skill alpha after instruction body',
+        'form:Skill alpha',
         'form:Agent reviewer',
-        'body:agent:reviewer',
         'form:MCP backend transport',
         'form:MCP backend stdio',
         'form:MCP remote transport',
@@ -393,7 +293,6 @@ void main() {
         'validate',
         'review',
         'publish',
-        'cleanup:draft-alpha,draft-reviewer',
       ]);
     });
 
@@ -425,10 +324,7 @@ void main() {
         'references': 1,
         'assets': 1,
       });
-      expect(
-        values[pluginReviewDraftNotesLabel].toString(),
-        contains('draft-alpha'),
-      );
+      expect(values, isNot(contains('Draft notes')));
 
       final rendered = jsonEncode(values);
       for (final forbidden in <String>[
@@ -508,49 +404,6 @@ void main() {
       },
     );
 
-    test('cleanup failure is success plus a warning naming retained published drafts only', () async {
-      final output = await runWorkflow(
-        buildWorkflow(
-          target: PluginTarget.claude,
-          draftCleanupRunner: (options, draftIds) async {
-            events.add('cleanup:${draftIds.join(',')}');
-            return const PluginDraftCleanupReport(
-              cleanedDraftIds: <String>['draft-alpha'],
-              failures: <PluginDraftCleanupFailure>[
-                PluginDraftCleanupFailure(
-                  draftId: 'draft-reviewer',
-                  reason: 'remove failed',
-                ),
-              ],
-            );
-          },
-        ),
-        PluginTarget.claude,
-      );
-
-      expect(output, contains('Published plugin package'));
-      expect(output, contains('Warning'));
-      expect(output, contains('draft-reviewer'));
-      expect(output, contains('remove failed'));
-    });
-
-    test('an operational cleanup exception is success plus warnings for retained drafts', () async {
-      final output = await runWorkflow(
-        buildWorkflow(
-          target: PluginTarget.claude,
-          draftCleanupRunner: (options, draftIds) async {
-            throw StateError('cleanup exploded');
-          },
-        ),
-        PluginTarget.claude,
-      );
-
-      expect(output, contains('Published plugin package'));
-      expect(output, contains('Warning'));
-      expect(output, contains('draft-alpha'));
-      expect(output, contains('draft-reviewer'));
-      expect(output, contains('cleanup exploded'));
-    });
   });
 
   group('fixed commitment usage errors', () {
@@ -655,7 +508,7 @@ void main() {
   });
 
   group('decline and controlled cancellation', () {
-    test('declining publication exits 7, publishes nothing, performs no cleanup, and retains drafts', () async {
+    test('declining publication exits 7, publishes nothing, and creates no drafts', () async {
       publishDecision = false;
 
       await expectLater(
@@ -670,31 +523,17 @@ void main() {
                 (error) => error.message,
                 'message',
                 contains('Publication declined'),
-              )
-              .having(
-                (error) => error.message,
-                'message',
-                contains('draft-alpha'),
               ),
         ),
       );
       expect(publication.calls, 0);
-      expect(cleanedDrafts, isEmpty);
       expect(
         fs.typeSync('/workspace/demo-plugin', followLinks: false).toString(),
         contains('notFound'),
       );
       expect(
-        fs
-            .typeSync('/state/draft-alpha/body.md', followLinks: false)
-            .toString(),
-        contains('file'),
-      );
-      expect(
-        fs
-            .typeSync('/state/draft-reviewer/body.md', followLinks: false)
-            .toString(),
-        contains('file'),
+        fs.typeSync('/state', followLinks: false).toString(),
+        contains('notFound'),
       );
     });
 
@@ -723,44 +562,34 @@ void main() {
       );
     });
 
-    test('resource-form cancellation exits 7 after retaining the already edited draft', () async {
+    test('resource-form cancellation exits 7 without creating drafts', () async {
       await expectLater(
         runWorkflow(
           buildWorkflow(
             target: PluginTarget.claude,
-            resourceRunner: (setup, resource, collectBody) async {
-              events.add('resource-pre:${resource.type.name}:${resource.name}');
-              await collectBody();
-              events.add(
-                'resource-post:${resource.type.name}:${resource.name}',
-              );
+            resourceRunner: (setup, resource) async {
+              events.add('resource:${resource.type.name}:${resource.name}');
               return FormSessionResult.cancelled();
             },
           ),
           PluginTarget.claude,
         ),
         throwsA(
-          isA<MambaException>()
-              .having((error) => error.exitCode, 'exitCode', 7)
-              .having(
-                (error) => error.message,
-                'message',
-                contains('draft-alpha'),
-              ),
+          isA<MambaException>().having(
+            (error) => error.exitCode,
+            'exitCode',
+            7,
+          ),
         ),
       );
       expect(events, <String>[
         'setup',
-        'resource-pre:skill:alpha',
-        'body:skill:alpha',
-        'resource-post:skill:alpha',
+        'resource:skill:alpha',
       ]);
       expect(publication.calls, 0);
       expect(
-        fs
-            .typeSync('/state/draft-alpha/body.md', followLinks: false)
-            .toString(),
-        contains('file'),
+        fs.typeSync('/state', followLinks: false).toString(),
+        contains('notFound'),
       );
       expect(
         fs.typeSync('/workspace/demo-plugin', followLinks: false).toString(),
@@ -783,13 +612,11 @@ void main() {
             PluginTarget.claude,
           ),
           throwsA(
-            isA<MambaException>()
-                .having((error) => error.exitCode, 'exitCode', 7)
-                .having(
-                  (error) => error.message,
-                  'message',
-                  contains('draft-alpha'),
-                ),
+            isA<MambaException>().having(
+              (error) => error.exitCode,
+              'exitCode',
+              7,
+            ),
           ),
         );
         expect(events, isNot(contains('validate')));
@@ -853,7 +680,7 @@ void main() {
       expect(events.where((event) => event == 'publish'), hasLength(1));
     });
 
-    test('an uncertain placement is recovery-required and published drafts are not cleaned', () async {
+    test('an uncertain placement is recovery-required', () async {
       publication.behavior = _PublicationBehavior.uncertain;
 
       await expectLater(
@@ -877,13 +704,6 @@ void main() {
         ),
       );
       expect(publication.calls, 1);
-      expect(cleanedDrafts, isEmpty);
-      expect(
-        fs
-            .typeSync('/state/draft-alpha/body.md', followLinks: false)
-            .toString(),
-        contains('file'),
-      );
     });
 
     test('a real verified no-replace publication writes the golden package at the destination', () async {

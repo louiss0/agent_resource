@@ -13,7 +13,6 @@ const pluginReviewMetadataSummaryLabel = 'Metadata summary';
 const pluginReviewValidationLabel = 'Validation';
 const pluginReviewWarningsLabel = 'Warnings';
 const pluginReviewSupportingFileCountsLabel = 'Supporting files';
-const pluginReviewDraftNotesLabel = 'Draft notes';
 
 /// The compact, value-conscious data shown by the final fixed review.
 ///
@@ -34,7 +33,6 @@ final class PluginInteractiveReview {
     required this.validationSummary,
     this.warnings = const <String>[],
     this.supportingFileCounts = const <String, int>{},
-    this.draftNotes = const <String>[],
   });
 
   /// The user-facing target spelling (`generic`, `claude`, `antigravity`).
@@ -71,15 +69,11 @@ final class PluginInteractiveReview {
   /// Supporting-file counts by category (`scripts`, `references`, `assets`).
   final Map<String, int> supportingFileCounts;
 
-  /// Draft identities/notes for bodies used by the package. Notes never carry
-  /// body text.
-  final List<String> draftNotes;
-
   /// The fixed values handed to `FormReview.fixed`.
   ///
   /// Zero-resource categories are omitted to keep the review compact. Rows
-  /// that are meaningful even when empty — assets, warnings, supporting-file
-  /// counts and draft notes — remain present with empty collection values.
+  /// that are meaningful even when empty — assets, warnings and
+  /// supporting-file counts — remain present with empty collection values.
   Map<String, Object?> fixedValues() {
     return <String, Object?>{
       pluginReviewTargetLabel: targetSpelling,
@@ -108,7 +102,6 @@ final class PluginInteractiveReview {
       pluginReviewSupportingFileCountsLabel: Map<String, int>.unmodifiable(
         supportingFileCounts,
       ),
-      pluginReviewDraftNotesLabel: List<String>.unmodifiable(draftNotes),
     };
   }
 }

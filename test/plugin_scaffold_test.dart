@@ -22,6 +22,7 @@ void main() {
 
   PluginScaffoldCommand buildCommand() {
     return PluginScaffoldCommand(
+      fileSystem: fs,
       setup: PluginScaffoldSetupService(fileSystem: fs),
       publication: PluginPublicationService(
         fileSystem: fs,
@@ -118,15 +119,20 @@ void main() {
       for (final token in [
         '--target',
         '--parent',
-        '--editor',
         '--skill',
         '--agent',
         '--mcp',
         '--no-interactive',
+        '--schema',
+        'modelInvocable',
+        'security-reviewer',
+        'local-tools',
+        'remote-search',
       ]) {
         expect(help.output, contains(token), reason: token);
       }
       for (final removed in [
+        '--editor',
         '--mode',
         '--name',
         '--plan-id',
@@ -153,6 +159,7 @@ void main() {
         const <String>['--yes'],
         const <String>['--show-content'],
         const <String>['--unattended'],
+        const <String>['--editor', 'code'],
       ]) {
         final result = await executor.execute([
           'plugin',
@@ -232,20 +239,20 @@ void main() {
       expectFailure(result, exitCode: 4, message: '--skill');
     });
 
-    test('conflicts with --editor', () async {
+    test('requires --no-interactive when --schema is passed', () async {
+      final before = snapshot();
       final result = await executor.execute([
         'plugin',
         'scaffold',
         'demo',
         '--target',
         'generic',
-        '--no-interactive',
+        '--schema',
         '--skill',
-        'alpha',
-        '--editor',
-        'code',
+        '{"name":"alpha","description":"Desc","body":"Body"}',
       ]);
-      expectFailure(result, exitCode: 4, message: '--editor');
+      expectFailure(result, exitCode: 4, message: '--no-interactive');
+      expect(snapshot(), equals(before));
     });
 
     test('rejects Agent commitments for the generic target', () async {
@@ -673,15 +680,12 @@ void main() {
         'beta',
         '--mcp',
         'omega',
-        '--editor',
-        'code --wait',
       ]);
       final success = expectSuccess(result);
       expect(success.output, contains('interactive-lane-output'));
       expect(laneInvocations, hasLength(1));
       final invocation = laneInvocations.single;
       expect(invocation.description, 'A demo package.');
-      expect(invocation.editor, 'code --wait');
       expect(invocation.seed.packageName, 'demo');
       expect(invocation.seed.committedSkillNames, ['alpha']);
       expect(invocation.seed.committedAgentNames, ['beta']);
@@ -698,6 +702,400 @@ void main() {
         'generic',
       ]);
       expect(snapshot(), equals(before));
+    });
+  });
+
+  group('plugin scaffold --schema mode', () {
+    test('requires --target and at least one resource flag', () async {
+      final noTarget = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--no-interactive',
+        '--schema',
+        '--skill',
+        '{"name":"alpha","description":"Desc","body":"Body"}',
+      ]);
+      expectFailure(noTarget, exitCode: 4, message: '--target');
+
+      final noResources = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--schema',
+      ]);
+      expectFailure(noResources, exitCode: 4, message: '--skill');
+    });
+
+    test('rejects malformed JSON, bare names, non-objects, and arrays without writing', () async {
+      final before = snapshot();
+      for (final bad in <String>[
+        'alpha',
+        '{not json',
+        '[]',
+        '[{}]',
+        '"string"',
+        '123',
+        'true',
+        'null',
+        '{"name":"a"}{"name":"b"}',
+      ]) {
+        final result = await executor.execute([
+          'plugin',
+          'scaffold',
+          'demo',
+          '--target',
+          'generic',
+          '--no-interactive',
+          '--schema',
+          '--skill',
+          bad,
+        ]);
+        expectFailure(result, exitCode: 4, message: '--skill #1');
+      }
+      expect(snapshot(), equals(before));
+    });
+
+    test('rejects unknown fields, wrong types, null values, and missing required fields', () async {
+      for (final badSkill in <String>[
+        '{"name":"a","description":"d","body":"b","unknown":1}',
+        '{"name":"a","description":"d","body":"b","modelInvocable":null}',
+        '{"name":"a","description":"d","body":"b","modelInvocable":"false"}',
+        '{"name":"a","description":"d","body":"b","scriptFiles":[" "]}',
+        '{"name":"a","description":"d"}',
+        '{"name":"a","body":"b"}',
+        '{"description":"d","body":"b"}',
+      ]) {
+        final result = await executor.execute([
+          'plugin',
+          'scaffold',
+          'demo',
+          '--target',
+          'generic',
+          '--no-interactive',
+          '--schema',
+          '--skill',
+          badSkill,
+        ]);
+        expectFailure(result, exitCode: 4, message: '--skill #1');
+      }
+    });
+
+    test('publishes valid authored Skill, Agent, stdio MCP, and HTTP MCP packages across targets', () async {
+      fs.file('/sandbox/project/run.sh').writeAsBytesSync(<int>[1, 2, 3]);
+      fs.file('/sandbox/project/ref.md').writeAsStringSync('policy');
+      fs.file('/sandbox/project/img.png').writeAsBytesSync(<int>[4, 5]);
+
+      const skillBody = '  # Review\r\n\nKeep LF\nAnd CRLF\r\n  ';
+      const agentBody = '  # Security\n\nLook closely.\r\n';
+      const envSecret = 'super-secret-env-value';
+      const headerSecret = 'super-secret-header-value';
+
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        'Authored package.',
+        '--target',
+        'antigravity',
+        '--no-interactive',
+        '--schema',
+        '--skill',
+        jsonEncode(<String, Object?>{
+          'name': 'reviewer',
+          'description': 'Reviews code.',
+          'body': skillBody,
+          'modelInvocable': true,
+          'scriptFiles': <String>['/sandbox/project/run.sh'],
+          'referenceFiles': <String>['/sandbox/project/ref.md'],
+          'assetFiles': <String>['/sandbox/project/img.png'],
+        }),
+        '--skill',
+        jsonEncode(<String, Object?>{
+          'name': 'second',
+          'description': 'Second skill.',
+          'body': 'Second body.',
+        }),
+        '--agent',
+        jsonEncode(<String, Object?>{
+          'name': 'sec',
+          'description': 'Security review.',
+          'body': agentBody,
+          'tools': <String>['read_file', 'grep'],
+        }),
+        '--agent',
+        jsonEncode(<String, Object?>{
+          'name': 'plain-agent',
+          'description': 'No tools.',
+          'body': 'Agent body.',
+        }),
+        '--mcp',
+        jsonEncode(<String, Object?>{
+          'name': 'local-tools',
+          'transport': 'stdio',
+          'command': 'node',
+          'args': <String>['./server.js'],
+          'env': <String, String>{'LOG_LEVEL': envSecret},
+          'cwd': '/sandbox/project',
+        }),
+        '--mcp',
+        jsonEncode(<String, Object?>{
+          'name': 'remote-search',
+          'transport': 'http',
+          'url': 'https://example.com/mcp',
+          'headers': <String, String>{'X-Custom': headerSecret},
+        }),
+      ]);
+
+      final success = expectSuccess(result);
+      expect(success.output, contains('authored plugin package'));
+      expect(success.output, isNot(contains('placeholder')));
+      expect(success.output, isNot(contains('may fail `plugin validate`')));
+      expect(success.output, isNot(contains(skillBody)));
+      expect(success.output, isNot(contains(envSecret)));
+      expect(success.output, isNot(contains(headerSecret)));
+
+      const root = '/sandbox/project/demo';
+      expect(
+        filePathsUnder(root),
+        <String>[
+          'agents/plain-agent.md',
+          'agents/sec.md',
+          'mcp_config.json',
+          'plugin.json',
+          'skills/reviewer/SKILL.md',
+          'skills/reviewer/assets/img.png',
+          'skills/reviewer/references/ref.md',
+          'skills/reviewer/scripts/run.sh',
+          'skills/second/SKILL.md',
+        ],
+      );
+      final reviewerMd = textAt('$root/skills/reviewer/SKILL.md');
+      expect(reviewerMd, endsWith(skillBody));
+      expect(reviewerMd, isNot(contains('disable-model-invocation')));
+
+      final secondMd = textAt('$root/skills/second/SKILL.md');
+      expect(secondMd, contains('disable-model-invocation: true'));
+
+      final secMd = textAt('$root/agents/sec.md');
+      expect(secMd, endsWith(agentBody));
+      expect(secMd, contains('tools:\n  - "read_file"\n  - "grep"'));
+
+      final plainAgentMd = textAt('$root/agents/plain-agent.md');
+      expect(plainAgentMd, isNot(contains('tools:')));
+
+      expect(fs.file('$root/skills/reviewer/scripts/run.sh').readAsBytesSync(), <int>[1, 2, 3]);
+    });
+
+    test('publishes authored packages for the generic and claude targets', () async {
+      final generic = await executor.execute([
+        'plugin',
+        'scaffold',
+        'gen-demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--schema',
+        '--skill',
+        '{"name":"alpha","description":"Desc","body":"Body."}',
+        '--mcp',
+        '{"name":"omega","transport":"http","url":"https://example.com/mcp"}',
+      ]);
+      expectSuccess(generic);
+      expect(
+        filePathsUnder('/sandbox/project/gen-demo'),
+        <String>['mcp.json', 'plugin.json', 'skills/alpha/SKILL.md'],
+      );
+
+      final claude = await executor.execute([
+        'plugin',
+        'scaffold',
+        'claude-demo',
+        '--target',
+        'claude',
+        '--no-interactive',
+        '--schema',
+        '--agent',
+        '{"name":"reviewer","description":"Reviews.","body":"Body.","tools":["read_file"]}',
+        '--mcp',
+        '{"name":"local","transport":"stdio","command":"node"}',
+      ]);
+      expectSuccess(claude);
+      expect(
+        filePathsUnder('/sandbox/project/claude-demo'),
+        <String>[
+          '.claude-plugin/plugin.json',
+          '.mcp.json',
+          'agents/reviewer.md',
+        ],
+      );
+    });
+
+    test('rejects blank bodies, blank descriptions, duplicate/case-colliding names, and generic Agents', () async {
+      final blankBody = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--schema',
+        '--skill',
+        '{"name":"alpha","description":"Desc","body":"  \\n\\t"}',
+      ]);
+      expectFailure(blankBody, exitCode: 4);
+
+      final blankDesc = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--schema',
+        '--skill',
+        '{"name":"alpha","description":" ","body":"Body"}',
+      ]);
+      expectFailure(blankDesc, exitCode: 4);
+
+      final caseCollision = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--schema',
+        '--skill',
+        '{"name":"alpha","description":"Desc","body":"Body"}',
+        '--skill',
+        '{"name":"ALPHA","description":"Desc","body":"Body"}',
+      ]);
+      expectFailure(caseCollision, exitCode: 4, message: 'already committed');
+
+      final genericAgent = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--schema',
+        '--agent',
+        '{"name":"sec","description":"Desc","body":"Body"}',
+      ]);
+      expectFailure(genericAgent, exitCode: 4, message: 'Agent');
+    });
+
+    test('rejects supporting-file duplicate basenames and budget failures without writing', () async {
+      fs.directory('/sandbox/one').createSync(recursive: true);
+      fs.directory('/sandbox/two').createSync(recursive: true);
+      fs.file('/sandbox/one/run.sh').writeAsStringSync('a');
+      fs.file('/sandbox/two/run.sh').writeAsStringSync('b');
+      final before = snapshot();
+
+      final dup = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--schema',
+        '--skill',
+        jsonEncode(<String, Object?>{
+          'name': 'alpha',
+          'description': 'Desc',
+          'body': 'Body',
+          'scriptFiles': <String>['/sandbox/one/run.sh', '/sandbox/two/run.sh'],
+        }),
+      ]);
+      expectFailure(dup, exitCode: 4, message: 'twice');
+      expect(snapshot(), equals(before));
+    });
+
+    test('rejects cross-transport MCP fields, Claude cwd, and credential-like keys without echoing values', () async {
+      const secretVal = 'do-not-echo-this-secret-value';
+
+      final crossStdio = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--schema',
+        '--mcp',
+        '{"name":"m","transport":"stdio","command":"node","url":"https://example.com"}',
+      ]);
+      expectFailure(crossStdio, exitCode: 4, message: 'url');
+
+      final crossHttp = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--schema',
+        '--mcp',
+        '{"name":"m","transport":"http","url":"https://example.com","command":"node"}',
+      ]);
+      expectFailure(crossHttp, exitCode: 4, message: 'command');
+
+      final claudeCwd = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'claude',
+        '--no-interactive',
+        '--schema',
+        '--mcp',
+        '{"name":"m","transport":"stdio","command":"node","cwd":"./sub"}',
+      ]);
+      expectFailure(claudeCwd, exitCode: 4, message: 'claude');
+
+      final credKey = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--schema',
+        '--mcp',
+        jsonEncode(<String, Object?>{
+          'name': 'm',
+          'transport': 'http',
+          'url': 'https://example.com/mcp',
+          'headers': <String, String>{'Authorization': secretVal},
+        }),
+      ]);
+      final failure = expectFailure(credKey, exitCode: 4, message: 'Authorization');
+      expect(failure.message, isNot(contains(secretVal)));
+    });
+
+    test('refuses occupied destination and preserves existing content', () async {
+      fs.directory('/sandbox/project/demo').createSync(recursive: true);
+      fs.file('/sandbox/project/demo/keep.txt').writeAsStringSync('keep');
+
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--schema',
+        '--skill',
+        '{"name":"alpha","description":"Desc","body":"Body"}',
+      ]);
+      expectFailure(result, exitCode: 4, message: 'already exists');
+      expect(textAt('/sandbox/project/demo/keep.txt'), 'keep');
     });
   });
 }

@@ -16,7 +16,6 @@ void main() {
     validationSummary: 'valid (0 errors, 0 warnings)',
     warnings: <String>['static validation warning'],
     supportingFileCounts: <String, int>{'scripts': 1},
-    draftNotes: <String>['skill alpha draft dr_alpha'],
   );
 
   group('PluginReviewPublicationForm', () {
@@ -53,10 +52,6 @@ void main() {
           expect(
             tester.terminalState,
             containsText('valid (0 errors, 0 warnings)'),
-          );
-          expect(
-            tester.terminalState,
-            containsText('skill alpha draft dr_alpha'),
           );
         });
       },

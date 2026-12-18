@@ -53,6 +53,7 @@ Future<void> main() async {
         const <String>['--yes'],
         const <String>['--show-content'],
         const <String>['--unattended'],
+        const <String>['--editor', 'code'],
       ]) {
         final result = await invoke(['demo', ...removed]);
         expect(
@@ -101,18 +102,16 @@ Future<void> main() async {
       expect(noResources.exitCode, 4);
       expect(noResources.stderr, contains('--skill'));
 
-      final editor = await invoke([
+      final schema = await invoke([
         'demo',
         '--target',
         'generic',
-        '--no-interactive',
+        '--schema',
         '--skill',
-        'alpha',
-        '--editor',
-        'code',
+        '{"name":"alpha","description":"Desc","body":"Body"}',
       ]);
-      expect(editor.exitCode, 4);
-      expect(editor.stderr, contains('--editor'));
+      expect(schema.exitCode, 4);
+      expect(schema.stderr, contains('--no-interactive'));
 
       final genericAgent = await invoke([
         'demo',
@@ -220,6 +219,68 @@ Future<void> main() async {
         isFalse,
         reason: 'no MCP entry was committed, so no MCP file is emitted',
       );
+    });
+
+    test('publishes an authored schema package without a terminal', () async {
+      // The process stdin is piped, so no terminal exists: schema mode must
+      // publish fully authored resources without one.
+      const body = '  # Review\r\n\nKeep LF\nAnd CRLF\r\n  ';
+      final skillJson = jsonEncode(<String, Object?>{
+        'name': 'alpha',
+        'description': 'Desc',
+        'body': body,
+        'modelInvocable': true,
+      });
+      final result = await invoke([
+        'demo',
+        'Authored package.',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--schema',
+        '--skill',
+        skillJson,
+        '--mcp',
+        '{"name":"omega","transport":"http","url":"https://example.com/mcp"}',
+      ]);
+      expect(result.exitCode, 0, reason: result.stderr);
+      expect(result.stdout, contains('authored plugin package'));
+      expect(result.stdout, isNot(contains('placeholder')));
+      expect(result.stdout, isNot(contains(body)));
+
+      final root = p.join(sandbox.path, 'demo');
+      final skill = File(p.join(root, 'skills', 'alpha', 'SKILL.md'));
+      expect(skill.existsSync(), isTrue);
+      expect(skill.readAsStringSync(), endsWith(body));
+      expect(File(p.join(root, 'mcp.json')).existsSync(), isTrue);
+
+      // Schema input failures are usage errors on stderr with no writes.
+      final malformed = await invoke([
+        'bad',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--schema',
+        '--skill',
+        'alpha',
+      ]);
+      expect(malformed.exitCode, 4);
+      expect(malformed.stderr, contains('--skill #1'));
+      expect(Directory(p.join(sandbox.path, 'bad')).existsSync(), isFalse);
+
+      // An occupied destination is refused and never replaced.
+      final occupied = await invoke([
+        'demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--schema',
+        '--skill',
+        '{"name":"alpha","description":"Desc","body":"Body."}',
+      ]);
+      expect(occupied.exitCode, 4);
+      expect(occupied.stderr, contains('already exists'));
+      expect(skill.readAsStringSync(), endsWith(body));
     });
 
     test('interactive invocation exits 4 without a terminal', () async {

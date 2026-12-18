@@ -1,15 +1,8 @@
-import 'dart:convert';
-import 'dart:io' show Platform;
-
 import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:file/memory.dart';
 import 'package:mamba/mamba.dart';
 
-import '../../authoring/authoring_inputs.dart';
-import '../../services/instruction_draft_service.dart';
-import '../../services/lifecycle_state_service.dart';
-import '../../services/plugin_body_collection_service.dart';
 import '../../services/plugin_metadata_presentation_service.dart';
 import '../../services/plugin_presentation_asset_service.dart';
 import '../../services/plugin_publication_service.dart';
@@ -25,7 +18,6 @@ import '../plugin_package_validator.dart';
 import '../plugin_resource_authoring.dart';
 import '../plugin_target.dart';
 import 'noctua_form_session_adapter.dart';
-import 'plugin_editor_handoff.dart';
 import 'plugin_metadata_presentation_form.dart';
 import 'plugin_resource_authoring_form.dart';
 import 'plugin_review_publication_form.dart';
@@ -37,24 +29,14 @@ typedef PluginInteractiveSetupRunner =
       PluginScaffoldSetupSeed seed,
     );
 
-/// Collects the body of the current Skill or Agent at its editor boundary.
-///
-/// Resource runners own the precise invocation point: after the pre-body
-/// field surface and before any post-body surface. MCP runners never invoke
-/// it. The workflow supplies the seam so editor/draft orchestration remains
-/// consistent even when tests substitute form execution.
-typedef PluginInteractiveBodyCollector = Future<PluginBodyOutcome> Function();
-
 /// Runs the complete generated surface of one resource.
 ///
-/// The runner owns resource-local ordering, including the external-editor
-/// handoff for instruction-bearing resources. It returns a typed result rather
-/// than an erased object so the workflow cannot silently mix resource kinds.
+/// It returns a typed result rather than an erased object so the workflow
+/// cannot silently mix resource kinds.
 typedef PluginInteractiveResourceRunner =
     Future<FormSessionResult<PluginInteractiveResourceResult>> Function(
       PluginCreationSetup setup,
       PluginCreationResourceName resource,
-      PluginInteractiveBodyCollector collectBody,
     );
 
 /// Runs the metadata and target-presentation section chain.
@@ -66,23 +48,6 @@ typedef PluginInteractiveMetadataRunner =
 /// Runs the fixed review and returns the final publication decision.
 typedef PluginInteractiveReviewRunner =
     Future<FormSessionResult<bool>> Function(PluginInteractiveReview review);
-
-/// Collects one Skill or Agent body through the editor/draft seam.
-typedef PluginInteractiveBodyRunner = Future<PluginBodyOutcome> Function(
-  LifecycleOptions options, {
-  required PluginBodyResourceKind kind,
-  required String name,
-  required AuthoringProfile profile,
-  String? editorChoice,
-  PluginBodyValidator? validateBody,
-});
-
-/// Cleans drafts whose bodies actually became published resources.
-typedef PluginInteractiveDraftCleanupRunner =
-    Future<PluginDraftCleanupReport> Function(
-      LifecycleOptions options,
-      Iterable<String> draftIds,
-    );
 
 /// Statically validates one privately emitted package tree.
 typedef PluginInteractivePackageValidation = PluginPackageReport Function(
@@ -122,19 +87,13 @@ sealed class PluginInteractiveResourceResult {
   String get name;
 }
 
-/// A completed Skill and the protected draft collection that supplied it.
+/// A completed Skill.
 final class PluginInteractiveSkillResult
     extends PluginInteractiveResourceResult {
-  const PluginInteractiveSkillResult({
-    required this.resource,
-    required this.body,
-  });
+  const PluginInteractiveSkillResult(this.resource);
 
   /// The emitter-compatible Skill value.
   final PluginAuthoredSkill resource;
-
-  /// The collected body/draft identity used for review and cleanup.
-  final PluginBodyCollected body;
 
   @override
   PluginCreationResourceType get type => PluginCreationResourceType.skill;
@@ -143,19 +102,13 @@ final class PluginInteractiveSkillResult
   String get name => resource.name;
 }
 
-/// A completed Agent and the protected draft collection that supplied it.
+/// A completed Agent.
 final class PluginInteractiveAgentResult
     extends PluginInteractiveResourceResult {
-  const PluginInteractiveAgentResult({
-    required this.resource,
-    required this.body,
-  });
+  const PluginInteractiveAgentResult(this.resource);
 
   /// The emitter-compatible Agent value.
   final PluginAuthoredAgent resource;
-
-  /// The collected body/draft identity used for review and cleanup.
-  final PluginBodyCollected body;
 
   @override
   PluginCreationResourceType get type => PluginCreationResourceType.agent;
@@ -164,7 +117,7 @@ final class PluginInteractiveAgentResult
   String get name => resource.name;
 }
 
-/// A completed MCP server. MCP entries have no editor/draft body.
+/// A completed MCP server.
 final class PluginInteractiveMcpResult extends PluginInteractiveResourceResult {
   const PluginInteractiveMcpResult(this.resource);
 
@@ -176,29 +129,6 @@ final class PluginInteractiveMcpResult extends PluginInteractiveResourceResult {
 
   @override
   String get name => resource.name;
-}
-
-/// One instruction-bearing resource discarded after declining re-edit.
-///
-/// This is a completed resource-boundary outcome, not whole-session
-/// cancellation. Its protected draft remains available but is not part of the
-/// package and is therefore never passed to published-draft cleanup.
-final class PluginInteractiveDiscardedResourceResult
-    extends PluginInteractiveResourceResult {
-  const PluginInteractiveDiscardedResourceResult({
-    required this.type,
-    required this.name,
-    required this.discarded,
-  });
-
-  @override
-  final PluginCreationResourceType type;
-
-  @override
-  final String name;
-
-  /// The discarded draft identity already named to the operator.
-  final PluginBodyDiscarded discarded;
 }
 
 /// The immutable inputs needed to build the fixed value-conscious review.
@@ -216,8 +146,6 @@ final class _PluginInteractiveReviewContext {
     required this.metadata,
     required this.presentation,
     required this.validation,
-    required this.collectedBodies,
-    required this.resourceOrder,
   });
 
   final PluginCreationSetup setup;
@@ -227,17 +155,14 @@ final class _PluginInteractiveReviewContext {
   final PluginMetadata metadata;
   final PluginTargetPresentation? presentation;
   final PluginPackageReport validation;
-  final Map<String, PluginBodyCollected> collectedBodies;
-  final List<PluginCreationResourceName> resourceOrder;
 }
 
 /// Composes the complete interactive creation workflow once.
 ///
 /// The ordering is the product contract: setup, resources in strict Skills →
-/// Agents → MCP order with editor handoffs at their resource boundaries,
-/// metadata/presentation, private in-memory emission and static validation,
-/// fixed value-conscious review, then exactly one publication after the form
-/// session has captured the final decision.
+/// Agents → MCP order, metadata/presentation, private in-memory emission and
+/// static validation, fixed value-conscious review, then exactly one
+/// publication after the form session has captured the final decision.
 ///
 /// This is composition-layer code and may depend on Noctua form classes. The
 /// validation/conversion services it uses remain UI-independent. Publication
@@ -249,15 +174,10 @@ class PluginInteractiveScaffoldWorkflow {
     PluginScaffoldSetupService? setupService,
     PluginMetadataPresentationService? metadataPresentationService,
     NoctuaFormSessionAdapter? forms,
-    PluginBodyCollectionService? bodyCollectionService,
-    this._editorHandoff,
-    this._lifecycleOptions,
     this._setupRunner,
     this._resourceRunner,
     this._metadataRunner,
     this._reviewRunner,
-    this._bodyRunner,
-    this._draftCleanupRunner,
     this._validatePackage,
     this._emitter = const PluginPackageEmitter(),
   }) : _publication =
@@ -271,59 +191,43 @@ class PluginInteractiveScaffoldWorkflow {
                fileSystem: fileSystem,
              ),
            ),
-       _forms = forms ?? NoctuaFormSessionAdapter(),
-       _bodyCollectionService =
-           bodyCollectionService ??
-           PluginBodyCollectionService(
-             drafts: InstructionDraftService(fileSystem: fileSystem),
-             fileSystem: fileSystem,
-           );
+       _forms = forms ?? NoctuaFormSessionAdapter();
 
-  /// The filesystem used for source admission, lifecycle state, staged
-  /// validation and publication.
+  /// The filesystem used for source admission, staged validation and
+  /// publication.
   final fslib.FileSystem fileSystem;
 
   final PluginPublicationService _publication;
   final PluginScaffoldSetupService _setupService;
   final PluginMetadataPresentationService _metadataPresentationService;
   final NoctuaFormSessionAdapter _forms;
-  final PluginBodyCollectionService _bodyCollectionService;
-  final PluginEditorHandoff? _editorHandoff;
-  final LifecycleOptions? _lifecycleOptions;
   final PluginInteractiveSetupRunner? _setupRunner;
   final PluginInteractiveResourceRunner? _resourceRunner;
   final PluginInteractiveMetadataRunner? _metadataRunner;
   final PluginInteractiveReviewRunner? _reviewRunner;
-  final PluginInteractiveBodyRunner? _bodyRunner;
-  final PluginInteractiveDraftCleanupRunner? _draftCleanupRunner;
   final PluginInteractivePackageValidation? _validatePackage;
   final PluginPackageEmitter _emitter;
-
-  PluginEditorHandoff? _resolvedEditorHandoff;
 
   /// Runs the complete interactive workflow for one parsed invocation.
   ///
   /// Controlled form cancellation and final-publication decline both throw a
   /// [MambaException] with status 7 after the terminal form session has
-  /// ended. Neither path writes the destination. Drafts created before either
-  /// outcome remain in protected user state and are named in the message.
+  /// ended. Neither path writes the destination.
   Future<String> run({
     required PluginScaffoldSetupSeed seed,
     String? description,
-    String? editor,
   }) async {
     final setupResult = await (_setupRunner ?? _defaultSetupRunner)(seed);
     final setup = _requireCompleted(
       setupResult,
       phase: 'the setup form',
-      retainedDrafts: const <PluginBodyCollected>[],
     );
     if (!pluginCreationTargetSupportsAgents(setup.target) &&
         setup.committedAgentCount > 0) {
       // A command-line commitment cannot be edited inside the setup form. When
       // the target was also chosen there rather than pre-answered, this is the
       // first point at which the incompatibility is known; it remains a usage
-      // error and happens before every authoring form and editor handoff.
+      // error and happens before every authoring form.
       throw MambaException(
         'The generic target does not support Agent resources; remove the '
         'committed --agent names or choose a target that supports Agents.',
@@ -331,46 +235,18 @@ class PluginInteractiveScaffoldWorkflow {
       );
     }
 
-    final collectedBodies = <String, PluginBodyCollected>{};
     final skills = <PluginAuthoredSkill>[];
     final agents = <PluginAuthoredAgent>[];
     final mcps = <PluginMcpServer>[];
-    final resourceOrder = <PluginCreationResourceName>[];
 
     for (final resource in setup.resourcesInAuthoringOrder) {
-      Future<PluginBodyOutcome> collectBody() async {
-        if (resource.type == PluginCreationResourceType.mcpServer) {
-          throw StateError('MCP server resources have no instruction body.');
-        }
-        final kind = resource.type == PluginCreationResourceType.skill
-            ? PluginBodyResourceKind.skill
-            : PluginBodyResourceKind.agent;
-        final outcome = await (_bodyRunner ?? _defaultBodyRunner)(
-          _effectiveLifecycleOptions(),
-          kind: kind,
-          name: resource.name,
-          profile: _authoringProfileFor(setup.target),
-          editorChoice: editor,
-          validateBody: _validateEditedBody,
-        );
-        if (outcome is PluginBodyCollected) {
-          // A draft exists as soon as collection succeeds. Recording it before
-          // post-body forms means cancellation there still names the retained
-          // protected draft exactly as the draft contract requires.
-          collectedBodies[_resourceKey(resource)] = outcome;
-        }
-        return outcome;
-      }
-
       final resourceResult = await (_resourceRunner ?? _defaultResourceRunner)(
         setup,
         resource,
-        collectBody,
       );
       final value = _requireCompleted(
         resourceResult,
         phase: 'the ${resource.name} resource form',
-        retainedDrafts: collectedBodies.values,
       );
       if (value.type != resource.type || value.name != resource.name) {
         throw StateError(
@@ -379,37 +255,13 @@ class PluginInteractiveScaffoldWorkflow {
         );
       }
       switch (value) {
-        case PluginInteractiveSkillResult(
-          resource: final skill,
-          body: final body,
-        ):
+        case PluginInteractiveSkillResult(resource: final skill):
           skills.add(skill);
-          resourceOrder.add(resource);
-          collectedBodies[_resourceKey(resource)] = body;
-        case PluginInteractiveAgentResult(
-          resource: final agent,
-          body: final body,
-        ):
+        case PluginInteractiveAgentResult(resource: final agent):
           agents.add(agent);
-          resourceOrder.add(resource);
-          collectedBodies[_resourceKey(resource)] = body;
         case PluginInteractiveMcpResult(resource: final server):
           mcps.add(server);
-          resourceOrder.add(resource);
-        case PluginInteractiveDiscardedResourceResult():
-          // A declined re-edit discards only this resource. Its draft is not
-          // part of the package and is therefore never passed to cleanup.
-          continue;
       }
-    }
-
-    if (skills.isEmpty && agents.isEmpty && mcps.isEmpty) {
-      throw MambaException(
-        'No Skill, Agent, or MCP server completed authoring; nothing was '
-        'published. Every instruction draft remains available for recovery.'
-        '${_retainedDraftText(collectedBodies.values)}',
-        exitCode: 2,
-      );
     }
 
     final metadataResult = await (_metadataRunner ?? _defaultMetadataRunner)(
@@ -422,7 +274,6 @@ class PluginInteractiveScaffoldWorkflow {
     final metadataPresentation = _requireCompleted(
       metadataResult,
       phase: 'the metadata and presentation forms',
-      retainedDrafts: collectedBodies.values,
     );
 
     final source = PluginPackageSource(
@@ -449,20 +300,16 @@ class PluginInteractiveScaffoldWorkflow {
         metadata: metadataPresentation.metadata,
         presentation: metadataPresentation.presentation,
         validation: validation,
-        collectedBodies: collectedBodies,
-        resourceOrder: resourceOrder,
       ),
     );
     final reviewResult = await (_reviewRunner ?? _defaultReviewRunner)(review);
     final decision = _requireCompleted(
       reviewResult,
       phase: 'the final review',
-      retainedDrafts: collectedBodies.values,
     );
     if (!decision) {
       throw MambaException(
-        'Publication declined; nothing was published.'
-        '${_retainedDraftText(collectedBodies.values)}',
+        'Publication declined; nothing was published.',
         exitCode: formSessionCancellationExitCode,
       );
     }
@@ -484,40 +331,7 @@ class PluginInteractiveScaffoldWorkflow {
       );
     }
 
-    final publishedDraftIds = <String>[
-      for (final resource in resourceOrder)
-        if (collectedBodies[_resourceKey(resource)] case final collected?)
-          collected.draftId,
-    ];
-    PluginDraftCleanupReport? cleanup;
-    if (publishedDraftIds.isNotEmpty) {
-      try {
-        cleanup = await (_draftCleanupRunner ?? _defaultDraftCleanupRunner)(
-          _effectiveLifecycleOptions(),
-          publishedDraftIds,
-        );
-      } on Object catch (error) {
-        // Publication is already verified. Even an operational cleanup
-        // failure is therefore success plus a warning naming every retained
-        // published draft, never a reinterpretation of publication as failed.
-        cleanup = PluginDraftCleanupReport(
-          cleanedDraftIds: const <String>[],
-          failures: <PluginDraftCleanupFailure>[
-            for (final draftId in publishedDraftIds)
-              PluginDraftCleanupFailure(
-                draftId: draftId,
-                reason: error.toString(),
-              ),
-          ],
-        );
-      }
-    }
-
-    return _successOutput(
-      setup: setup,
-      validation: validation,
-      cleanup: cleanup,
-    );
+    return _successOutput(setup: setup);
   }
 
   Future<FormSessionResult<PluginCreationSetup>> _defaultSetupRunner(
@@ -570,24 +384,13 @@ class PluginInteractiveScaffoldWorkflow {
     ];
   }
 
-  /// Runs one resource boundary in wireframe order.
-  ///
-  /// Instruction-bearing resources are deliberately split at the editor
-  /// handoff: pre-body inputs complete and the terminal form closes, the
-  /// editor opens, then any post-body inputs run. Agents have no post-body
-  /// inputs, so their validated prelude and collected body convert directly.
-  /// Noctua 1.0.0 has no field type that can yield control to an arbitrary
-  /// editor process while Nocterm owns the raw terminal, so this suspend-
-  /// resume boundary is the closest conforming implementation of the single
-  /// logical wireframe order.
   Future<FormSessionResult<PluginInteractiveResourceResult>>
   _defaultResourceRunner(
     PluginCreationSetup setup,
     PluginCreationResourceName resource,
-    PluginInteractiveBodyCollector collectBody,
   ) async {
+    final authoring = PluginResourceAuthoring(fileSystem: fileSystem);
     if (resource.type == PluginCreationResourceType.mcpServer) {
-      final authoring = PluginResourceAuthoring(fileSystem: fileSystem);
       final steps = <NoctuaPaginatedFormStep>[
         ..._stepsFor(
           setup,
@@ -625,109 +428,40 @@ class PluginInteractiveScaffoldWorkflow {
       );
     }
 
-    final preludeAuthoring = PluginResourceAuthoring(fileSystem: fileSystem);
-    final preludeSteps = _stepsFor(
+    final steps = _stepsFor(
       setup,
-      preludeAuthoring,
+      authoring,
       resource,
-      PluginResourceAuthoringStepPart.beforeBody,
+      PluginResourceAuthoringStepPart.single,
     );
-    if (preludeSteps.length != 1) {
+    if (steps.length != 1) {
       throw StateError(
-        'No generated pre-body authoring form exists for '
+        'No generated authoring form exists for '
         '${resource.type.name} ${resource.name}.',
       );
     }
-    final preludeResult = await _runAuthoringStep(preludeSteps.single);
-    final preludeIncomplete = _incompleteResourceResult(preludeResult);
-    if (preludeIncomplete != null) return preludeIncomplete;
-    final prelude = preludeResult.value;
+    final result = await _runAuthoringStep(steps.single);
+    final incomplete = _incompleteResourceResult(result);
+    if (incomplete != null) return incomplete;
 
-    final outcome = await collectBody();
-    if (outcome is PluginBodyDiscarded) {
-      return FormSessionResult<PluginInteractiveResourceResult>.completed(
-        PluginInteractiveDiscardedResourceResult(
-          type: resource.type,
-          name: resource.name,
-          discarded: outcome,
-        ),
-      );
-    }
-    final collected = outcome as PluginBodyCollected;
-    final handoff = PluginInstructionBodyHandoff(
-      type: resource.type,
-      name: resource.name,
-      bodyBytes: utf8.encode(collected.text),
-    );
-    final authoring = PluginResourceAuthoring(
-      fileSystem: fileSystem,
-      bodyHandoffs: <PluginInstructionBodyHandoff>[handoff],
-    );
-
+    final value = result.value;
     if (resource.type == PluginCreationResourceType.skill) {
-      if (prelude is! PluginSkillAuthoringPrelude) {
+      if (value is! PluginAuthoredSkill) {
         throw StateError(
-          'The Skill pre-body form returned an incompatible '
-          '${prelude.runtimeType}.',
-        );
-      }
-      final completionSteps = _stepsFor(
-        setup,
-        authoring,
-        resource,
-        PluginResourceAuthoringStepPart.afterBody,
-      );
-      if (completionSteps.length != 1) {
-        throw StateError(
-          'No generated post-body authoring form exists for Skill '
-          '${resource.name}.',
-        );
-      }
-      final completionResult = await _runAuthoringStep(
-        completionSteps.single,
-        <Object?>[prelude],
-      );
-      final completionIncomplete = _incompleteResourceResult(completionResult);
-      if (completionIncomplete != null) return completionIncomplete;
-      final skill = completionResult.value;
-      if (skill is! PluginAuthoredSkill) {
-        throw StateError(
-          'The Skill post-body form returned an incompatible '
-          '${skill.runtimeType}.',
+          'The Skill form returned an incompatible ${value.runtimeType}.',
         );
       }
       return FormSessionResult<PluginInteractiveResourceResult>.completed(
-        PluginInteractiveSkillResult(resource: skill, body: collected),
+        PluginInteractiveSkillResult(value),
       );
     }
-
-    if (prelude is! PluginAgentAuthoringPrelude) {
+    if (value is! PluginAuthoredAgent) {
       throw StateError(
-        'The Agent pre-body form returned an incompatible '
-        '${prelude.runtimeType}.',
+        'The Agent form returned an incompatible ${value.runtimeType}.',
       );
     }
-    final resolution = authoring.resolveAgent(
-      resource,
-      setup.target,
-      PluginAgentAuthoringAnswers(
-        description: prelude.description,
-        tools: prelude.tools,
-      ),
-    );
-    if (resolution is PluginResourceAuthoringAccepted<PluginAuthoredAgent>) {
-      return FormSessionResult<PluginInteractiveResourceResult>.completed(
-        PluginInteractiveAgentResult(
-          resource: resolution.value,
-          body: collected,
-        ),
-      );
-    }
-    final rejected =
-        resolution as PluginResourceAuthoringRejected<PluginAuthoredAgent>;
-    throw StateError(
-      'Cannot complete a valid Agent editor boundary: '
-      '${rejected.issues.map((issue) => issue.code).join(', ')}',
+    return FormSessionResult<PluginInteractiveResourceResult>.completed(
+      PluginInteractiveAgentResult(value),
     );
   }
 
@@ -745,96 +479,24 @@ class PluginInteractiveScaffoldWorkflow {
     return PluginReviewPublicationForm(review: review).run(_forms);
   }
 
-  Future<PluginBodyOutcome> _defaultBodyRunner(
-    LifecycleOptions options, {
-    required PluginBodyResourceKind kind,
-    required String name,
-    required AuthoringProfile profile,
-    String? editorChoice,
-    PluginBodyValidator? validateBody,
-  }) {
-    final handoff = _resolvedEditorHandoff ??=
-        _editorHandoff ??
-        PluginEditorHandoff(service: _bodyCollectionService, forms: _forms);
-    return handoff.collectBody(
-      options,
-      kind: kind,
-      name: name,
-      profile: profile,
-      editorChoice: editorChoice,
-      validateBody: validateBody,
-    );
-  }
-
-  Future<PluginDraftCleanupReport> _defaultDraftCleanupRunner(
-    LifecycleOptions options,
-    Iterable<String> draftIds,
-  ) => _bodyCollectionService.cleanupPublished(options, draftIds);
-
-  /// Blank bodies are invalid; exact byte preservation, UTF-8 validity and
-  /// the instruction-size boundary remain owned by the editor/draft service.
-  static String? _validateEditedBody(PluginBodyCandidate candidate) {
-    if (candidate.text.trim().isEmpty) {
-      return 'The instruction body must not be blank.';
-    }
-    return null;
-  }
-
-  static AuthoringProfile _authoringProfileFor(PluginTarget target) {
-    // Draft authoring has no portable/generic profile. The profile only
-    // shapes the protected draft metadata matrix; Claude is the neutral
-    // fallback for generic plugin resources, while native Antigravity
-    // resources retain their profile.
-    return target == PluginTarget.antigravity
-        ? AuthoringProfile.antigravity
-        : AuthoringProfile.claude;
-  }
-
-  LifecycleOptions _effectiveLifecycleOptions() {
-    final provided = _lifecycleOptions;
-    if (provided != null) return provided;
-    return LifecycleOptions(
-      processWorkingDirectory: fileSystem.currentDirectory.path,
-      environment: Map<String, String>.unmodifiable(Platform.environment),
-      scope: LifecycleScope.user,
-    );
-  }
-
   T _requireCompleted<T>(
     FormSessionResult<T> result, {
     required String phase,
-    required Iterable<PluginBodyCollected> retainedDrafts,
   }) {
     if (result.isComplete) return result.value as T;
     if (result.isCancelled) {
       throw MambaException(
         'Plugin scaffolding was cancelled during $phase; nothing was '
-        'published.${_retainedDraftText(retainedDrafts)}',
+        'published.',
         exitCode: formSessionCancellationExitCode,
       );
     }
     throw MambaException(
       'The interactive form session ended during $phase before a submission '
-      'or controlled cancellation; nothing was published.'
-      '${_retainedDraftText(retainedDrafts)}',
+      'or controlled cancellation; nothing was published.',
       exitCode: 1,
     );
   }
-
-  static String _retainedDraftText(
-    Iterable<PluginBodyCollected> retainedDrafts,
-  ) {
-    final drafts = retainedDrafts.toList(growable: false);
-    if (drafts.isEmpty) return '';
-    final buffer = StringBuffer('\nRetained instruction drafts:');
-    for (final draft in drafts) {
-      buffer.write('\n  ${draft.draftId} at ${draft.draftPath}');
-    }
-    return buffer.toString();
-  }
-
-  static String _resourceKey(PluginCreationResourceName resource) =>
-      '${resource.type.name}:${resource.name}';
 
   PluginInteractiveReview _buildReview(
     _PluginInteractiveReviewContext context,
@@ -846,8 +508,6 @@ class PluginInteractiveScaffoldWorkflow {
     final metadata = context.metadata;
     final presentation = context.presentation;
     final validation = context.validation;
-    final collectedBodies = context.collectedBodies;
-    final resourceOrder = context.resourceOrder;
     final errorCount = validation.diagnostics
         .where((diagnostic) => diagnostic.severity == DiagnosticSeverity.error)
         .length;
@@ -880,12 +540,6 @@ class PluginInteractiveScaffoldWorkflow {
       if (presentation?.logo case final logo?)
         _normalizePresentationAssetPath(logo.packagePath),
     ];
-    final draftNotes = <String>[
-      for (final resource in resourceOrder)
-        if (collectedBodies[_resourceKey(resource)] case final collected?)
-          '${resource.type == PluginCreationResourceType.skill ? 'skill' : 'agent'} '
-              '${resource.name} draft ${collected.draftId}',
-    ];
     return PluginInteractiveReview(
       targetSpelling: setup.target.spelling,
       destination: setup.destination,
@@ -900,7 +554,6 @@ class PluginInteractiveScaffoldWorkflow {
           '${warnings.length == 1 ? '' : 's'})',
       warnings: warnings,
       supportingFileCounts: supportingCounts,
-      draftNotes: draftNotes,
     );
   }
 
@@ -972,8 +625,6 @@ class PluginInteractiveScaffoldWorkflow {
 
   static String _successOutput({
     required PluginCreationSetup setup,
-    required PluginPackageReport validation,
-    required PluginDraftCleanupReport? cleanup,
   }) {
     final buffer = StringBuffer()
       ..writeln(
@@ -990,17 +641,6 @@ class PluginInteractiveScaffoldWorkflow {
         '  3. Follow the target harness documentation to install or enable '
         'it; this command does not perform runtime activation.',
       );
-    final failures = cleanup?.failures ?? const <PluginDraftCleanupFailure>[];
-    if (failures.isNotEmpty) {
-      buffer.writeln(
-        'Warning: ${failures.length} published draft'
-        '${failures.length == 1 ? '' : 's'} could not be cleaned and '
-        'remain${failures.length == 1 ? 's' : ''} available:',
-      );
-      for (final failure in failures) {
-        buffer.writeln('  ${failure.draftId}: ${failure.reason}');
-      }
-    }
     return buffer.toString();
   }
 }

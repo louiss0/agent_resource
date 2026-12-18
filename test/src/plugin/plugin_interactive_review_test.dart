@@ -25,10 +25,6 @@ void main() {
           'references': 2,
           'assets': 1,
         },
-        draftNotes: <String>[
-          'skill alpha draft dr_alpha',
-          'agent reviewer draft dr_reviewer',
-        ],
       );
 
       expect(review.fixedValues(), <String, Object?>{
@@ -60,10 +56,6 @@ void main() {
           'references': 2,
           'assets': 1,
         },
-        pluginReviewDraftNotesLabel: <String>[
-          'skill alpha draft dr_alpha',
-          'agent reviewer draft dr_reviewer',
-        ],
       });
     });
 
@@ -84,7 +76,7 @@ void main() {
         expect(values, isNot(contains(pluginReviewMcpServerCountLabel)));
         expect(values[pluginReviewWarningsLabel], isEmpty);
         expect(values[pluginReviewSupportingFileCountsLabel], isEmpty);
-        expect(values[pluginReviewDraftNotesLabel], isEmpty);
+        expect(values, isNot(contains('Draft notes')));
       },
     );
   });

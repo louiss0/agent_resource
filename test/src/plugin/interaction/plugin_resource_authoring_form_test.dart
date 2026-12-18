@@ -20,28 +20,6 @@ void main() {
     fileSystem.currentDirectory = fileSystem.directory('/workspace');
     service = PluginResourceAuthoring(
       fileSystem: fileSystem,
-      bodyHandoffs: <PluginInstructionBodyHandoff>[
-        PluginInstructionBodyHandoff(
-          type: PluginCreationResourceType.skill,
-          name: 'flag-skill',
-          bodyBytes: utf8.encode('Skill body.\n'),
-        ),
-        PluginInstructionBodyHandoff(
-          type: PluginCreationResourceType.skill,
-          name: 'extra-skill',
-          bodyBytes: utf8.encode('Skill body.\n'),
-        ),
-        PluginInstructionBodyHandoff(
-          type: PluginCreationResourceType.agent,
-          name: 'flag-agent',
-          bodyBytes: utf8.encode('Agent body.\n'),
-        ),
-        PluginInstructionBodyHandoff(
-          type: PluginCreationResourceType.agent,
-          name: 'extra-agent',
-          bodyBytes: utf8.encode('Agent body.\n'),
-        ),
-      ],
     );
   });
 
@@ -77,12 +55,10 @@ void main() {
           (step) => '${step.type.name}:${step.resourceName}:${step.part.name}',
         ),
         <String>[
-          'skill:flag-skill:beforeBody',
-          'skill:flag-skill:afterBody',
-          'skill:extra-skill:beforeBody',
-          'skill:extra-skill:afterBody',
-          'agent:flag-agent:beforeBody',
-          'agent:extra-agent:beforeBody',
+          'skill:flag-skill:single',
+          'skill:extra-skill:single',
+          'agent:flag-agent:single',
+          'agent:extra-agent:single',
           'mcpServer:flag-mcp:transport',
           'mcpServer:flag-mcp:details',
           'mcpServer:extra-mcp:transport',
@@ -109,27 +85,13 @@ void main() {
   });
 
   group('skill field set', () {
-    test('prelude uses fixed text, required description, then the editor handoff marker', () {
+    test('orders fixed name, required description, required multiline body, file pickers, then checkbox default false', () {
       final step = formsFor(setupFor(PluginTarget.claude)).buildSteps().first;
       final form = step.buildForm(const <Object?>[], (_) => null);
 
       expect(form, isA<PaginatedForm>());
-      expect(
-        form.fieldSets.single.name,
-        'Skill flag-skill before instruction body',
-      );
+      expect(form.fieldSets.single.name, 'Skill flag-skill');
       final children = form.fieldSets.single.children;
-      expect(children.whereType<TextInput>(), hasLength(1));
-      expect(
-        children.whereType<TextInput>().single.label,
-        pluginSkillDescriptionLabel('flag-skill'),
-      );
-      expect(children.last, isA<FormNote>());
-      expect(
-        (children.last as FormNote).text,
-        contains('External editor required'),
-        reason: 'the editor opens immediately after the description boundary',
-      );
       expect(
         children.whereType<FormNote>().any(
           (note) => note.text.contains('Skill name: flag-skill'),
@@ -137,32 +99,22 @@ void main() {
         isTrue,
         reason: 'the committed name is fixed text, not an editable input',
       );
-      expect(children.whereType<MultiFilePickerField>(), isEmpty);
-      expect(children.whereType<CheckboxField>(), isEmpty);
-    });
-
-    test('completion resumes after the editor with file pickers and checkbox last default false', () {
-      final steps = formsFor(setupFor(PluginTarget.claude)).buildSteps();
-      final step = steps[1];
-      final form = step.buildForm(<Object?>[
-        const PluginSkillAuthoringPrelude(
-          resourceName: 'flag-skill',
-          description: 'Review code',
-        ),
-      ], (_) => null);
-
       expect(
-        form.fieldSets.single.name,
-        'Skill flag-skill after instruction body',
+        children.whereType<StatefulFormField>().map((field) => field.label),
+        <String>[
+          pluginSkillDescriptionLabel('flag-skill'),
+          pluginSkillBodyLabel('flag-skill'),
+          pluginSkillScriptsLabel('flag-skill'),
+          pluginSkillReferencesLabel('flag-skill'),
+          pluginSkillAssetsLabel('flag-skill'),
+          pluginSkillModelInvocableLabel('flag-skill'),
+        ],
       );
-      final children = form.fieldSets.single.children;
-      expect(children.whereType<TextInput>(), isEmpty);
+      expect(children.whereType<TextInput>().single.label,
+          pluginSkillDescriptionLabel('flag-skill'));
+      expect(children.whereType<MultilineTextInput>().single.label,
+          pluginSkillBodyLabel('flag-skill'));
       final pickers = children.whereType<MultiFilePickerField>().toList();
-      expect(pickers.map((picker) => picker.label), <String>[
-        pluginSkillScriptsLabel('flag-skill'),
-        pluginSkillReferencesLabel('flag-skill'),
-        pluginSkillAssetsLabel('flag-skill'),
-      ]);
       expect(
         pickers.every(
           (picker) => picker.selectionKind == FileSelectionKind.file,
@@ -170,23 +122,16 @@ void main() {
         isTrue,
       );
       expect(children.last, isA<CheckboxField>());
-      expect(
-        (children.last as CheckboxField).label,
-        pluginSkillModelInvocableLabel('flag-skill'),
-      );
       expect((children.last as CheckboxField).initialValue, isFalse);
     });
 
     test('maps invalid domain answers to label-targeted ValidationIssues', () {
-      final step = formsFor(setupFor(PluginTarget.claude)).buildSteps()[1];
-      final form = step.buildForm(<Object?>[
-        const PluginSkillAuthoringPrelude(
-          resourceName: 'flag-skill',
-          description: '',
-        ),
-      ], (_) => null);
+      final step = formsFor(setupFor(PluginTarget.claude)).buildSteps().first;
+      final form = step.buildForm(const <Object?>[], (_) => null);
 
       final result = form.validate!(<String, Object?>{
+        pluginSkillDescriptionLabel('flag-skill'): '',
+        pluginSkillBodyLabel('flag-skill'): '  ',
         pluginSkillScriptsLabel('flag-skill'): const <FilePathValue>[],
         pluginSkillReferencesLabel('flag-skill'): const <FilePathValue>[],
         pluginSkillAssetsLabel('flag-skill'): const <FilePathValue>[],
@@ -196,22 +141,21 @@ void main() {
       final failure = result as ValidationFailure;
       expect(
         failure.issues.map((issue) => issue.label),
-        contains(pluginSkillDescriptionLabel('flag-skill')),
+        containsAll(<String>[
+          pluginSkillDescriptionLabel('flag-skill'),
+          pluginSkillBodyLabel('flag-skill'),
+        ]),
       );
     });
 
     test('extracts FilePathValue selections and interprets an emitter-compatible PluginAuthoredSkill', () {
       fileSystem.file('/workspace/run.sh').writeAsStringSync('echo hi');
-      final step = formsFor(setupFor(PluginTarget.claude)).buildSteps()[1];
-      step.buildForm(<Object?>[
-        const PluginSkillAuthoringPrelude(
-          resourceName: 'flag-skill',
-          description: 'Review code',
-        ),
-      ], (_) => null);
+      final step = formsFor(setupFor(PluginTarget.claude)).buildSteps().first;
+      step.buildForm(const <Object?>[], (_) => null);
 
       final value = step.interpret(<String, Object?>{
         pluginSkillDescriptionLabel('flag-skill'): 'Review code',
+        pluginSkillBodyLabel('flag-skill'): '  Skill body.\r\nLine 2.\n',
         pluginSkillScriptsLabel('flag-skill'): const <FilePathValue>[
           FilePathValue(
             '/workspace/run.sh',
@@ -226,42 +170,48 @@ void main() {
       expect(value.description, 'Review code');
       expect(value.modelInvocable, isTrue);
       expect(value.scriptFiles.single.basename, 'run.sh');
-      expect(utf8.decode(value.bodyBytes), 'Skill body.\n');
+      expect(utf8.decode(value.bodyBytes), '  Skill body.\r\nLine 2.\n');
     });
   });
 
   group('agent field set', () {
-    test('orders fixed name, required description, newline tools, then the editor handoff marker', () {
-      final step = formsFor(setupFor(PluginTarget.claude)).buildSteps()[4];
+    test('orders fixed name, required description, newline tools, then required multiline body', () {
+      final step = formsFor(setupFor(PluginTarget.claude)).buildSteps()[2];
       final form = step.buildForm(const <Object?>[], (_) => null);
       final children = form.fieldSets.single.children;
 
       expect(form.fieldSets.single.name, 'Agent flag-agent');
-      expect(
-        children.whereType<TextInput>().single.label,
-        pluginAgentDescriptionLabel('flag-agent'),
-      );
-      expect(
-        children.whereType<MultilineTextInput>().single.label,
-        pluginAgentToolsLabel('flag-agent'),
-      );
-      expect(children.last, isA<FormNote>());
-      expect(
-        (children.last as FormNote).text,
-        contains('External editor required'),
-      );
       expect(
         children.whereType<FormNote>().any(
           (note) => note.text.contains('Agent name: flag-agent'),
         ),
         isTrue,
       );
+      expect(
+        children.whereType<StatefulFormField>().map((field) => field.label),
+        <String>[
+          pluginAgentDescriptionLabel('flag-agent'),
+          pluginAgentToolsLabel('flag-agent'),
+          pluginAgentBodyLabel('flag-agent'),
+        ],
+      );
+      expect(
+        children.whereType<TextInput>().single.label,
+        pluginAgentDescriptionLabel('flag-agent'),
+      );
+      expect(
+        children.whereType<MultilineTextInput>().map((field) => field.label),
+        <String>[
+          pluginAgentToolsLabel('flag-agent'),
+          pluginAgentBodyLabel('flag-agent'),
+        ],
+      );
     });
   });
 
   group('MCP field sets', () {
     test('transport comes first with deterministic stdio then streamable HTTP choices', () {
-      final step = formsFor(setupFor(PluginTarget.claude)).buildSteps()[6];
+      final step = formsFor(setupFor(PluginTarget.claude)).buildSteps()[4];
       final form = step.buildForm(const <Object?>[], (_) => null);
       final select = form.fieldSets.single.children
           .whereType<Select<McpTransport>>()
@@ -281,7 +231,7 @@ void main() {
 
     test('constructs only stdio fields after stdio and only HTTP fields after HTTP', () {
       final steps = formsFor(setupFor(PluginTarget.claude)).buildSteps();
-      final details = steps[7];
+      final details = steps[5];
 
       final stdio = details.buildForm(<Object?>[
         McpTransport.stdio,
@@ -404,7 +354,7 @@ void main() {
         size: const Size(100, 40),
         (tester) async {
           final controller = FormController();
-          final step = formsFor(setupFor(PluginTarget.claude)).buildSteps()[4];
+          final step = formsFor(setupFor(PluginTarget.claude)).buildSteps()[2];
           await tester.pumpComponent(
             step.buildFormWithController(
               const <Object?>[],
@@ -418,6 +368,8 @@ void main() {
           await tester.enterText('Read');
           await tester.sendEnter();
           await tester.enterText('Read');
+          await tester.sendTab();
+          await tester.enterText('Review changes.');
           await tester.sendTab();
           await tester.sendEnter();
           await tester.pump(const Duration(milliseconds: 50));
@@ -433,6 +385,85 @@ void main() {
           expect(
             tester.terminalState.containsText(
               '[ Focus ${pluginAgentToolsLabel('flag-agent')} ]',
+            ),
+            isTrue,
+            reason: tester.terminalState.getText(),
+          );
+        },
+      );
+    });
+
+    test('Enter inside Skill body field inserts a newline and exact multiline content round-trips', () async {
+      await testNocterm(
+        'skill multiline body enter',
+        size: const Size(100, 40),
+        (tester) async {
+          Map<String, Object?>? submitted;
+          final step = formsFor(setupFor(PluginTarget.claude)).buildSteps().first;
+          await tester.pumpComponent(
+            step.buildForm(const <Object?>[], (values) {
+              submitted = Map<String, Object?>.of(values);
+              return null;
+            }),
+          );
+
+          await tester.enterText('Reviews code.');
+          await tester.sendTab();
+          await tester.enterText('# Heading');
+          await tester.sendEnter();
+          await tester.enterText('Line two.');
+          // Move past body, 3 pickers, and checkbox to Submit.
+          await tester.sendTab();
+          await tester.sendTab();
+          await tester.sendTab();
+          await tester.sendTab();
+          await tester.sendTab();
+          await tester.sendEnter();
+          await tester.pump(const Duration(milliseconds: 50));
+
+          expect(submitted, isNotNull);
+          expect(
+            submitted![pluginSkillBodyLabel('flag-skill')],
+            '# Heading\nLine two.',
+          );
+          final skill = step.interpret(submitted!) as PluginAuthoredSkill;
+          expect(utf8.decode(skill.bodyBytes), '# Heading\nLine two.');
+        },
+      );
+    });
+
+    test('blank and oversized body validation focuses the body input', () async {
+      await testNocterm(
+        'body validation focus',
+        size: const Size(100, 40),
+        (tester) async {
+          final smallService = PluginResourceAuthoring(
+            fileSystem: fileSystem,
+            maxInstructionBodyBytes: 5,
+          );
+          final smallForm = PluginResourceAuthoringForm(
+            setup: setupFor(PluginTarget.claude),
+            service: smallService,
+          );
+          final step = smallForm.buildSteps().first;
+          await tester.pumpComponent(
+            step.buildForm(const <Object?>[], (_) => null),
+          );
+
+          await tester.enterText('Reviews code.');
+          await tester.sendTab();
+          await tester.enterText('123456');
+          await tester.sendTab();
+          await tester.sendTab();
+          await tester.sendTab();
+          await tester.sendTab();
+          await tester.sendTab();
+          await tester.sendEnter();
+          await tester.pump(const Duration(milliseconds: 50));
+
+          expect(
+            tester.terminalState.containsText(
+              '[ Focus ${pluginSkillBodyLabel('flag-skill')} ]',
             ),
             isTrue,
             reason: tester.terminalState.getText(),

@@ -25,54 +25,44 @@ void main() {
   }
 
   PluginResourceAuthoring authoring({
-    List<PluginInstructionBodyHandoff> bodies =
-        const <PluginInstructionBodyHandoff>[],
     int maxFileBytes = 64 * 1024 * 1024,
     int maxAggregateBytes = 256 * 1024 * 1024,
+    int maxInstructionBodyBytes = defaultPluginInstructionBodyBytes,
   }) {
     return PluginResourceAuthoring(
       fileSystem: fileSystem,
-      bodyHandoffs: bodies,
       maxFileBytes: maxFileBytes,
       maxAggregateBytes: maxAggregateBytes,
-    );
-  }
-
-  PluginInstructionBodyHandoff body({
-    PluginCreationResourceType type = PluginCreationResourceType.skill,
-    String name = 'review',
-    String content = 'Review the diff.\n',
-  }) {
-    return PluginInstructionBodyHandoff(
-      type: type,
-      name: name,
-      bodyBytes: utf8.encode(content),
+      maxInstructionBodyBytes: maxInstructionBodyBytes,
     );
   }
 
   group('skill conversion', () {
-    test('builds a PluginAuthoredSkill with trimmed description and byte-exact copied files', () {
+    test('builds a PluginAuthoredSkill with trimmed description, exact body, and byte-exact copied files', () {
       fileSystem.file('/workspace/run.sh').writeAsBytesSync(<int>[0, 1, 2]);
       fileSystem.file('/workspace/notes.md').writeAsStringSync('notes');
       fileSystem.file('/workspace/logo.png').writeAsBytesSync(<int>[137, 80]);
 
-      final result = authoring(bodies: <PluginInstructionBodyHandoff>[body()])
-          .resolveSkill(
-            skillResource(),
-            const PluginSkillAuthoringAnswers(
-              description: '  Review code, carefully  ',
-              scriptFilePaths: <String>['/workspace/run.sh'],
-              referenceFilePaths: <String>['/workspace/notes.md'],
-              assetFilePaths: <String>['/workspace/logo.png'],
-            ),
-          );
+      final result = authoring().resolveSkill(
+        skillResource(),
+        const PluginSkillAuthoringAnswers(
+          description: '  Review code, carefully  ',
+          body: '  Review the diff.\r\nKeep whitespace.\n',
+          scriptFilePaths: <String>['/workspace/run.sh'],
+          referenceFilePaths: <String>['/workspace/notes.md'],
+          assetFilePaths: <String>['/workspace/logo.png'],
+        ),
+      );
 
       final accepted =
           result as PluginResourceAuthoringAccepted<PluginAuthoredSkill>;
       expect(accepted.value.name, 'review');
       expect(accepted.value.description, 'Review code, carefully');
       expect(accepted.value.modelInvocable, isFalse);
-      expect(utf8.decode(accepted.value.bodyBytes), 'Review the diff.\n');
+      expect(
+        utf8.decode(accepted.value.bodyBytes),
+        '  Review the diff.\r\nKeep whitespace.\n',
+      );
       expect(accepted.value.scriptFiles.single.basename, 'run.sh');
       expect(accepted.value.scriptFiles.single.bytes, <int>[0, 1, 2]);
       expect(accepted.value.referenceFiles.single.basename, 'notes.md');
@@ -82,11 +72,13 @@ void main() {
     test(
       'rejects a blank required description with a label-targeted issue',
       () {
-        final result = authoring(bodies: <PluginInstructionBodyHandoff>[body()])
-            .resolveSkill(
-              skillResource(),
-              const PluginSkillAuthoringAnswers(description: ' \t '),
-            );
+        final result = authoring().resolveSkill(
+          skillResource(),
+          const PluginSkillAuthoringAnswers(
+            description: ' \t ',
+            body: 'Review the diff.\n',
+          ),
+        );
 
         final rejected =
             result as PluginResourceAuthoringRejected<PluginAuthoredSkill>;
@@ -102,11 +94,13 @@ void main() {
       'rejects a skill description over the documented Unicode boundary',
       () {
         final result =
-            authoring(bodies: <PluginInstructionBodyHandoff>[body()])
-                    .resolveSkill(
-                      skillResource(),
-                      PluginSkillAuthoringAnswers(description: 'é' * 1025),
-                    )
+            authoring().resolveSkill(
+                  skillResource(),
+                  PluginSkillAuthoringAnswers(
+                    description: 'é' * 1025,
+                    body: 'Review the diff.\n',
+                  ),
+                )
                 as PluginResourceAuthoringRejected<PluginAuthoredSkill>;
         expect(result.issues.single.code, 'description-too-long');
         expect(
@@ -114,12 +108,13 @@ void main() {
           pluginSkillDescriptionLabel('review'),
         );
 
-        final atBoundary =
-            authoring(bodies: <PluginInstructionBodyHandoff>[body()])
-                .resolveSkill(
-                  skillResource(),
-                  PluginSkillAuthoringAnswers(description: 'é' * 1024),
-                );
+        final atBoundary = authoring().resolveSkill(
+          skillResource(),
+          PluginSkillAuthoringAnswers(
+            description: 'é' * 1024,
+            body: 'Review the diff.\n',
+          ),
+        );
         expect(
           atBoundary,
           isA<PluginResourceAuthoringAccepted<PluginAuthoredSkill>>(),
@@ -127,14 +122,14 @@ void main() {
       },
     );
 
-    test('rejects a missing or blank editor handoff body without treating bytes as form input', () {
-      for (final content in <String?>[null, ' \n\t']) {
-        final bodies = content == null
-            ? const <PluginInstructionBodyHandoff>[]
-            : <PluginInstructionBodyHandoff>[body(content: content)];
-        final result = authoring(bodies: bodies).resolveSkill(
+    test('rejects an empty or blank instruction body with a targeted issue', () {
+      for (final content in <String>['', ' \n\t']) {
+        final result = authoring().resolveSkill(
           skillResource(),
-          const PluginSkillAuthoringAnswers(description: 'Review code'),
+          PluginSkillAuthoringAnswers(
+            description: 'Review code',
+            body: content,
+          ),
         );
 
         final rejected =
@@ -143,37 +138,20 @@ void main() {
           rejected.issues.map((issue) => issue.label),
           contains(pluginSkillBodyLabel('review')),
         );
+        expect(rejected.issues.single.code, 'blank-instruction-body');
       }
     });
-    test(
-      'rejects invalid UTF-8 and instruction bodies over the size boundary',
-      () {
-        final invalidUtf8 =
-            authoring(
-                  bodies: <PluginInstructionBodyHandoff>[
-                    PluginInstructionBodyHandoff(
-                      type: PluginCreationResourceType.skill,
-                      name: 'review',
-                      bodyBytes: const <int>[0xff, 0xfe],
-                    ),
-                  ],
-                ).resolveSkill(
-                  skillResource(),
-                  const PluginSkillAuthoringAnswers(description: 'Review code'),
-                )
-                as PluginResourceAuthoringRejected<PluginAuthoredSkill>;
-        expect(invalidUtf8.issues.single.code, 'invalid-instruction-body');
 
+    test(
+      'rejects instruction bodies over the size boundary',
+      () {
         final oversized =
-            PluginResourceAuthoring(
-                  fileSystem: fileSystem,
-                  maxInstructionBodyBytes: 4,
-                  bodyHandoffs: <PluginInstructionBodyHandoff>[
-                    body(content: '12345'),
-                  ],
-                ).resolveSkill(
+            authoring(maxInstructionBodyBytes: 4).resolveSkill(
                   skillResource(),
-                  const PluginSkillAuthoringAnswers(description: 'Review code'),
+                  const PluginSkillAuthoringAnswers(
+                    description: 'Review code',
+                    body: '12345',
+                  ),
                 )
                 as PluginResourceAuthoringRejected<PluginAuthoredSkill>;
         expect(oversized.issues.single.code, 'instruction-body-over-limit');
@@ -189,17 +167,17 @@ void main() {
       fileSystem.file('/workspace/one/run.sh').writeAsStringSync('one');
       fileSystem.file('/workspace/two/run.sh').writeAsStringSync('two');
 
-      final result = authoring(bodies: <PluginInstructionBodyHandoff>[body()])
-          .resolveSkill(
-            skillResource(),
-            const PluginSkillAuthoringAnswers(
-              description: 'Review code',
-              scriptFilePaths: <String>[
-                '/workspace/one/run.sh',
-                '/workspace/two/run.sh',
-              ],
-            ),
-          );
+      final result = authoring().resolveSkill(
+        skillResource(),
+        const PluginSkillAuthoringAnswers(
+          description: 'Review code',
+          body: 'Review the diff.\n',
+          scriptFilePaths: <String>[
+            '/workspace/one/run.sh',
+            '/workspace/two/run.sh',
+          ],
+        ),
+      );
 
       final rejected =
           result as PluginResourceAuthoringRejected<PluginAuthoredSkill>;
@@ -213,17 +191,17 @@ void main() {
       fileSystem.file('/workspace/one/run.sh').writeAsStringSync('one');
       fileSystem.file('/workspace/two/RUN.SH').writeAsStringSync('two');
 
-      final result = authoring(bodies: <PluginInstructionBodyHandoff>[body()])
-          .resolveSkill(
-            skillResource(),
-            const PluginSkillAuthoringAnswers(
-              description: 'Review code',
-              scriptFilePaths: <String>[
-                '/workspace/one/run.sh',
-                '/workspace/two/RUN.SH',
-              ],
-            ),
-          );
+      final result = authoring().resolveSkill(
+        skillResource(),
+        const PluginSkillAuthoringAnswers(
+          description: 'Review code',
+          body: 'Review the diff.\n',
+          scriptFilePaths: <String>[
+            '/workspace/one/run.sh',
+            '/workspace/two/RUN.SH',
+          ],
+        ),
+      );
 
       final rejected =
           result as PluginResourceAuthoringRejected<PluginAuthoredSkill>;
@@ -234,14 +212,14 @@ void main() {
     test('preserves exact picker paths whose names have leading spaces', () {
       fileSystem.file(' leading.txt').writeAsStringSync('exact');
 
-      final result = authoring(bodies: <PluginInstructionBodyHandoff>[body()])
-          .resolveSkill(
-            skillResource(),
-            const PluginSkillAuthoringAnswers(
-              description: 'Review code',
-              referenceFilePaths: <String>[' leading.txt'],
-            ),
-          );
+      final result = authoring().resolveSkill(
+        skillResource(),
+        const PluginSkillAuthoringAnswers(
+          description: 'Review code',
+          body: 'Review the diff.\n',
+          referenceFilePaths: <String>[' leading.txt'],
+        ),
+      );
 
       final accepted =
           result as PluginResourceAuthoringAccepted<PluginAuthoredSkill>;
@@ -261,14 +239,14 @@ void main() {
       ]) {
         fileSystem.file('/workspace/$basename').writeAsStringSync('x');
         final result =
-            authoring(bodies: <PluginInstructionBodyHandoff>[body()])
-                    .resolveSkill(
-                      skillResource(),
-                      PluginSkillAuthoringAnswers(
-                        description: 'Review code',
-                        scriptFilePaths: <String>['/workspace/$basename'],
-                      ),
-                    )
+            authoring().resolveSkill(
+                  skillResource(),
+                  PluginSkillAuthoringAnswers(
+                    description: 'Review code',
+                    body: 'Review the diff.\n',
+                    scriptFilePaths: <String>['/workspace/$basename'],
+                  ),
+                )
                 as PluginResourceAuthoringRejected<PluginAuthoredSkill>;
         expect(
           result.issues.map((issue) => issue.code),
@@ -292,12 +270,12 @@ void main() {
 
       final result =
           authoring(
-            bodies: <PluginInstructionBodyHandoff>[body()],
             maxFileBytes: 3,
           ).resolveSkill(
             skillResource(),
             const PluginSkillAuthoringAnswers(
               description: 'Review code',
+              body: 'Review the diff.\n',
               scriptFilePaths: <String>[
                 '/workspace/missing',
                 '/workspace/linked',
@@ -337,12 +315,12 @@ void main() {
 
       final result =
           authoring(
-            bodies: <PluginInstructionBodyHandoff>[body()],
             maxAggregateBytes: 4,
           ).resolveSkill(
             skillResource(),
             const PluginSkillAuthoringAnswers(
               description: 'Review code',
+              body: 'Review the diff.\n',
               scriptFilePaths: <String>['/workspace/a'],
               referenceFilePaths: <String>['/workspace/b'],
               assetFilePaths: <String>['/workspace/c'],
@@ -367,27 +345,16 @@ void main() {
       );
     }
 
-    PluginInstructionBodyHandoff agentBody([
-      String content = 'Review changes.\n',
-    ]) {
-      return body(
-        type: PluginCreationResourceType.agent,
-        name: 'reviewer',
-        content: content,
-      );
-    }
-
     test('builds a PluginAuthoredAgent and preserves commas and spaces inside newline tools', () {
-      final result =
-          authoring(bodies: <PluginInstructionBodyHandoff>[agentBody()])
-              .resolveAgent(
-                agentResource(),
-                PluginTarget.claude,
-                const PluginAgentAuthoringAnswers(
-                  description: '  Reviews changes  ',
-                  tools: 'Read\nCustom Tool, With Spaces\n\nBash(git status *)',
-                ),
-              );
+      final result = authoring().resolveAgent(
+        agentResource(),
+        PluginTarget.claude,
+        const PluginAgentAuthoringAnswers(
+          description: '  Reviews changes  ',
+          tools: 'Read\nCustom Tool, With Spaces\n\nBash(git status *)',
+          body: 'Review changes.\n',
+        ),
+      );
 
       final accepted =
           result as PluginResourceAuthoringAccepted<PluginAuthoredAgent>;
@@ -403,16 +370,15 @@ void main() {
     test(
       'blank tools mean absent and unknown tool spellings are shape-only data',
       () {
-        final result =
-            authoring(bodies: <PluginInstructionBodyHandoff>[agentBody()])
-                .resolveAgent(
-                  agentResource(),
-                  PluginTarget.antigravity,
-                  const PluginAgentAuthoringAnswers(
-                    description: 'Reviews changes',
-                    tools: ' \n\t',
-                  ),
-                );
+        final result = authoring().resolveAgent(
+          agentResource(),
+          PluginTarget.antigravity,
+          const PluginAgentAuthoringAnswers(
+            description: 'Reviews changes',
+            tools: ' \n\t',
+            body: 'Review changes.\n',
+          ),
+        );
 
         final accepted =
             result as PluginResourceAuthoringAccepted<PluginAuthoredAgent>;
@@ -438,7 +404,7 @@ void main() {
           'unsupported-agent',
           'required-description',
           'duplicate-tool',
-          'missing-instruction-body',
+          'blank-instruction-body',
         ]),
       );
       expect(
@@ -835,6 +801,230 @@ void main() {
           pluginMcpEnvLabel('local server'),
           pluginMcpCwdLabel('local server'),
         ]),
+      );
+    });
+  });
+
+  group('structured schema resolution', () {
+    PluginCreationResourceName agentResource([String name = 'reviewer']) {
+      return PluginCreationResourceName(
+        type: PluginCreationResourceType.agent,
+        name: name,
+        committed: true,
+      );
+    }
+
+    PluginCreationResourceName mcpResource([String name = 'local-tools']) {
+      return PluginCreationResourceName(
+        type: PluginCreationResourceType.mcpServer,
+        name: name,
+        committed: true,
+      );
+    }
+
+    test('resolveAgentStructured trims tools and preserves the exact body', () {
+      final result = authoring().resolveAgentStructured(
+        agentResource(),
+        PluginTarget.claude,
+        description: '  Reviews changes  ',
+        body: '  # Review\n\nExact bytes.\r\n',
+        tools: const <String>[' Read ', 'grep', 'Read'],
+      );
+
+      // ' Read ' and 'Read' collide after trimming.
+      final rejected =
+          result as PluginResourceAuthoringRejected<PluginAuthoredAgent>;
+      expect(
+        rejected.issues.map((issue) => issue.code),
+        contains('duplicate-tool'),
+      );
+
+      final accepted = authoring().resolveAgentStructured(
+        agentResource(),
+        PluginTarget.claude,
+        description: '  Reviews changes  ',
+        body: '  # Review\n\nExact bytes.\r\n',
+        tools: const <String>[' Read ', 'grep'],
+      ) as PluginResourceAuthoringAccepted<PluginAuthoredAgent>;
+      expect(accepted.value.description, 'Reviews changes');
+      expect(accepted.value.tools, <String>['Read', 'grep']);
+      expect(
+        utf8.decode(accepted.value.bodyBytes),
+        '  # Review\n\nExact bytes.\r\n',
+      );
+    });
+
+    test('resolveAgentStructured rejects blank tools, blank descriptions, and blank bodies', () {
+      final blankTool = authoring().resolveAgentStructured(
+        agentResource(),
+        PluginTarget.claude,
+        description: 'Reviews',
+        body: 'Body.\n',
+        tools: const <String>['  '],
+      ) as PluginResourceAuthoringRejected<PluginAuthoredAgent>;
+      expect(
+        blankTool.issues.map((issue) => issue.code),
+        contains('blank-tool'),
+      );
+
+      final generic = authoring().resolveAgentStructured(
+        agentResource(),
+        PluginTarget.portable,
+        description: 'Reviews',
+        body: 'Body.\n',
+      ) as PluginResourceAuthoringRejected<PluginAuthoredAgent>;
+      expect(
+        generic.issues.map((issue) => issue.code),
+        contains('unsupported-agent'),
+      );
+
+      final blankBody = authoring().resolveAgentStructured(
+        agentResource(),
+        PluginTarget.claude,
+        description: 'Reviews',
+        body: ' \n\t',
+      ) as PluginResourceAuthoringRejected<PluginAuthoredAgent>;
+      expect(
+        blankBody.issues.map((issue) => issue.code),
+        contains('blank-instruction-body'),
+      );
+    });
+
+    test('resolveStdioMcpStructured trims args and env edges and stores the normalized map', () {
+      final result = authoring().resolveStdioMcpStructured(
+        mcpResource(),
+        PluginTarget.antigravity,
+        command: '  node  ',
+        args: const <String>[' ./server.js ', ''],
+        env: const <String, String>{
+          ' LOG_LEVEL ': ' info ',
+          'EMPTY': '',
+        },
+        cwd: ' /srv/plugin ',
+      );
+
+      final accepted =
+          result as PluginResourceAuthoringAccepted<PluginMcpServer>;
+      expect(accepted.value.command, 'node');
+      expect(accepted.value.args, <String>['./server.js', '']);
+      expect(accepted.value.env, <String, String>{
+        'LOG_LEVEL': 'info',
+        'EMPTY': '',
+      });
+      expect(accepted.value.cwd, '/srv/plugin');
+    });
+
+    test('resolveStdioMcpStructured rejects post-trim duplicate env keys and reserved portable keys', () {
+      final duplicate = authoring().resolveStdioMcpStructured(
+        mcpResource(),
+        PluginTarget.antigravity,
+        command: 'node',
+        env: const <String, String>{
+          'FOO': '1',
+          ' FOO ': '2',
+        },
+      ) as PluginResourceAuthoringRejected<PluginMcpServer>;
+      expect(
+        duplicate.issues.map((issue) => issue.code),
+        contains('duplicate-key'),
+      );
+
+      final reserved = authoring().resolveStdioMcpStructured(
+        mcpResource(),
+        PluginTarget.portable,
+        command: 'node',
+        env: const <String, String>{' PLUGIN_ROOT ': '/x'},
+      ) as PluginResourceAuthoringRejected<PluginMcpServer>;
+      expect(
+        reserved.issues.map((issue) => issue.code),
+        contains('reserved-environment-key'),
+      );
+    });
+
+    test('resolveStdioMcpStructured enforces command, Claude cwd, and portable cwd rules', () {
+      final blankCommand = authoring().resolveStdioMcpStructured(
+        mcpResource(),
+        PluginTarget.claude,
+        command: '  ',
+      ) as PluginResourceAuthoringRejected<PluginMcpServer>;
+      expect(
+        blankCommand.issues.map((issue) => issue.code),
+        contains('required-command'),
+      );
+
+      final claudeCwd = authoring().resolveStdioMcpStructured(
+        mcpResource(),
+        PluginTarget.claude,
+        command: 'node',
+        cwd: './sub',
+      ) as PluginResourceAuthoringRejected<PluginMcpServer>;
+      expect(
+        claudeCwd.issues.map((issue) => issue.code),
+        contains('unsupported-cwd'),
+      );
+
+      final escape = authoring().resolveStdioMcpStructured(
+        mcpResource(),
+        PluginTarget.portable,
+        command: 'node',
+        cwd: '../outside',
+      ) as PluginResourceAuthoringRejected<PluginMcpServer>;
+      expect(
+        escape.issues.map((issue) => issue.code),
+        contains('invalid-cwd'),
+      );
+    });
+
+    test('resolveHttpMcpStructured trims header edges, folds case for duplicates, and rejects bad names', () {
+      final accepted = authoring().resolveHttpMcpStructured(
+        mcpResource('remote-search'),
+        url: '  https://example.com/mcp  ',
+        headers: const <String, String>{
+          ' X-Custom ': ' value ',
+          'Accept': 'application/json',
+        },
+      ) as PluginResourceAuthoringAccepted<PluginMcpServer>;
+      expect(accepted.value.url, 'https://example.com/mcp');
+      expect(accepted.value.headers, <String, String>{
+        'X-Custom': 'value',
+        'Accept': 'application/json',
+      });
+
+      final caseDuplicate = authoring().resolveHttpMcpStructured(
+        mcpResource(),
+        url: 'https://example.com/mcp',
+        headers: const <String, String>{
+          'X-One': '1',
+          'x-one': '2',
+        },
+      ) as PluginResourceAuthoringRejected<PluginMcpServer>;
+      expect(
+        caseDuplicate.issues.map((issue) => issue.code),
+        contains('duplicate-key'),
+      );
+
+      final badName = authoring().resolveHttpMcpStructured(
+        mcpResource(),
+        url: 'https://example.com/mcp',
+        headers: const <String, String>{'Bad Header': '1'},
+      ) as PluginResourceAuthoringRejected<PluginMcpServer>;
+      expect(
+        badName.issues.map((issue) => issue.code),
+        contains('invalid-header-name'),
+      );
+
+      final credential = authoring().resolveHttpMcpStructured(
+        mcpResource(),
+        url: 'https://example.com/mcp',
+        headers: const <String, String>{'Authorization': 'redacted'},
+      ) as PluginResourceAuthoringRejected<PluginMcpServer>;
+      expect(
+        credential.issues.map((issue) => issue.code),
+        contains('credential-like-key'),
+      );
+      expect(
+        credential.issues.map((issue) => issue.message).join('\n'),
+        isNot(contains('redacted')),
       );
     });
   });
