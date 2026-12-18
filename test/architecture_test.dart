@@ -90,7 +90,12 @@ void main() {
       for (final entity in servicesDir.listSync(recursive: true)) {
         if (entity is! File || !entity.path.endsWith('.dart')) continue;
         final source = entity.readAsStringSync();
-        for (final token in const ['package:trelis/', 'package:interact2/']) {
+        for (final token in const [
+          'package:trelis/',
+          'package:interact2/',
+          'package:nocterm/',
+          'package:noctua/',
+        ]) {
           if (source.contains(token)) offenders.add('${entity.path}: $token');
         }
       }
