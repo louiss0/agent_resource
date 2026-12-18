@@ -167,7 +167,7 @@ final class _Validation {
         'PLUGIN_SCHEMA_UNSUPPORTED',
         r'$schema',
         '$manifestPath \$schema must be the canonical '
-            '${descriptor.target.name} identifier '
+            '${descriptor.target.spelling} identifier '
             '${ValidationDiagnostics.escape(descriptor.manifestSchema)}.',
       );
     }
@@ -219,7 +219,7 @@ final class _Validation {
           'PLUGIN_MANIFEST_UNKNOWN_FIELD',
           ValidationDiagnostics.escape(key),
           '$manifestPath top-level field is not part of the '
-              'documented ${descriptor.target.name} manifest field set.',
+              'documented ${descriptor.target.spelling} manifest field set.',
         );
       }
     }
@@ -512,7 +512,7 @@ final class _Validation {
           'PLUGIN_MCP_UNKNOWN_FIELD',
           '$mcpFile:${ValidationDiagnostics.escape(key)}',
           '$mcpFile top-level field is not part of the '
-              '${descriptor.target.name} MCP configuration.',
+              '${descriptor.target.spelling} MCP configuration.',
         );
       }
     }

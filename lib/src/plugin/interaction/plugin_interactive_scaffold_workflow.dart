@@ -24,7 +24,7 @@ import '../plugin_package_report.dart';
 import '../plugin_package_source.dart';
 import '../plugin_package_validator.dart';
 import '../plugin_resource_authoring.dart';
-import '../plugin_scaffold_plan.dart';
+import '../plugin_file_observation.dart';
 import '../plugin_target.dart';
 import 'noctua_form_session_adapter.dart';
 import 'plugin_editor_handoff.dart';

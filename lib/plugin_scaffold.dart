@@ -8,7 +8,7 @@ import 'package:mamba/mamba.dart';
 import 'diagnostic_executor.dart';
 import 'src/plugin/plugin_package_emitter.dart';
 import 'src/plugin/plugin_placeholder_source.dart';
-import 'src/plugin/plugin_scaffold_plan.dart';
+import 'src/plugin/plugin_file_observation.dart';
 import 'src/plugin/interaction/plugin_interactive_scaffold_workflow.dart';
 import 'src/plugin/plugin_creation_setup.dart';
 import 'src/plugin/plugin_target.dart';

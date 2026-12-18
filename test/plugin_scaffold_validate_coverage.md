@@ -1,359 +1,324 @@
-# Plugin scaffold/validate — spec §8 acceptance-evidence coverage
+# Plugin scaffold/validate — spec §0.12 acceptance-evidence coverage
 
-Maps every item of `docs/specs/plugin-scaffold-validate-workflow.md` §8
-(acceptance evidence) to named, passing tests. Both layers drive the CLI or
-service surface with scripted terminal answers; no test executes a client,
-server, script, or network (provider/acquisition traffic is faked or served
-on loopback only where the acquisition layer itself is under test).
+Maps every item of `docs/specs/plugin-scaffold-validate-workflow.md` §0.12
+(acceptance evidence changes, creation/forms amendment) to named, passing
+tests. Tests drive the CLI or service surface with scripted terminal answers
+or Noctua form harnesses; no test executes a client, server, script, or
+harness. Run everything with `dart test`.
 
-Test names below omit the `group(...)` prefixes; paths are relative to the
-repository root. Run everything with `dart test`.
+Test names omit `group(...)` prefixes; paths are repository-relative.
 
-## Golden-tree layer
+## §0.12.1 — command-surface parser tests
 
-1. **Minimal scaffold per target** — exact published bytes per target.
-   - `test/src/plugin/plugin_package_emitter_test.dart`:
-     `emits exactly root plugin.json for portable`,
-     `emits exactly .claude-plugin/plugin.json for claude`,
-     `emits exactly root plugin.json for antigravity` (name-only source).
-   - `test/plugin_scaffold_test.dart`:
-     `publishes the exact minimal tree for every target` — CLI-level exact
-     file sets and manifest bytes per target via `--target/--name/--parent`.
-   - `test/plugin_validate_test.dart` (golden round-trip):
-     `minimal name-only <target> package validates intact`.
+- `test/plugin_scaffold_test.dart`:
+  `exposes the exact creation surface in help` (help carries exactly the
+  amended flags and none of the removed controls),
+  `rejects every removed scaffold control` (`--mode`, `--name`, `--format`,
+  `--dry-run`, `--apply`, `--plan-id`, `--yes`, `--show-content`,
+  `--unattended` rejected at parse time),
+  `rejects the internal portable target spelling`,
+  `rejects a blank resource name`,
+  `rejects a path-unsafe resource name`,
+  `rejects duplicate and case-colliding resource names`,
+  `rejects Agent commitments for the generic target`,
+  `requires an explicit --target` / `requires at least one resource flag` /
+  `conflicts with --editor` (the three `--no-interactive` usage rules),
+  `rejects a manifest name outside the target grammar`.
+- `test/plugin_scaffold_process_test.dart`:
+  `rejects removed scaffold controls before any write`,
+  `rejects the internal portable target spelling`,
+  `enforces --no-interactive requirements and conflicts` (process-level).
+- `test/src/plugin/plugin_target_spelling_test.dart`: the full `generic`
+  spelling seam, including `parse rejects the internal portable spelling`.
+- `test/plugin_validate_test.dart`:
+  `rejects malformed invocations at parse time` (including
+  `--target portable` rejection on the validate surface).
 
-2. **Full metadata per target** — every supported key in answer order, unset
-   keys absent, `author` in each target's documented shape.
-   - `test/src/plugin/plugin_package_emitter_test.dart`:
-     `emits every supported key in answer order for portable|claude|antigravity`,
-     `omits unset metadata keys and emits a name-only author`.
+## §0.12.2 — terminal-requirement tests
 
-3. **Fresh Skill with approved files** — exact `skills/<skill>/` tree bytes,
-   identical across targets.
-   - `test/src/plugin/plugin_package_emitter_test.dart`:
-     `emits identical skills bytes for every target`,
-     `rejects a skill without SKILL.md`,
-     `rejects a skill file path that escapes the package`,
-     `rejects a skill name that escapes the skills directory`.
-   - `test/plugin_scaffold_test.dart`:
-     `collects a fresh Skill, an MCP server and metadata` (published tree).
+- `test/plugin_scaffold_test.dart`:
+  `requires a usable terminal and writes nothing` (interactive nonterminal
+  invocation fails before the lane, before scanning/editing/draft creation —
+  the lane is never invoked and the filesystem is byte-identical),
+  `publishes without any terminal` (`--no-interactive` needs no terminal).
+- `test/plugin_scaffold_process_test.dart`:
+  `interactive invocation exits 4 without a terminal` (process-level),
+  `publishes deterministic placeholder trees without a terminal`.
+- `test/src/plugin/interaction/noctua_form_session_adapter_test.dart`:
+  `fails before building or running when an interactive terminal is
+  unavailable`.
 
-4. **MCP emission per target** — exact `mcp.json` / `.mcp.json` /
-   `mcp_config.json` bytes.
-   - `test/src/plugin/plugin_package_emitter_test.dart`:
-     `emits the portable mcp.json envelope`,
-     `emits the claude .mcp.json envelope`,
-     `emits the antigravity mcp_config.json envelope`,
-     `omits the MCP file when no servers are authored`,
-     `emits cwd for portable and antigravity stdio entries`,
-     `refuses cwd for claude, which has no documented equivalent`,
-     `rejects duplicate MCP server names`,
-     `rejects transport-inconsistent server fields`.
+## §0.12.3 — controlled cancellation at every Noctua form family
 
-5. **MCP import mapping per source profile** — one fixture per documented
-   equivalent mapping per profile, emitted per target.
-   - `test/src/plugin/plugin_import_mapping_test.dart` (group
-     `MCP import mapping per source profile`):
-     `claude profile equivalents map and emit per target`,
-     `codex profile equivalents map and emit per target`,
-     `pi profile equivalents map and emit per target`,
-     `antigravity profile equivalents map and emit per target`.
+- `test/src/plugin/interaction/noctua_form_session_adapter_test.dart`:
+  `Escape is controlled cancellation`,
+  `Ctrl+C is controlled cancellation rather than unmediated process
+  shutdown`,
+  `stops a form sequence at controlled cancellation`,
+  `detects terminal shutdown without submission or cancellation as
+  incomplete`.
+- `test/src/plugin/interaction/plugin_interactive_scaffold_workflow_test.dart`
+  — every family exits 7 with no destination/package writes:
+  `setup cancellation exits 7 before bodies, resources, or destination
+  writes` (setup form),
+  `resource-form cancellation exits 7 after retaining the already edited
+  draft` (generated resource forms),
+  `metadata cancellation exits 7 before emission, review, or publication`
+  (metadata/presentation form),
+  `review cancellation exits 7 before publication` (review/publication
+  form).
+- `test/src/plugin/interaction/plugin_editor_handoff_test.dart`:
+  `a cancelled confirmation form declines the re-edit` (editor re-edit
+  confirmation family).
 
-6. **Multi-source migration** — combined local + repository-snapshot imports
-   produce the exact merged tree with no duplication.
-   - `test/src/services/plugin_scaffold_remote_test.dart`:
-     `merges a local and a remote source into one plan without duplication`
-     (exact sorted package file keys; byte-exact local and remote Skill
-     contents).
-   - `test/src/plugin/plugin_import_mapping_test.dart` (group `merge
-     contract`): `refuses duplicate Skill and server names across selections`.
-   - `test/src/plugin/plugin_import_test.dart`:
-     `a fresh Skill claiming an imported name is a merge conflict`.
+## §0.12.4 — Noctua PaginatedForm sequencing
 
-7. **Import fidelity** — preserved Skill sidecars and approved additional
-   paths appear exactly; unapproved additional paths do not.
-   - `test/src/plugin/plugin_import_test.dart`:
-     `imports a selected local Skill through the guided flow` (exact sorted
-     `outcome.plan.package.files` keys and byte-exact contents, including the
-     approved `draft.md`/`notes.md` additional paths),
-     `an unselected additional path is omitted after review` (`leftBehind`
-     reports the omission).
+- `test/src/plugin/interaction/plugin_scaffold_setup_form_test.dart`:
+  `is a PaginatedForm with Package before Resource commitments` (setup
+  before generated authoring),
+  `renders committed resource names as fixed text in flag order, never
+  editable fields` (flag-named entries fixed and first),
+  `selecting Generic dynamically removes the Agent field without cancelling
+  answers` (Generic Agent hiding).
+- `test/src/plugin/interaction/plugin_resource_authoring_form_test.dart`:
+  `orders strict global Skills then Agents then MCP, committed entries
+  first in setup order` (strict ordering, extras second),
+  `Generic hides every generated Agent step`,
+  `transport comes first with deterministic stdio then streamable HTTP
+  choices`,
+  `constructs only stdio fields after stdio and only HTTP fields after
+  HTTP` (target-specific conditional fields).
 
-8. **Validation round-trip** — golden fixtures validate intact under their
-   own target; corrupted variants produce exactly their expected diagnostic
-   code lists; detection selects the correct target without `--target`.
-   - `test/plugin_validate_test.dart` (group `golden round-trip`):
-     `emitted <target> package validates intact and detects` (explicit
-     `--target` and detection agree),
-     `minimal name-only <target> package validates intact`,
-     `corrupted golden variants produce their diagnostic codes` (asserts the
-     exact ordered diagnostic code list per corrupted variant through the
-     `--format json` envelope).
-   - `test/plugin_validate_test.dart` (verdicts):
-     `detects claude and antigravity without --target`.
+## §0.12.5 — validation feedback
 
-## Property matrix layer
+- `test/src/plugin/interaction/plugin_scaffold_setup_form_test.dart`:
+  `maps domain failures to label-targeted ValidationIssues`,
+  `submission order is stable and validation feedback exposes a focus
+  action while preserving answers`.
+- `test/src/plugin/interaction/plugin_resource_authoring_form_test.dart`:
+  `maps invalid domain answers to label-targeted ValidationIssues`,
+  `a validation failure preserves answers and exposes a focus action for
+  the invalid label`.
+- `test/src/plugin/interaction/plugin_metadata_presentation_form_test.dart`:
+  `maps metadata failures to label-targeted ValidationIssues`.
 
-1. **Planning writes nothing** — no destination, management state, visible
-   staging, or plan store.
-   - `test/plugin_scaffold_test.dart`: `planning writes nothing anywhere`,
-     `--dry-run prints the plan and reports no writes`.
-   - `test/src/services/plugin_scaffold_service_test.dart`:
-     `plans a minimal package without touching the filesystem`.
+## §0.12.6 — newline-list parsing
 
-2. **Occupancy** — file, empty directory, and link at the destination each
-   refuse before placement with the occupant byte-identical afterward.
-   - `test/src/services/plugin_publication_service_test.dart`:
-     `refuses an occupied directory destination before staging`,
-     `refuses an existing empty directory destination`,
-     `refuses an occupied file destination and leaves it intact`,
-     `refuses a linked destination and leaves the link untouched`,
-     `refuses a destination beneath a linked ancestor`.
-   - `test/src/plugin/no_replace_directory_move_test.dart`:
-     `refuses an existing file destination and leaves it byte-identical`,
-     `refuses a linked destination and leaves the occupant untouched`,
-     `refuses an existing empty directory destination`.
-   - `test/src/services/plugin_scaffold_apply_test.dart`:
-     `an occupied destination refuses and leaves the occupant`,
-     `a racing occupant after the check is left untouched and reported`.
+- `test/src/plugin/newline_list_parser_test.dart`: ordering, commas/spaces
+  inside values, duplicates in first-repeated order, blank handling,
+  first-equals-splitting for env/header-style entries.
+- `test/src/plugin/plugin_resource_authoring_test.dart`:
+  `builds a PluginAuthoredAgent and preserves commas and spaces inside
+  newline tools`,
+  `builds a stdio PluginMcpServer with newline args and env preserving
+  commas, spaces, order, and extra equals`,
+  `builds an HTTP PluginMcpServer with newline headers ...`.
+- `test/src/services/plugin_metadata_presentation_service_test.dart`:
+  `parses newline keywords preserving commas, spaces, order and rejecting
+  exact duplicates`,
+  `converts Antigravity presentation and newline suggested prompts`,
+  `rejects duplicate and more than three suggested prompts`.
+- Additional-names newline parsing:
+  `test/src/plugin/interaction/plugin_scaffold_setup_form_test.dart`
+  `blank optional lists mean absent and never cancellation`,
+  `interprets a fixed submission by trimming scalars and parsing newline
+  lists`.
 
-3. **Drift** — changed local import, advanced remote ref, or differing
-   destination invalidates plan identity and refuses apply.
-   - `test/src/services/plugin_scaffold_service_test.dart`:
-     `a changed import file refuses apply as drift and reports the new id`,
-     `a differing destination refuses apply as drift`,
-     `unrelated filesystem drift does not invalidate the plan`,
-     `a different destination or content changes the plan identity`,
-     `a stale --plan-id replans and reports the current identity`.
-   - `test/src/services/plugin_scaffold_apply_test.dart`:
-     `an advanced remote ref yields a new plan identity and the stale apply
-     is refused`.
-   - `test/plugin_scaffold_test.dart`: `a stale --plan-id is refused with the
-     current identity`.
+## §0.12.7 — parent validation and occupied destinations
 
-4. **Snapshot expiry** — expired, missing, or changed reviewed snapshot
-   refuses apply offline.
-   - `test/src/services/plugin_scaffold_apply_test.dart`:
-     `apply refuses a missing snapshot`, `apply refuses an expired snapshot`,
-     `apply refuses a changed snapshot`,
-     `apply refuses a snapshot of the wrong source kind`,
-     `apply refuses an unknown snapshot identity`.
-   - `test/src/plugin/remote_snapshot_store_test.dart`:
-     `an expired snapshot is refused on read`,
-     `a malformed snapshot identifier is refused before lookup`,
-     `a tampered payload byte fails digest verification`.
+- `test/src/services/plugin_scaffold_setup_service_test.dart`:
+  `rejects missing and non-directory parents on the parent field`,
+  `rejects an occupied interactive destination on the parent field`,
+  `does not classify the same occupancy as a usage error without an
+  explicit parent` (the explicit `--parent` usage-error distinction),
+  `nonblank relative parent still resolves from the current cwd`.
+- `test/plugin_scaffold_test.dart`:
+  `refuses an occupied destination before any write`,
+  `refuses a missing explicit parent directory`,
+  `honors an explicit parent directory`.
 
-5. **Approval binding** — non-safety omissions publish only with explicit
-   approvals; safety-relevant omissions refuse unconditionally.
-   - `test/src/plugin/plugin_import_mapping_test.dart`:
-     `refusing the cwd omission refuses the whole entry`,
-     `declining the relocation refuses the entry`,
-     `credential and reference material refuses without asking`,
-     `codex env_vars forwarding refuses the entry unconditionally` (and the
-     sibling `env_http_headers` case),
-     `a ./ command escaping the source refuses without asking`.
-   - `test/src/plugin/plugin_import_test.dart`:
-     `an unselected additional path is omitted after review`.
-   - `test/src/services/plugin_scaffold_remote_test.dart`:
-     `declining the digest confirmation stops before the payload download`,
-     `declining acquisition authorization performs no network exchange`.
-   - `test/src/services/plugin_scaffold_service_test.dart`:
-     `review offers publication; declining keeps the plan`,
-     `--yes skips only the publication confirmation`.
+## §0.12.8 — fresh Skill/Agent/MCP forms
 
-6. **Credential hygiene** — no literal credential, environment value, or
-   signed locator in any output, plan, report, or package byte.
-   - `test/src/plugin/plugin_import_mapping_test.dart`:
-     `adversarial env values carry only portable placeholders` (literal,
-     multiline, unicode, and pre-redacted values are policy-omitted and never
-     appear in the report JSON or emitted entry),
-     `credential and reference material refuses without asking`.
-   - `test/src/plugin/plugin_import_test.dart`:
-     `MCP imports never carry literal credential values` (report JSON,
-     emitted `mcp.json`, and `displayContent`).
-   - `test/src/services/plugin_scaffold_service_test.dart`:
-     `displayContent carries exact bytes with secrets redacted`.
-   - `test/src/mcp/mcp_redaction_test.dart`: the shared redaction suite
-     (`redacts literal credential values but discloses references`,
-     `envelope() has the versioned shape and redacts centrally`,
-     `renderText() redacts centrally and is deterministic`, …).
-   - Remote side: `test/src/plugin/remote_source_resolver_test.dart`
-     (`sends the named bearer credential to the API origin`,
-     `clone URL credentials are stripped before pinning`,
-     `a repository selector strips userinfo from the clone URL`),
-     `test/src/services/plugin_scaffold_remote_test.dart`
-     (`a named credential variable reaches the acquisition request`).
+- `test/src/plugin/interaction/plugin_resource_authoring_form_test.dart`:
+  `uses fixed text for the committed name, required order, file pickers,
+  editor marker, and checkbox last default false` (committed names never
+  editable),
+  `orders fixed name, required description, newline tools, then the editor
+  handoff marker`.
+- `test/src/plugin/plugin_resource_authoring_test.dart`:
+  `rejects duplicates, blank descriptions, missing bodies, and Generic
+  agents with targeted issues` (required descriptions, nonblank bodies),
+  `rejects malformed, duplicate, and credential-like env or header keys
+  without inspecting values` (risky-key validation),
+  `uses token-aware credential-key rejection without banning noncredential
+  lookalikes`,
+  `validates portable cwd rooting and containment while allowing
+  Antigravity literal cwd`,
+  `rejects cross-transport fields and Claude cwd while ignoring irrelevant
+  blank hidden answers` (hidden Claude `cwd`).
 
-7. **Interactivity** — no usable terminal is a usage refusal writing
-   nothing; no request-file input; no unattended content mode; `--yes` never
-   answers a content question.
-   - `test/plugin_scaffold_test.dart`:
-     `requires a usable terminal and writes nothing`,
-     `rejects positional and request-file style input at parse time`,
-     `--format json conflicts with the interactive flow`,
-     `--yes never answers a content question`.
-   - `test/src/services/plugin_scaffold_service_test.dart`:
-     `refuses to ask when no question callback is wired`.
+## §0.12.9 — editor/draft behavior
 
-8. **Interactive ordering** — required questions precede the opt-in section;
-   unsupported settings are explained and never offered.
-   - `test/plugin_scaffold_test.dart`:
-     `asks the required questions in spec order`,
-     `pre-answer flags skip their questions only`,
-     `unsupported settings are explained as deferred`.
+- `test/src/services/plugin_body_collection_service_test.dart`:
+  `the editor opens an empty working file seed`,
+  `an invalid completed body explains the problem and re-edits by
+  confirmation` (invalid-body re-edit),
+  `the working copy content is retained for the re-edit round`,
+  `declining re-edit discards only that resource and reports the draft`
+  (discarded resource recovery notices),
+  `editor cancellation discards the resource and retains the draft`.
+- `test/src/services/editor_interaction_service_test.dart` and
+  `test/src/services/editor_interaction_transport_test.dart`: clean
+  terminal handoff, documented waits, batch-launcher refusal, redaction.
+- `test/src/plugin/interaction/plugin_editor_handoff_test.dart`:
+  guidance printing, draft id/path notices, re-edit confirmation form.
+- `test/src/plugin/interaction/plugin_interactive_scaffold_workflow_test.dart`:
+  `composes setup, ..., one publication, and cleanup` (published-only
+  draft cleanup),
+  `declining publication exits 7, publishes nothing, performs no cleanup,
+  and retains drafts`,
+  `resource-form cancellation exits 7 after retaining the already edited
+  draft`,
+  `cleanup failure is success plus a warning naming retained published
+  drafts only` and `an operational cleanup exception is success plus
+  warnings for retained drafts` (cleanup-failure warnings).
 
-9. **Cancellation** — explicit cancel at any scaffold prompt returns status
-   7 with no writes.
-   - `test/plugin_scaffold_test.dart`:
-     `a blank answer cancels with status 7 at the first prompt`,
-     `a blank answer cancels with status 7 mid-flow`.
-   - `test/src/services/plugin_scaffold_service_test.dart`:
-     `declining the apply confirmation cancels with status 7`.
+## §0.12.10 — supporting files and presentation assets
 
-10. **Validation read-only** — package tree byte-identical after any verdict;
-    no invocation writes anywhere.
-    - `test/plugin_validate_test.dart`:
-      `validation writes nothing inside or outside the package`.
-    - `test/src/plugin/plugin_package_validator_test.dart` (group `common`):
-      `leaves the package tree byte-identical`.
+- `test/src/plugin/plugin_resource_authoring_test.dart`:
+  `rejects missing files, links, directories, unsafe basenames, and budget
+  violations` (regular-file admission),
+  `rejects the aggregate copy budget across script, reference, and asset
+  files` (budgets),
+  `rejects duplicate destination basenames within one file kind` /
+  `rejects destination basenames colliding case-insensitively` (basename
+  collisions),
+  `rejects Windows-uncreatable destination basenames` (safe destinations).
+- `test/src/plugin/plugin_creation_emitter_test.dart`:
+  `copies supporting files byte-exact under kind directories` (byte-exact
+  copies),
+  `refuses non-strict presentation URLs` (strict URLs),
+  `refuses non-image presentation asset extensions`,
+  `refuses asset paths outside assets/`.
+- `test/src/services/plugin_presentation_asset_service_test.dart`:
+  `admits a regular file and plans a byte-exact copy under assets`,
+  `rejects link and non-regular sources without reading content`,
+  `rejects per-file and aggregate byte budgets before admission`,
+  `rejects package paths that escape or leave assets`.
+- `test/src/plugin/interaction/plugin_metadata_presentation_form_test.dart`:
+  `the Claude gate defaults false; accepting it shows conventional icon
+  fields and strict URL fields` (conventional icon/logo defaults),
+  `the Antigravity presentation form uses the conventional logo path and
+  newline prompts`.
 
-11. **Validation verdicts** — intact exits 0; diagnostics exit nonzero with
-    every diagnostic in deterministic order; ineligible root and ambiguous
-    detection are usage refusals, never guesses.
-    - `test/plugin_validate_test.dart` (group `eligibility refusals`, all
-      status 4): `refuses a missing package root`, `refuses a file package
-      root`, `refuses a blank package directory`, `refuses a directory
-      without any target marker`, `refuses ambiguous detection naming
-      --target`, `refuses undetected target naming --target`,
-      `an explicit --target still requires an eligible root`.
-    - `test/plugin_validate_test.dart` (group `verdicts`):
-      `validates an intact detected portable package`,
-      `detects claude and antigravity without --target`,
-      `honors an explicit --target over detection`,
-      `a mismatched explicit --target is a verdict, not a guess`,
-      `reports every diagnostic and exits 2 on an invalid package`,
-      `a warning-only package still exits 0 and lists the warning`,
-      `--format json emits the versioned envelope`,
-      `--format json failure carries the same envelope payload`.
-    - `test/plugin_validate_test.dart` (group `linked roots`):
-      `a linked package root is a usage refusal, not a verdict`.
-    - Deterministic diagnostic order is asserted exactly by
-      `corrupted golden variants produce their diagnostic codes` (ordered
-      code lists) and `reports every diagnostic and exits 2 on an invalid
-      package`.
+## §0.12.11 — `--no-interactive` golden trees
 
-12. **Boundary** — no Pack registration, harness publication, client state,
-    enablement, lifecycle enrollment, or removal of any original.
-    - `test/src/services/plugin_scaffold_apply_test.dart`:
-      `publication enrolls no pack, lifecycle or client state` (the complete
-      `.agent-resource` footprint is authoring receipts only; banned state
-      path names absent; published tree is exactly the emitted package),
-      `apply binds the reviewed snapshot offline, publishes and cleans it up`
-      (zero provider/acquisition traffic at apply; the acquired workspace
-      the snapshot was reviewed from is untouched).
-    - `test/src/plugin/plugin_boundary_test.dart`: the whole boundary-
-      detection suite (`the walk never traverses a link`,
-      `the contained walk never traverses a link`, …).
-    - `test/src/services/plugin_scaffold_remote_test.dart`:
-      `declining acquisition authorization performs no network exchange`.
+- `test/plugin_scaffold_test.dart`:
+  `publishes the golden generic placeholder tree`,
+  `publishes the golden claude placeholder tree with agents`,
+  `publishes the golden antigravity placeholder tree` (exact placeholder
+  file names per target; output warns validation may fail),
+  `refuses an occupied destination before any write`,
+  `placeholder publication writes only the destination tree` (no
+  editor/draft creation, no staging residue or other state).
+- `test/plugin_scaffold_process_test.dart`:
+  `publishes deterministic placeholder trees without a terminal`,
+  `publishes claude and antigravity placeholder trees` (process-level
+  determinism).
+- `test/src/plugin/plugin_placeholder_source_test.dart`:
+  `builds inert skill, agent, and MCP placeholders`,
+  `placeholder MCP entries name no real executable or endpoint`
+  (deterministic inert MCP entries).
 
-## Safety failures
+## §0.12.12 — interactive golden package trees across all targets
 
-Each named regression:
+- `test/src/plugin/interaction/plugin_interactive_scaffold_workflow_test.dart`:
+  `writes the golden interactive package tree for every target` (exact
+  file sets and byte-exact published content for generic, claude and
+  antigravity, including native Agent emission and its absence for the
+  generic target),
+  `a real verified no-replace publication writes the golden package at the
+  destination`.
+- `test/src/plugin/plugin_creation_emitter_test.dart`:
+  `emits skills, agents, MCP and presentation deterministically`,
+  `emits claude agents with comma-separated tools`,
+  `emits antigravity agents with a YAML tools sequence`.
+- `test/plugin_validate_test.dart` golden round-trip group:
+  `emitted <target> package validates intact and detects`.
 
-- **Containment escape in an import path** —
-  `test/src/plugin/plugin_import_mapping_test.dart`:
-  `a ./ command escaping the source refuses without asking`,
-  `a ./ command dependency that is a link refuses without asking`,
-  `a missing ./ command dependency refuses without asking`,
-  `inventory refuses a linked Skill source directory`,
-  `inventory refuses a linked MCP file`,
-  `refuses unsafe, reserved and colliding supporting paths` (merge contract);
-  `test/src/services/plugin_scaffold_remote_test.dart`:
-  `refuses an unsafe MCP path inside a remote source`.
-- **Archive traversal in a remote snapshot** —
-  `test/src/services/acquisition_service_test.dart`:
-  `rejects archive traversal before writing outside the workspace`
-  (asserts nothing is written outside),
-  `extracts tar.gz and rejects linked archive entries`,
-  `rejects duplicate archive members instead of overwriting`;
-  `test/src/plugin/remote_models_test.dart`:
-  `refuses unknown fields and unsafe staged paths`;
-  `test/src/plugin/remote_snapshot_store_test.dart`:
-  `a single staged file publishes under its safe name`.
-- **Duplicate component names** —
-  `test/src/plugin/plugin_import_mapping_test.dart`:
-  `refuses duplicate Skill and server names across selections`;
-  `test/src/services/plugin_scaffold_remote_test.dart`:
-  `refuses duplicate component names across local and remote sources`;
-  `test/src/plugin/plugin_import_test.dart`:
-  `a fresh Skill claiming an imported name is a merge conflict`;
-  `test/src/plugin/plugin_package_emitter_test.dart`:
-  `rejects duplicate MCP server names`, `rejects duplicate skill names`.
-- **Case-variant destination collisions** —
-  `test/src/services/plugin_publication_service_test.dart`:
-  `refuses a case-variant sibling collision`,
-  `refuses case-variant package path collisions`;
-  `test/src/services/plugin_scaffold_apply_test.dart`:
-  `a case-variant sibling refuses publication`.
-- **Symlinked destinations** —
-  `test/src/services/plugin_publication_service_test.dart`:
-  `refuses a linked destination and leaves the link untouched`,
-  `refuses a destination beneath a linked ancestor`;
-  `test/src/plugin/no_replace_directory_move_test.dart`:
-  `refuses a linked destination and leaves the occupant untouched`;
-  validation-side link escapes are under *validation reads escaping the
-  package root* below.
-- **Oversized payloads** —
-  `test/src/plugin/plugin_import_mapping_test.dart`:
-  `an oversize Skill file refuses the import`;
-  `test/src/services/acquisition_service_test.dart`:
-  `enforces direct-file input limits and acquisition deadlines` (64 MiB
-  input limit);
-  `test/src/plugin/remote_models_test.dart`:
-  `budgets match the remote review contract` (remote payload/staged-file/
-  materialized/entry/depth budgets are contract constants enforced inside
-  `remote_import_acquisition_service.dart`).
-- **Budget exhaustion mid-inventory** —
-  `test/src/plugin/plugin_import_mapping_test.dart`:
-  `a Skill tree beyond the depth budget refuses the import`,
-  `inventory refuses an MCP document over the entry budget`,
-  `inventory refuses a TOML document over the depth budget`.
-- **Redaction correctness under adversarial values** —
-  `test/src/plugin/plugin_import_mapping_test.dart`:
-  `adversarial env values carry only portable placeholders`,
-  `credential and reference material refuses without asking`;
-  `test/src/mcp/mcp_redaction_test.dart` (whole suite, including
-  `redaction is idempotent` and `isReference recognizes only whole
-  references`);
-  `test/src/plugin/plugin_import_test.dart`:
-  `MCP imports never carry literal credential values`;
-  `test/src/services/plugin_scaffold_service_test.dart`:
-  `displayContent carries exact bytes with secrets redacted`.
-- **Validation reads escaping the package root** —
-  `test/src/plugin/plugin_package_validator_test.dart`:
-  portable group (`refuses a plugin.json link that resolves outside the
-  root`, `refuses a skills link that resolves outside the root`, `skips a
-  Skill whose directory link escapes the root`, `skips a Skill whose
-  SKILL.md link escapes the root`, `refuses an mcp.json link that resolves
-  outside the root`, `refuses an extension directory link that escapes the
-  root`, `refuses any nested package link that escapes the root`);
-  claude group (`refuses a manifest link that resolves outside the root`,
-  `refuses an .mcp.json link that resolves outside the root`, `refuses a
-  skills link that resolves outside the root`, `skips a Skill whose
-  directory link escapes the root`, `refuses any nested package link that
-  escapes the root`, `follows package links that stay inside the root`);
-  antigravity group (`refuses a plugin.json link outside the root`,
-  `refuses a skills link outside the root`, `refuses a dangling link
-  outside the root`);
-  `test/plugin_validate_test.dart`:
-  `a linked package root is a usage refusal, not a verdict`;
-  `test/src/plugin/plugin_boundary_test.dart`: `the walk never traverses a
-  link`, `the contained walk never traverses a link`, `the contained walk
-  never starts through a linked ancestor`.
-- **Cross-filesystem publication refusal** —
-  `test/src/services/plugin_publication_service_test.dart`:
-  `a cross-filesystem move refusal cleans staging and copies nothing`
-  (also `an unsupported platform refusal cleans staging` for the sibling
-  refusal path); the move itself is covered by
-  `test/src/plugin/no_replace_directory_move_test.dart`.
+## §0.12.13 — review/publication
+
+- `test/src/plugin/interaction/plugin_interactive_scaffold_workflow_test.dart`:
+  `the fixed review is value-conscious and contains no content or secret
+  values` (no content or secret values displayed),
+  `declining publication exits 7, publishes nothing, performs no cleanup,
+  and retains drafts` (decline exits 7),
+  `the workflow invokes the publication boundary exactly once and does not
+  retry occupancy` (same-invocation-only publication; Noctua retry never
+  owns the publication side effect),
+  `an uncertain placement is recovery-required and published drafts are
+  not cleaned`.
+- `test/src/plugin/interaction/plugin_review_publication_form_test.dart`:
+  `renders FormReview.fixed before the confirmation and defaults
+  publication to no`,
+  `only an explicit yes is publication consent`.
+- `test/src/plugin/no_replace_directory_move_test.dart` and
+  `test/src/services/plugin_publication_service_test.dart`: the verified
+  no-replace boundary.
+- `test/src/plugin/interaction/plugin_interactive_scaffold_workflow_test.dart`:
+  `a successful run leaves only the destination tree and no other state`
+  (no visible staging, plan stores, management records, client state or
+  lifecycle enrollment; protected drafts are the only pre-publication
+  state and are cleaned after accepted publication).
+
+## §0.12.14 — validation goldens and diagnostics
+
+- `test/plugin_validate_test.dart` golden round-trip group:
+  `emitted <target> package validates intact and detects`,
+  `corrupted golden variants produce their diagnostic codes`,
+  `displays inventoried agents in text and json reports`,
+  `validates an intact detected portable package` (output spells
+  `target: generic`).
+- `test/src/plugin/plugin_agent_validation_test.dart`:
+  `validates Claude frontmatter types and enums` (full native schemas),
+  `inventories flat and exact lowercase agent.md directory forms`,
+  `requires name and description and validates field shapes`,
+  `diagnoses duplicate effective agent names deterministically` /
+  `diagnoses case-insensitive duplicate Antigravity names` (duplicate
+  Agent names),
+  `accepts safe Claude icon and strict HTTPS presentation URLs` /
+  `rejects missing Claude icon assets and non-HTTPS URLs` /
+  `accepts safe Antigravity logo and validates suggested prompts`
+  (presentation metadata and icon/logo assets).
+- `test/src/plugin/plugin_package_validator_test.dart` and
+  `test/src/plugin/portable_plugin_package_validator_test.dart`:
+  per-target intact/corrupted diagnostics, harness-exclusive inventory,
+  link safety, read-only verification.
+- `test/src/plugin/plugin_target_spelling_test.dart`: the `generic`
+  user-facing spelling seam.
+
+## Retained machinery note
+
+The amendment removes the import/migration and stored-plan scaffold lanes
+entirely; their library code (`plugin_scaffold_service`,
+`remote_import_acquisition_service`, `plugin_import_*`, `remote_*`,
+`canonical_json`) was unreachable from the amended surface and is deleted.
+What survives is explicitly retained machinery:
+
+- `lib/src/services/plugin_publication_service.dart` — the verified
+  no-replace publication boundary both creation modes publish through.
+- `lib/src/plugin/plugin_file_observation.dart` — the value-free content
+  observations the publication boundary consumes (trimmed from the
+  historical `plugin_scaffold_plan.dart`; plan identity, `--apply`
+  reentry, remote snapshot observations and `--show-content` display are
+  gone).
+- `lib/src/plugin/plugin_package_validator.dart`,
+  `portable_plugin_package_validator.dart`, `plugin_agent_validation.dart`
+  — the validation core `plugin validate` and pre-review static
+  validation share.
+- `lib/src/services/instruction_draft_service.dart` — the protected
+  user-state draft machinery; the only pre-publication writes form
+  sessions may perform.
+- `lib/src/services/acquisition_service.dart` and
+  `guided_authoring_service.dart` — broadly used pack/skill/agent lane
+  machinery unrelated to the removed plugin import surface.

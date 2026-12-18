@@ -547,6 +547,59 @@ void main() {
         expectFailure(result, exitCode: 1, message: 'recovery');
       },
     );
+
+    test(
+      'placeholder publication writes only the destination tree',
+      () async {
+        Map<String, String> filesystemSnapshot() {
+          final result = <String, String>{};
+          for (final entity in fs
+              .directory('/')
+              .listSync(recursive: true, followLinks: false)) {
+            result[entity.path] = fs.typeSync(entity.path).toString();
+          }
+          return result;
+        }
+
+        final before = filesystemSnapshot();
+        final result = await executor.execute([
+          'plugin',
+          'scaffold',
+          'demo',
+          '--target',
+          'generic',
+          '--no-interactive',
+          '--skill',
+          'alpha',
+          '--mcp',
+          'omega',
+        ]);
+        expectSuccess(result);
+        final after = filesystemSnapshot();
+        final added = <String>[
+          for (final path in after.keys)
+            if (!before.containsKey(path)) path,
+        ]..sort();
+        // Every added entity is inside the destination tree: no visible
+        // staging residue, no plan stores, no management records, no
+        // client state, no lifecycle enrollment and no user-state drafts —
+        // placeholders never open an editor or create drafts.
+        expect(added, isNotEmpty);
+        for (final path in added) {
+          final normalized = path.startsWith('/') ? path.substring(1) : path;
+          expect(
+            normalized.startsWith('sandbox/project/demo'),
+            isTrue,
+            reason: '$path is outside the destination tree',
+          );
+        }
+        expect(
+          added.where((path) => path.contains('stage')),
+          isEmpty,
+          reason: 'no visible staging residue',
+        );
+      },
+    );
   });
 
   group('plugin scaffold interactive gating', () {

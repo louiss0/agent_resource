@@ -2,9 +2,14 @@ import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 
 import '../plugin/plugin_creation_validation.dart';
-import '../plugin/plugin_import_model.dart';
 import '../plugin/plugin_package_paths.dart';
 import '../plugin/plugin_package_source.dart';
+
+/// The largest single presentation asset source that may be copied.
+const pluginPresentationAssetMaxFileBytes = 8 * 1024 * 1024;
+
+/// The largest aggregate byte count of one presentation asset copy plan.
+const pluginPresentationAssetMaxAggregateBytes = 64 * 1024 * 1024;
 
 /// Which target-presentation field an asset copy belongs to.
 enum PluginPresentationAssetRole { icon, logo }
@@ -133,8 +138,8 @@ final class PluginPresentationAssetCopyRejected
 final class PluginPresentationAssetService {
   const PluginPresentationAssetService({
     this.fileSystem = const local.LocalFileSystem(),
-    this.maxFileBytes = pluginImportMaxFileBytes,
-    this.maxAggregateBytes = pluginImportMaxSourceBytes,
+    this.maxFileBytes = pluginPresentationAssetMaxFileBytes,
+    this.maxAggregateBytes = pluginPresentationAssetMaxAggregateBytes,
   });
 
   /// The filesystem used for read-only source admission.
