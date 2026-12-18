@@ -17,11 +17,11 @@ import 'plugin_presentation_asset_service.dart';
 /// link, path-safety and budget aware.
 final class PluginMetadataPresentationService {
   const PluginMetadataPresentationService({
-    PluginPresentationAssetService assetService =
-        const PluginPresentationAssetService(),
-  }) : _assetService = assetService;
+    this.assetService = const PluginPresentationAssetService(),
+  });
 
-  final PluginPresentationAssetService _assetService;
+  /// The UI-independent asset admission service.
+  final PluginPresentationAssetService assetService;
 
   /// Validates and converts the shared-metadata section.
   PluginMetadataResolution resolveMetadata(
@@ -197,7 +197,7 @@ final class PluginMetadataPresentationService {
     }
 
     if (selections.isNotEmpty) {
-      final copies = _assetService.planCopies(selections);
+      final copies = assetService.planCopies(selections);
       if (copies is PluginPresentationAssetCopyAccepted) {
         icon = copies.plan.assetFor(PluginPresentationAssetRole.icon);
         logo = copies.plan.assetFor(PluginPresentationAssetRole.logo);

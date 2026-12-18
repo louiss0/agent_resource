@@ -132,12 +132,13 @@ final class PluginPresentationAssetCopyRejected
 /// bytes out of every diagnostic message.
 final class PluginPresentationAssetService {
   const PluginPresentationAssetService({
-    fslib.FileSystem fileSystem = const local.LocalFileSystem(),
+    this.fileSystem = const local.LocalFileSystem(),
     this.maxFileBytes = pluginImportMaxFileBytes,
     this.maxAggregateBytes = pluginImportMaxSourceBytes,
-  }) : _fileSystem = fileSystem;
+  });
 
-  final fslib.FileSystem _fileSystem;
+  /// The filesystem used for read-only source admission.
+  final fslib.FileSystem fileSystem;
 
   /// The largest single asset source that may be copied.
   final int maxFileBytes;
@@ -204,7 +205,7 @@ final class PluginPresentationAssetService {
 
       final int length;
       try {
-        final type = _fileSystem.typeSync(sourcePath, followLinks: false);
+        final type = fileSystem.typeSync(sourcePath, followLinks: false);
         if (type != fslib.FileSystemEntityType.file) {
           issues.add(
             PluginPresentationAssetIssue(
@@ -218,7 +219,7 @@ final class PluginPresentationAssetService {
           );
           continue;
         }
-        length = _fileSystem.file(sourcePath).lengthSync();
+        length = fileSystem.file(sourcePath).lengthSync();
       } on Object {
         issues.add(
           PluginPresentationAssetIssue(
@@ -268,7 +269,7 @@ final class PluginPresentationAssetService {
     for (final candidate in candidates) {
       final List<int> bytes;
       try {
-        bytes = candidate.readBytes(_fileSystem, maxFileBytes);
+        bytes = candidate.readBytes(fileSystem, maxFileBytes);
       } on Object {
         issues.add(
           PluginPresentationAssetIssue(

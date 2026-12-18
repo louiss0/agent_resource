@@ -10,6 +10,7 @@ import '../mcp/mcp_types.dart';
 import '../skill_validation.dart';
 import '../validation/validation_diagnostics.dart';
 import 'plugin_agent_validation.dart';
+import 'plugin_creation_validation.dart';
 import 'plugin_package_paths.dart';
 import 'plugin_package_report.dart';
 import 'plugin_package_validation.dart';
@@ -338,15 +339,7 @@ final class _Validation {
       _fieldType(key, 'a string');
       return;
     }
-    final uri = Uri.tryParse(value);
-    final valid =
-        uri != null &&
-        uri.isAbsolute &&
-        uri.scheme == 'https' &&
-        uri.host.isNotEmpty &&
-        uri.userInfo.isEmpty &&
-        !uri.hasFragment;
-    if (!valid) {
+    if (strictPluginHttpsUrlError(value) != null) {
       scope.error(
         'PLUGIN_PRESENTATION_URL_INVALID',
         key,
@@ -423,9 +416,7 @@ final class _Validation {
       );
       return;
     }
-    const extensions = <String>{'.png', '.svg', '.jpg', '.jpeg', '.webp'};
-    final lower = relative.toLowerCase();
-    if (!extensions.any(lower.endsWith)) {
+    if (!hasPluginPresentationAssetImageExtension(relative)) {
       scope.error(
         'PLUGIN_PRESENTATION_ASSET_TYPE',
         key,
