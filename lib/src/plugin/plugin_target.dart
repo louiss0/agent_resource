@@ -153,13 +153,12 @@ final class PluginTargetDescriptor {
     harnessExclusiveFields: <String>{
       'userConfig',
       'commands',
-      'agents',
       'hooks',
       'defaultEnabled',
       'engines',
       'dependencies',
     },
-    harnessExclusiveDirectories: <String>{'commands', 'agents', 'hooks'},
+    harnessExclusiveDirectories: <String>{'commands', 'hooks'},
     nameRule: 'lowercase kebab-case (^[a-z0-9]+(-[a-z0-9]+)*)',
   );
 
@@ -177,11 +176,13 @@ final class PluginTargetDescriptor {
       r'$schema',
       'name',
       'displayName',
+      'display_name',
       'description',
       'version',
       'disabled',
       'logo',
       'suggestedPrompts',
+      'suggested_prompts',
       'skills',
       'author',
       'homepage',
@@ -189,18 +190,19 @@ final class PluginTargetDescriptor {
       'license',
       'keywords',
       'extensions',
+      'source',
+      'sourcePath',
+      'source_path',
     },
     mcpFields: <String>{'mcpServers'},
     harnessExclusiveFields: <String>{
-      'displayName',
-      'logo',
-      'suggestedPrompts',
       'disabled',
+      'source',
+      'sourcePath',
+      'source_path',
     },
     harnessExclusiveDirectories: <String>{'rules', 'hooks'},
-    nameRule:
-        'lowercase kebab-case of at most 64 characters '
-        '(^[a-z0-9]+(-[a-z0-9]+)*)',
+    nameRule: 'lowercase kebab-case (^[a-z0-9]+(-[a-z0-9]+)*)',
   );
 
   /// Returns the descriptor for [target].
@@ -279,14 +281,13 @@ final class PluginTargetDescriptor {
   /// The portable grammar is `isPortablePluginManifestName` from
   /// `PortablePluginPackageValidator`; the kebab-case grammars follow each
   /// harness's documented manifest rules (Antigravity pins
-  /// `^[a-z0-9]+(-[a-z0-9]+)*$` with a 64-character bound; Claude documents
-  /// kebab-case with no length bound).
+  /// `^[a-z0-9]+(-[a-z0-9]+)*$`; Claude likewise documents kebab-case
+  /// with no length bound).
   String? nameError(String name) {
     final valid = switch (target) {
       PluginTarget.portable => isPortablePluginManifestName(name),
       PluginTarget.claude => _kebabName.hasMatch(name),
-      PluginTarget.antigravity =>
-        name.length <= 64 && _kebabName.hasMatch(name),
+      PluginTarget.antigravity => _kebabName.hasMatch(name),
     };
     return valid ? null : 'The manifest name must be $nameRule.';
   }

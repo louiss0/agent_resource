@@ -9,6 +9,8 @@ import '../harness/mcp_harness_specs.dart';
 import '../mcp/mcp_types.dart';
 import '../skill_validation.dart';
 import '../validation/validation_diagnostics.dart';
+import 'plugin_agent_validation.dart';
+import 'plugin_package_paths.dart';
 import 'plugin_package_report.dart';
 import 'plugin_package_validation.dart';
 import 'plugin_target.dart';
@@ -83,7 +85,9 @@ final class _Validation {
   final PluginPackageValidation scope;
 
   String? manifestName;
+  Map<String, Object?>? _manifest;
   final skills = <PluginPackageSkill>[];
+  final agents = <PluginPackageAgent>[];
   var mcpState = PluginPackageMcpState.absent;
   final mcpServerNames = <String>[];
   final notAssessed = <PluginNotAssessedEntry>[];
@@ -93,6 +97,7 @@ final class _Validation {
     if (!scope.prepare()) return _report();
     _validateManifest();
     _validateSkills();
+    _validateAgents();
     _validateMcp();
     _inventoryNotAssessed();
     return _report();
@@ -104,6 +109,7 @@ final class _Validation {
     diagnostics: scope.diagnostics,
     manifestName: manifestName,
     skills: skills,
+    agents: agents,
     mcpState: mcpState,
     mcpServerNames: mcpServerNames,
     notAssessed: notAssessed,
@@ -112,28 +118,54 @@ final class _Validation {
   // ---------------------------------------------------------------------------
   // Manifest
 
+  /// The effective manifest path. Current Antigravity documentation gives
+  /// `.antigravity-plugin/plugin.json` precedence in multi-provider packages;
+  /// Claude and the standalone Antigravity layout use their descriptor paths.
+  String get _effectiveManifestPath {
+    if (descriptor.target == PluginTarget.antigravity) {
+      const nested = '.antigravity-plugin/plugin.json';
+      if (fs.typeSync(fs.path.join(scope.root, nested), followLinks: false) !=
+          FileSystemEntityType.notFound) {
+        return nested;
+      }
+    }
+    return descriptor.manifestPath;
+  }
+
   void _validateManifest() {
+    final manifestPath = _effectiveManifestPath;
     final manifest = scope.readJsonObject(
-      descriptor.manifestPath,
+      manifestPath,
       prefix: 'PLUGIN_MANIFEST',
-      label: descriptor.manifestPath,
+      label: manifestPath,
       required: true,
     );
     if (manifest == null) return;
+    _manifest = manifest;
 
     final schema = manifest[r'$schema'];
-    if (!manifest.containsKey(r'$schema')) {
+    if (descriptor.target == PluginTarget.claude) {
+      // Claude documents `$schema` as an editor-autocomplete convenience that
+      // the runtime ignores. It is therefore neither required nor pinned to a
+      // SchemaStore URL; when present it is only type-checked.
+      if (manifest.containsKey(r'$schema') && schema is! String) {
+        scope.error(
+          'PLUGIN_MANIFEST_FIELD_INVALID',
+          r'$schema',
+          r'$schema must be a string when present.',
+        );
+      }
+    } else if (!manifest.containsKey(r'$schema')) {
       scope.error(
         'PLUGIN_SCHEMA_MISSING',
         r'$schema',
-        '${descriptor.manifestPath} must declare \$schema '
-            '${descriptor.manifestSchema}.',
+        '$manifestPath must declare \$schema ${descriptor.manifestSchema}.',
       );
     } else if (schema != descriptor.manifestSchema) {
       scope.error(
         'PLUGIN_SCHEMA_UNSUPPORTED',
         r'$schema',
-        '${descriptor.manifestPath} \$schema must be the canonical '
+        '$manifestPath \$schema must be the canonical '
             '${descriptor.target.name} identifier '
             '${ValidationDiagnostics.escape(descriptor.manifestSchema)}.',
       );
@@ -168,12 +200,16 @@ final class _Validation {
         _validateKeywords(value);
       } else if (key == 'author') {
         _validateAuthor(value);
+      } else if (_isAssessedPresentationField(key)) {
+        _validatePresentationField(key, value);
+      } else if (key == 'agents' && descriptor.target == PluginTarget.claude) {
+        // Claude's manifest `agents` field controls Agent discovery and is
+        // assessed by the Agent validator below rather than inventoried as an
+        // unexamined harness-exclusive capability.
       } else if (descriptor.manifestFields.contains(key)) {
         _manifestNotAssessed.add(
           PluginNotAssessedEntry(
-            path:
-                '${descriptor.manifestPath}:'
-                '${ValidationDiagnostics.key(key)}',
+            path: '$manifestPath:${ValidationDiagnostics.key(key)}',
             detail: 'Harness-specific manifest field; content not assessed.',
           ),
         );
@@ -181,7 +217,7 @@ final class _Validation {
         scope.error(
           'PLUGIN_MANIFEST_UNKNOWN_FIELD',
           ValidationDiagnostics.escape(key),
-          '${descriptor.manifestPath} top-level field is not part of the '
+          '$manifestPath top-level field is not part of the '
               'documented ${descriptor.target.name} manifest field set.',
         );
       }
@@ -258,6 +294,183 @@ final class _Validation {
     field,
     '$field must be $expected.',
   );
+
+  // ---------------------------------------------------------------------------
+  // Presentation
+
+  bool _isAssessedPresentationField(String key) => switch (descriptor.target) {
+    PluginTarget.claude => const <String>{
+      'displayName',
+      'icon',
+      'documentationUrl',
+      'supportUrl',
+      'privacyPolicyUrl',
+      'termsOfServiceUrl',
+    }.contains(key),
+    PluginTarget.antigravity => const <String>{
+      'displayName',
+      'display_name',
+      'logo',
+      'suggestedPrompts',
+      'suggested_prompts',
+    }.contains(key),
+    PluginTarget.portable => false,
+  };
+
+  void _validatePresentationField(String key, Object? value) {
+    if (key == 'displayName' || key == 'display_name') {
+      if (value is! String) _fieldType(key, 'a string');
+      return;
+    }
+    if (key == 'icon' || key == 'logo') {
+      _validatePresentationAsset(key, value);
+      return;
+    }
+    if (key == 'suggestedPrompts' || key == 'suggested_prompts') {
+      _validateSuggestedPrompts(key, value);
+      return;
+    }
+    _validatePresentationUrl(key, value);
+  }
+
+  void _validatePresentationUrl(String key, Object? value) {
+    if (value is! String) {
+      _fieldType(key, 'a string');
+      return;
+    }
+    final uri = Uri.tryParse(value);
+    final valid =
+        uri != null &&
+        uri.isAbsolute &&
+        uri.scheme == 'https' &&
+        uri.host.isNotEmpty &&
+        uri.userInfo.isEmpty &&
+        !uri.hasFragment;
+    if (!valid) {
+      scope.error(
+        'PLUGIN_PRESENTATION_URL_INVALID',
+        key,
+        '$key must be an absolute HTTPS URL without userinfo or a fragment.',
+      );
+    }
+  }
+
+  void _validateSuggestedPrompts(String key, Object? value) {
+    if (value is! List) {
+      scope.error(
+        'PLUGIN_PRESENTATION_FIELD_INVALID',
+        key,
+        '$key must be an array of non-blank strings.',
+      );
+      return;
+    }
+    for (var index = 0; index < value.length; index++) {
+      final prompt = value[index];
+      if (prompt is! String || prompt.trim().isEmpty) {
+        scope.error(
+          'PLUGIN_PRESENTATION_FIELD_INVALID',
+          '$key[$index]',
+          'A suggested prompt must be a non-blank string.',
+        );
+      }
+    }
+    if (value.length > 3) {
+      scope.error(
+        'PLUGIN_PRESENTATION_FIELD_INVALID',
+        key,
+        '$key may contain at most three prompts.',
+      );
+    }
+  }
+
+  /// Validates the creation-workflow package-asset rule for icon/logo
+  /// references. Antigravity's live native schema also admits a small set of
+  /// Google-hosted HTTPS logo URLs, but those are not package assets and are
+  /// deliberately outside this static package validation contract.
+  void _validatePresentationAsset(String key, Object? value) {
+    if (value is! String || value.trim().isEmpty) {
+      scope.error(
+        'PLUGIN_PRESENTATION_ASSET_PATH',
+        key,
+        '$key must be a non-empty package asset path string.',
+      );
+      return;
+    }
+    if (Uri.tryParse(value)?.hasScheme == true || value.startsWith('/')) {
+      scope.error(
+        'PLUGIN_PRESENTATION_ASSET_PATH',
+        key,
+        '$key must reference a bundled package asset file.',
+      );
+      return;
+    }
+    final isClaude = descriptor.target == PluginTarget.claude;
+    if (isClaude && !value.startsWith('./')) {
+      scope.error(
+        'PLUGIN_PRESENTATION_ASSET_PATH',
+        key,
+        'A Claude icon path must start with ./.',
+      );
+      return;
+    }
+    final relative = value.startsWith('./') ? value.substring(2) : value;
+    if (!isSafePluginPackagePath(relative) ||
+        !(relative == 'assets' || relative.startsWith('assets/'))) {
+      scope.error(
+        'PLUGIN_PRESENTATION_ASSET_PATH',
+        key,
+        '$key must be a safe package path under assets/.',
+      );
+      return;
+    }
+    const extensions = <String>{'.png', '.svg', '.jpg', '.jpeg', '.webp'};
+    final lower = relative.toLowerCase();
+    if (!extensions.any(lower.endsWith)) {
+      scope.error(
+        'PLUGIN_PRESENTATION_ASSET_TYPE',
+        key,
+        '$key must reference a png, svg, jpg, jpeg, or webp asset.',
+      );
+      return;
+    }
+    if (!scope.contained(relative)) return;
+    final absolute = fs.path.join(scope.root, relative);
+    if (fs.typeSync(absolute, followLinks: false) ==
+        FileSystemEntityType.notFound) {
+      scope.error(
+        'PLUGIN_PRESENTATION_ASSET_MISSING',
+        key,
+        '$key references a package asset file that does not exist.',
+      );
+      return;
+    }
+    if (fs.typeSync(absolute) != FileSystemEntityType.file) {
+      scope.error(
+        'PLUGIN_PRESENTATION_ASSET_TYPE',
+        key,
+        '$key must reference a regular package asset file.',
+      );
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Agents
+
+  void _validateAgents() {
+    agents.addAll(
+      PluginAgentValidation(
+        fileSystem: fs,
+        scope: scope,
+        target: descriptor.target,
+      ).validate(
+        manifestAgents:
+            descriptor.target == PluginTarget.claude &&
+                (_manifest?.containsKey('agents') ?? false)
+            ? _manifest!['agents']
+            : PluginAgentValidation.defaultScan,
+      ),
+    );
+  }
 
   // ---------------------------------------------------------------------------
   // Skills

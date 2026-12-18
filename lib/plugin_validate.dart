@@ -160,13 +160,13 @@ about any harness.''',
         case PluginTargetDetectionKind.ambiguous:
           throw MambaException(
             'The package carries markers for more than one target; '
-            'pass --target to select portable, claude, or antigravity.',
+            'pass --target to select generic, claude, or antigravity.',
             exitCode: 4,
           );
         case PluginTargetDetectionKind.undetected:
           throw MambaException(
             'The package target could not be detected from its markers; '
-            'pass --target to select portable, claude, or antigravity.',
+            'pass --target to select generic, claude, or antigravity.',
             exitCode: 4,
           );
       }
@@ -197,7 +197,8 @@ about any harness.''',
       'The plugin package root must be a real directory, not a link: $root',
     PluginPackageRootStatus.noMarker =>
       'The directory carries no plugin package marker '
-          '(.claude-plugin/ or plugin.json): $root',
+          '(.claude-plugin/, plugin.json, or .antigravity-plugin/plugin.json): '
+          '$root',
     PluginPackageRootStatus.eligible => throw StateError(
       'An eligible root is never an ineligible refusal.',
     ),
@@ -237,15 +238,19 @@ about any harness.''',
       ..writeln('plugin validate: ${report.valid ? 'valid' : 'invalid'}')
       ..writeln('  root: ${terminalSafe(report.root)}')
       ..writeln(
-        '  target: ${report.target.name}${detected ? ' (detected)' : ''}',
+        '  target: ${report.target.spelling}${detected ? ' (detected)' : ''}',
       )
       ..writeln('  manifestName: ${report.manifestName ?? '(none)'}')
       ..writeln('  skills: ${report.skills.length}')
+      ..writeln('  agents: ${report.agents.length}')
       ..writeln('  mcpState: ${report.mcpState.name}')
       ..writeln('  mcpServers: ${report.mcpServerNames.length}')
       ..writeln('  notAssessed: ${report.notAssessed.length}');
     for (final skill in report.skills) {
       buffer.writeln('    - ${terminalSafe(skill.path)}');
+    }
+    for (final agent in report.agents) {
+      buffer.writeln('    - ${terminalSafe(agent.path)}');
     }
     for (final name in report.mcpServerNames) {
       buffer.writeln('    - ${terminalSafe(name)}');

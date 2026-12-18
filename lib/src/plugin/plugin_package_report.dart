@@ -32,6 +32,32 @@ final class PluginPackageSkill {
   };
 }
 
+/// One native Agent inventoried from a target-supported package layout.
+final class PluginPackageAgent {
+  const PluginPackageAgent({
+    required this.name,
+    required this.path,
+    required this.layout,
+  });
+
+  /// The target-effective local Agent identifier. Claude includes default-scan
+  /// subfolder segments (`review:audit`); manifest-listed Claude entries and
+  /// Antigravity entries do not.
+  final String name;
+
+  /// The package-relative Markdown file, using `/` separators.
+  final String path;
+
+  /// The inventory form: `flat`, `directory`, `nested`, or `manifest`.
+  final String layout;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'name': name,
+    'path': path,
+    'layout': layout,
+  };
+}
+
 /// One harness-exclusive package member inventoried as not assessed.
 ///
 /// The entry names what was found — a manifest member or a package path —
@@ -67,11 +93,13 @@ final class PluginPackageReport {
     required List<ValidationDiagnostic> diagnostics,
     required this.manifestName,
     required List<PluginPackageSkill> skills,
+    List<PluginPackageAgent> agents = const <PluginPackageAgent>[],
     required this.mcpState,
     required List<String> mcpServerNames,
     required List<PluginNotAssessedEntry> notAssessed,
   }) : diagnostics = List.unmodifiable(diagnostics),
        skills = List.unmodifiable(skills),
+       agents = List.unmodifiable(agents),
        mcpServerNames = List.unmodifiable(mcpServerNames),
        notAssessed = List.unmodifiable(notAssessed);
 
@@ -89,6 +117,10 @@ final class PluginPackageReport {
 
   /// Inventoried Skills, sorted by name.
   final List<PluginPackageSkill> skills;
+
+  /// Inventoried native Agents, sorted by package path. The generic target
+  /// has no native Agent component and therefore always carries an empty list.
+  final List<PluginPackageAgent> agents;
 
   /// The state of the target's optional MCP configuration file.
   final PluginPackageMcpState mcpState;
@@ -108,10 +140,11 @@ final class PluginPackageReport {
 
   Map<String, Object?> toJson() => <String, Object?>{
     'root': root,
-    'target': target.name,
+    'target': target.spelling,
     'valid': valid,
     'manifestName': manifestName,
     'skills': [for (final skill in skills) skill.toJson()],
+    'agents': [for (final agent in agents) agent.toJson()],
     'mcp': <String, Object?>{'state': mcpState.name, 'servers': mcpServerNames},
     'notAssessed': [for (final entry in notAssessed) entry.toJson()],
     'diagnostics': [for (final diagnostic in diagnostics) diagnostic.toJson()],
