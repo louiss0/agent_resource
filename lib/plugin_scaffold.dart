@@ -1,159 +1,326 @@
+import 'dart:io' show stdin, stdout;
+
+import 'package:crypto/crypto.dart';
 import 'package:mamba/mamba.dart';
 
 import 'diagnostic_executor.dart';
-import 'lifecycle.dart' show LifecycleOutputFormat;
-import 'src/lifecycle/lifecycle_models.dart';
+import 'src/plugin/plugin_package_emitter.dart';
+import 'src/plugin/plugin_placeholder_source.dart';
+import 'src/plugin/plugin_scaffold_plan.dart';
+import 'src/plugin/plugin_creation_setup.dart';
 import 'src/plugin/plugin_target.dart';
-import 'src/services/plugin_scaffold_service.dart';
+import 'src/services/plugin_publication_service.dart';
+import 'src/services/plugin_scaffold_setup_service.dart';
 
+final _namePositional = NormalPositional(
+  'name',
+  description: 'The manifest name; validated against the target rule.',
+);
+final _descriptionPositional = NormalPositional.optional(
+  'description',
+  description: 'The optional manifest description seed.',
+);
 final _targetOption = ChoiceOption<PluginTarget>(
   'target',
   choices: PluginTarget.values,
   description: 'The package envelope to scaffold.',
 );
-final _nameOption = StringOption(
-  'name',
-  description: 'The manifest name; validated against the target rule.',
-);
 final _parentOption = StringOption(
   'parent',
   description: 'The parent directory; defaults to the working directory.',
 );
-final _planIdOption = StringOption(
-  'plan-id',
-  description: 'The reviewed plan identity; required with --apply.',
+final _editorOption = StringOption(
+  'editor',
+  description: 'The editor command pre-answer for instruction authoring.',
 );
-final _formatOption = ChoiceOption.withDefault(
-  'format',
-  choices: LifecycleOutputFormat.values,
-  defaultValue: LifecycleOutputFormat.text,
+final _skillOption = RepeatableStringOption(
+  'skill',
+  description: 'Commit one Skill resource name; repeatable, name-only.',
 );
-
-const _dryRunFlag = BooleanFlag(
-  'dry-run',
-  description: 'Print the plan without review.',
+final _agentOption = RepeatableStringOption(
+  'agent',
+  description: 'Commit one Agent resource name; repeatable, name-only.',
 );
-const _applyFlag = BooleanFlag(
-  'apply',
-  description: 'Publish the reviewed plan (requires --plan-id).',
-);
-const _yesFlag = BooleanFlag(
-  'yes',
-  description: 'Skip the final publication confirmation.',
-);
-const _showContentFlag = BooleanFlag(
-  'show-content',
-  description: 'Include the exact proposed file bytes.',
+final _mcpOption = RepeatableStringOption(
+  'mcp',
+  description: 'Commit one MCP server entry name; repeatable, name-only.',
 );
 
-/// The interactive `plugin scaffold` command.
+const _noInteractiveFlag = BooleanFlag(
+  'no-interactive',
+  description:
+      'Create deterministic placeholder resources without any interaction.',
+);
+
+/// The fixed invocation handed to the interactive forms lane.
 ///
-/// Scaffold is always interactive: there is no request file, no
-/// noninteractive content input and no unattended mode. `--target`, `--name`
-/// and `--parent` are pre-answers that skip their questions; every other
-/// content decision is an answered prompt. Planning is read-only and is the
-/// default; `--dry-run` prints the plan without review.
+/// The lane is owned by the creation-forms tickets: this command only
+/// parses, validates and gates before delegating. [seed] carries the
+/// positional name and every validated pre-answer; [description] is the
+/// optional positional manifest description seed; [editor] is the optional
+/// `--editor` pre-answer.
+final class PluginScaffoldInteractiveInvocation {
+  const PluginScaffoldInteractiveInvocation({
+    required this.seed,
+    this.description,
+    this.editor,
+  });
+
+  /// The validated positional and committed flag pre-answers.
+  final PluginScaffoldSetupSeed seed;
+
+  /// The optional positional manifest description seed.
+  final String? description;
+
+  /// The optional `--editor` pre-answer.
+  final String? editor;
+}
+
+/// The interactive forms lane contract. Implementations own every Noctua
+/// form, the editor handoff, review and the interactive publication flow;
+/// they are composed outside this command.
+typedef PluginScaffoldInteractiveLane =
+    Future<String> Function(PluginScaffoldInteractiveInvocation invocation);
+
+/// The `plugin scaffold` command surface.
+///
+/// The exact surface is the positional `<name> [description]`, `--target`,
+/// `--parent`, the repeatable name-only `--skill`, `--agent` and `--mcp`
+/// resource commitments, `--editor` and `--no-interactive`. Every prior
+/// scaffold control — `--mode`, `--name`, TOML fragments,
+/// metadata/presentation/asset flags, `--unattended`, `--format`,
+/// `--dry-run`, `--apply`, `--plan-id`, `--yes`, `--show-content` and every
+/// import or migration control — is removed and rejected by the parser as
+/// an unknown option.
+///
+/// `--no-interactive` is the deterministic placeholder path: it requires an
+/// explicit `--target` and at least one resource flag, conflicts with
+/// `--editor`, never asks questions and publishes the inert placeholder
+/// tree through the verified no-replace publication boundary. Interactive
+/// invocation requires a usable terminal and delegates to the creation
+/// forms lane after parsing, pre-answer validation and terminal gating.
 final class PluginScaffoldCommand extends AppCommand {
-  PluginScaffoldCommand(
-    this._service, {
-    this._hasTerminal,
+  PluginScaffoldCommand({
+    PluginScaffoldSetupService? setup,
+    PluginPublicationService? publication,
+    bool Function()? hasTerminal,
+    PluginScaffoldInteractiveLane? interactiveLane,
     super.recordVerbosity,
-  }) : super(
+  }) : _setup = setup ?? PluginScaffoldSetupService(),
+       _publication = publication ?? PluginPublicationService(),
+       _hasTerminal = hasTerminal,
+       _interactiveLane = interactiveLane,
+       super(
+         mandatoryPositionals: [_namePositional],
+         discretionaryPositionals: [_descriptionPositional],
          options: [
            _targetOption,
-           _nameOption,
            _parentOption,
-           _planIdOption,
-           _formatOption,
+           _editorOption,
+           _skillOption,
+           _agentOption,
+           _mcpOption,
          ],
-         flags: [_dryRunFlag, _applyFlag, _yesFlag, _showContentFlag],
-         conflicts: const <String, List<String>>{
-           'apply': <String>['dry-run'],
-         },
-         longDescription: '''Author one portable plugin package interactively.
+         flags: [_noInteractiveFlag],
+         longDescription: '''Author one plugin package for one target.
 
-The flow asks for the target, the manifest name, the destination, and the component decision, then collects the content you select: fresh authoring, imports from local skills, packs, or MCP files, or remote sources you explicitly authorize.
-Credentials and unsafe values are refused rather than carried into the package.
-
-Planning writes nothing: you review the complete plan, then publish it with --apply.
+The positional <name> is the manifest name; [description] seeds the manifest description. The repeatable --skill, --agent and --mcp flags commit resource names only — never content — before the forms begin.
+Interactive operation presents the creation forms; --no-interactive instead writes deterministic placeholder files for exactly the committed resource names and never asks questions. Placeholders are incomplete author-only skeletons and may fail `plugin validate` until edited.
 ''',
        );
 
-  final PluginScaffoldService _service;
+  final PluginScaffoldSetupService _setup;
+  final PluginPublicationService _publication;
   final bool Function()? _hasTerminal;
+  final PluginScaffoldInteractiveLane? _interactiveLane;
 
   @override
   String get name => 'scaffold';
 
   @override
   String get shortDescription =>
-      'Interactively scaffold a plugin package for one target.';
+      'Author one plugin package through guided forms or placeholders.';
 
   @override
   Future<String> run(ValueOf valueOf, List<String> args) async {
-    final format = valueOf(_formatOption);
-    if (format == LifecycleOutputFormat.json) {
+    final name = valueOf(_namePositional).trim();
+    if (name.isEmpty) {
       throw MambaException(
-        'JSON output and interactivity conflict for plugin scaffold; '
-        '--format json is not supported.',
+        'The plugin name must not be blank.',
         exitCode: 4,
       );
     }
-    final apply = valueOf(_applyFlag);
-    final planId = valueOf(_planIdOption);
-    if (apply != (planId != null)) {
-      throw MambaException(
-        '--apply and --plan-id must be supplied together.',
-        exitCode: 4,
-      );
-    }
-    final terminal = _hasTerminal?.call() ?? _service.hasTerminal;
-    if (!terminal) {
-      throw MambaException(
-        'plugin scaffold requires a usable terminal; there is no '
-        'noninteractive content mode.',
-        exitCode: 4,
-      );
-    }
-    final outcome = await _service.scaffold(
-      PluginScaffoldRequest(
-        target: valueOf(_targetOption),
-        name: valueOf(_nameOption),
-        parent: valueOf(_parentOption),
-        dryRun: valueOf(_dryRunFlag),
-        showContent: valueOf(_showContentFlag),
-        apply: apply,
-        planId: planId,
-        yes: valueOf(_yesFlag),
-      ),
-    );
-    final result = LifecycleResult(
-      command: outcome.command,
-      outcome: outcome.outcome,
-      data: outcome.data,
-      diagnostics: outcome.diagnostics,
-    );
-    // --format json is refused above: JSON output conflicts with the
-    // interactive flow, so only the text rendering remains.
-    final rendered = _renderText(result, outcome);
-    if (outcome.outcome == 'recovery-required') {
-      // An uncertain placement is a recovery-required report, never a
-      // success: the rendered report travels on stderr with status 1.
-      throw MambaException(rendered, exitCode: 1);
-    }
-    return rendered;
-  }
+    final rawDescription = valueOf(_descriptionPositional);
+    final description = rawDescription == null || rawDescription.isEmpty
+        ? null
+        : rawDescription;
+    final target = valueOf(_targetOption);
+    final parent = valueOf(_parentOption);
+    final editor = valueOf(_editorOption);
+    final skills = valueOf(_skillOption) ?? const <String>[];
+    final agents = valueOf(_agentOption) ?? const <String>[];
+    final mcps = valueOf(_mcpOption) ?? const <String>[];
+    final noInteractive = valueOf(_noInteractiveFlag);
 
-  String _renderText(LifecycleResult result, PluginScaffoldOutcome outcome) {
-    final buffer = StringBuffer(result.renderText());
-    final content = outcome.displayContent;
-    if (content != null) {
-      buffer.writeln('Proposed content:');
-      for (final MapEntry(:key, :value) in content.entries) {
-        buffer.writeln('$key:');
-        buffer.writeln(value);
+    if (noInteractive) {
+      if (target == null) {
+        throw MambaException(
+          '--no-interactive requires an explicit --target.',
+          exitCode: 4,
+        );
+      }
+      if (editor != null) {
+        throw MambaException(
+          '--no-interactive conflicts with --editor; placeholders never '
+          'open an editor.',
+          exitCode: 4,
+        );
+      }
+      if (skills.isEmpty && agents.isEmpty && mcps.isEmpty) {
+        throw MambaException(
+          '--no-interactive requires at least one of --skill, --agent or '
+          '--mcp; it creates placeholders only for committed resource names.',
+          exitCode: 4,
+        );
       }
     }
+
+    final seed = PluginScaffoldSetupSeed(
+      packageName: name,
+      target: target,
+      parent: parent,
+      explicitParent: parent != null,
+      committedSkillNames: skills,
+      committedAgentNames: agents,
+      committedMcpServerNames: mcps,
+    );
+    try {
+      _setup.preflightSeed(seed);
+    } on PluginScaffoldSetupUsageException catch (error) {
+      throw MambaException(error.message, exitCode: error.exitCode);
+    }
+
+    if (!noInteractive) {
+      return _runInteractive(seed, description, editor);
+    }
+    return _publishPlaceholders(
+      seed: seed,
+      target: target!,
+      parent: parent,
+      description: description,
+    );
+  }
+
+  /// Gates and delegates the interactive run to the creation forms lane.
+  ///
+  /// The terminal gate is part of this command: interactive authoring is
+  /// impossible without one, and `--no-interactive` is the only terminal-
+  /// free path. The forms lane itself is owned by the creation-forms
+  /// tickets and may be incomplete; when none is composed the run is
+  /// refused cleanly after gating rather than falling back to line prompts.
+  Future<String> _runInteractive(
+    PluginScaffoldSetupSeed seed,
+    String? description,
+    String? editor,
+  ) async {
+    final terminal =
+        _hasTerminal?.call() ?? (stdin.hasTerminal && stdout.hasTerminal);
+    if (!terminal) {
+      throw MambaException(
+        'plugin scaffold requires a usable terminal for interactive '
+        'authoring; use --no-interactive with explicit resource flags for '
+        'terminal-free placeholder creation.',
+        exitCode: 4,
+      );
+    }
+    final lane = _interactiveLane;
+    if (lane == null) {
+      throw MambaException(
+        'The interactive creation forms lane is not yet implemented; use '
+        '--no-interactive with explicit resource flags for deterministic '
+        'placeholder creation.',
+        exitCode: 4,
+      );
+    }
+    return lane(
+      PluginScaffoldInteractiveInvocation(
+        seed: seed,
+        description: description,
+        editor: editor,
+      ),
+    );
+  }
+
+  /// The deterministic `--no-interactive` placeholder publication.
+  ///
+  /// Builds the inert placeholder source for exactly the committed resource
+  /// names, emits the target tree and publishes it through the verified
+  /// no-replace boundary. Nothing is written before the publication
+  /// boundary accepts, and an uncertain placement is recovery-required,
+  /// never a success.
+  Future<String> _publishPlaceholders({
+    required PluginScaffoldSetupSeed seed,
+    required PluginTarget target,
+    required String? parent,
+    required String? description,
+  }) async {
+    final String destination;
+    try {
+      destination = _setup.resolveNonInteractiveDestination(
+        parent,
+        seed.packageName,
+      );
+    } on PluginScaffoldSetupUsageException catch (error) {
+      throw MambaException(error.message, exitCode: error.exitCode);
+    }
+    final source = const PluginPlaceholderSourceBuilder().build(
+      name: seed.packageName,
+      target: target,
+      description: description,
+      skillNames: seed.committedSkillNames,
+      agentNames: seed.committedAgentNames,
+      mcpNames: seed.committedMcpServerNames,
+    );
+    final package = const PluginPackageEmitter().emit(source, target);
+    final expected = <PluginScaffoldFileObservation>[
+      for (final file in package.files)
+        PluginScaffoldFileObservation(
+          path: file.path,
+          byteLength: file.bytes.length,
+          sha256: sha256.convert(file.bytes).toString(),
+        ),
+    ];
+    final result = await _publication.publish(
+      PluginPublicationRequest(
+        destination: destination,
+        package: package,
+        expected: expected,
+      ),
+    );
+    if (result.status == PluginPublicationStatus.uncertain) {
+      // An uncertain placement is recovery-required, never a success: the
+      // report travels on stderr inside the exception with status 1.
+      throw MambaException(
+        'The publication outcome is uncertain and requires reviewed '
+        'recovery: ${result.detail ?? 'the placement could not be verified'}'
+        '${result.stagedPath != null ? ' Staging evidence remains at ${result.stagedPath}.' : ''}',
+        exitCode: 1,
+      );
+    }
+    final buffer = StringBuffer()
+      ..writeln(
+        'Scaffolded placeholder plugin package '
+        '"${seed.packageName}" for ${target.spelling} at $destination.',
+      )
+      ..writeln('Files:');
+    for (final file in package.files) {
+      buffer.writeln('  ${file.path}');
+    }
+    buffer.writeln(
+      'Warning: placeholders are incomplete author-only skeletons; they '
+      'carry no real instructions, name no real executable or endpoint, and '
+      'may fail `plugin validate` until edited.',
+    );
     return buffer.toString();
   }
 }

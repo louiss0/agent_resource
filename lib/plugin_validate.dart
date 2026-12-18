@@ -160,13 +160,13 @@ about any harness.''',
         case PluginTargetDetectionKind.ambiguous:
           throw MambaException(
             'The package carries markers for more than one target; '
-            'pass --target to select portable, claude, or antigravity.',
+            'pass --target to select generic, claude, or antigravity.',
             exitCode: 4,
           );
         case PluginTargetDetectionKind.undetected:
           throw MambaException(
             'The package target could not be detected from its markers; '
-            'pass --target to select portable, claude, or antigravity.',
+            'pass --target to select generic, claude, or antigravity.',
             exitCode: 4,
           );
       }
