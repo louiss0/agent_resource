@@ -39,7 +39,7 @@ import 'context.dart';
 import 'context_inject.dart';
 import 'context_read_commands.dart';
 import 'plugin.dart';
-import 'src/services/plugin_scaffold_service.dart';
+import 'plugin_scaffold.dart';
 import 'src/services/context_injection_service.dart';
 import 'src/services/context_template_service.dart';
 import 'src/services/context_template_authoring_service.dart';
@@ -80,7 +80,7 @@ Executor createExecutor({
   ContextInjectionService? contextInjection,
   ContextInjectCommand? contextInject,
   ContextTemplateAuthoringService? contextAuthoring,
-  PluginScaffoldService? pluginScaffold,
+  PluginScaffoldCommand? pluginScaffold,
   InstallationApprovalComponent? contextDeleteApproval,
   InstallationApprovalComponent? contextInjectApproval,
   ContextTemplateSelection? contextTemplateSelection,
@@ -267,16 +267,7 @@ registered surface of one group.''',
         promptSession: prompts.session,
       ),
       PluginCommand(
-        scaffold:
-            pluginScaffold ??
-            PluginScaffoldService(
-              fileSystem: fileSystem,
-              ask: prompts.guidedValue,
-              confirm: prompts.confirmation,
-              presentReview: interactivePluginReviewDisclosure,
-              log: diagnostics,
-              acquisition: acquisition,
-            ),
+        scaffold: pluginScaffold,
         fileSystem: fileSystem,
         recordVerbosity: recordVerbosity,
         diagnostics: diagnostics,

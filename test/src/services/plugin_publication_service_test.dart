@@ -4,7 +4,7 @@ import 'package:agent_resource/src/lifecycle/management_documents.dart';
 import 'package:agent_resource/src/plugin/no_replace_directory_move.dart';
 import 'package:agent_resource/src/plugin/plugin_package_emitter.dart';
 import 'package:agent_resource/src/services/plugin_publication_service.dart';
-import 'package:agent_resource/src/plugin/plugin_scaffold_plan.dart';
+import 'package:agent_resource/src/plugin/plugin_file_observation.dart';
 import 'package:agent_resource/src/plugin/plugin_target.dart';
 import 'package:crypto/crypto.dart';
 import 'package:file/file.dart';

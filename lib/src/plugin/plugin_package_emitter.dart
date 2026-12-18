@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:mamba/mamba.dart';
 
 import '../mcp/mcp_types.dart';
+import 'plugin_creation_validation.dart';
 import 'plugin_package_paths.dart';
 import 'plugin_package_source.dart';
 import 'plugin_target.dart';
@@ -59,15 +60,18 @@ final class const PluginPackageEmitter() {
     final files = <PluginPackageFile>[
       PluginPackageFile(
         path: descriptor.manifestPath,
-        bytes: _manifestBytes(descriptor, source.metadata),
+        bytes: _manifestBytes(descriptor, source),
       ),
       ..._skillFiles(source.skills),
+      ..._authoredSkillFiles(source),
+      ..._agentFiles(descriptor, source.agents),
       if (source.mcpServers.isNotEmpty)
         PluginPackageFile(
           path: descriptor.mcpFileName,
           bytes: _mcpBytes(descriptor, source.mcpServers),
         ),
       ..._supportingFiles(source.supportingFiles),
+      ..._presentationAssetFiles(descriptor, source.presentation),
     ]..sort((left, right) => left.path.compareTo(right.path));
     final seen = <String>{};
     for (final file in files) {
@@ -83,8 +87,10 @@ final class const PluginPackageEmitter() {
 
   List<int> _manifestBytes(
     PluginTargetDescriptor descriptor,
-    PluginMetadata metadata,
+    PluginPackageSource source,
   ) {
+    final metadata = source.metadata;
+    final presentation = source.presentation;
     final author = metadata.author;
     return _jsonBytes(<String, Object?>{
       r'$schema': descriptor.manifestSchema,
@@ -101,7 +107,147 @@ final class const PluginPackageEmitter() {
       if (metadata.repository != null) 'repository': metadata.repository,
       if (metadata.license != null) 'license': metadata.license,
       if (metadata.keywords != null) 'keywords': metadata.keywords,
+      ...?_presentationFields(descriptor, presentation),
     });
+  }
+
+  /// Validates the presentation core against the target and returns the
+  /// manifest fields it contributes, or null when no presentation was
+  /// authored. Fields a target cannot express are refused here, before
+  /// any emission, never silently dropped.
+  Map<String, Object?>? _presentationFields(
+    PluginTargetDescriptor descriptor,
+    PluginTargetPresentation? presentation,
+  ) {
+    if (presentation == null) return null;
+    final target = descriptor.target;
+    if (!target.supportsPresentation) {
+      throw _invalid(
+        'The generic target expresses no target presentation fields.',
+      );
+    }
+    String requireStrictUrl(String value, String field) {
+      final error = strictPluginUrlError(value);
+      if (error != null) {
+        throw _invalid('The presentation field "$field" is invalid: $error');
+      }
+      return value;
+    }
+
+    switch (target) {
+      case PluginTarget.portable:
+        throw StateError('unreachable: generic carries no presentation');
+      case PluginTarget.claude:
+        if (presentation.logo != null ||
+            presentation.suggestedPrompts != null) {
+          throw _invalid(
+            'The claude target cannot express a logo or suggested prompts.',
+          );
+        }
+        return <String, Object?>{
+          if (presentation.displayName != null)
+            'displayName': presentation.displayName,
+          if (presentation.icon != null) 'icon': presentation.icon!.packagePath,
+          if (presentation.documentationUrl != null)
+            'documentationUrl': requireStrictUrl(
+              presentation.documentationUrl!,
+              'documentationUrl',
+            ),
+          if (presentation.supportUrl != null)
+            'supportUrl': requireStrictUrl(
+              presentation.supportUrl!,
+              'supportUrl',
+            ),
+          if (presentation.privacyPolicyUrl != null)
+            'privacyPolicyUrl': requireStrictUrl(
+              presentation.privacyPolicyUrl!,
+              'privacyPolicyUrl',
+            ),
+          if (presentation.termsOfServiceUrl != null)
+            'termsOfServiceUrl': requireStrictUrl(
+              presentation.termsOfServiceUrl!,
+              'termsOfServiceUrl',
+            ),
+        };
+      case PluginTarget.antigravity:
+        if (presentation.icon != null ||
+            presentation.documentationUrl != null ||
+            presentation.supportUrl != null ||
+            presentation.privacyPolicyUrl != null ||
+            presentation.termsOfServiceUrl != null) {
+          throw _invalid(
+            'The antigravity target cannot express an icon or the Claude '
+            'presentation URLs.',
+          );
+        }
+        final prompts = presentation.suggestedPrompts;
+        if (prompts != null) {
+          if (prompts.length > 3) {
+            throw _invalid('At most three suggested prompts may be declared.');
+          }
+          final seen = <String>{};
+          for (final prompt in prompts) {
+            if (prompt.trim().isEmpty) {
+              throw _invalid('A suggested prompt must not be blank.');
+            }
+            if (!seen.add(prompt)) {
+              throw _invalid(
+                'The suggested prompt "$prompt" is declared twice.',
+              );
+            }
+          }
+        }
+        return <String, Object?>{
+          if (presentation.displayName != null)
+            'displayName': presentation.displayName,
+          if (presentation.logo != null) 'logo': presentation.logo!.packagePath,
+          'suggestedPrompts': ?prompts,
+        };
+    }
+  }
+
+  /// Emits the icon/logo asset files referenced by target presentation.
+  /// Each asset path must normalize to a safe package path under `assets/`.
+  List<PluginPackageFile> _presentationAssetFiles(
+    PluginTargetDescriptor descriptor,
+    PluginTargetPresentation? presentation,
+  ) {
+    if (presentation == null) return const <PluginPackageFile>[];
+    // Field/target validation already ran inside the manifest emission;
+    // the asset copy is physically independent of the manifest reference.
+    final files = <PluginPackageFile>[];
+    for (final entry in <(PluginPresentationAsset?, bool)>[
+      (presentation.icon, true),
+      (presentation.logo, false),
+    ]) {
+      final asset = entry.$1;
+      if (asset == null) continue;
+      final requiresDotPrefix = entry.$2;
+      if (requiresDotPrefix && !asset.packagePath.startsWith('./')) {
+        throw _invalid(
+          'The Claude presentation asset path "${asset.packagePath}" must '
+          'start with ./.',
+        );
+      }
+      final normalized = asset.packagePath.startsWith('./')
+          ? asset.packagePath.substring(2)
+          : asset.packagePath;
+      if (!isSafePluginPackagePath(normalized) ||
+          !normalized.startsWith('assets/')) {
+        throw _invalid(
+          'The presentation asset path "${asset.packagePath}" is not a '
+          'safe package path under assets/.',
+        );
+      }
+      if (!hasPluginPresentationAssetImageExtension(normalized)) {
+        throw _invalid(
+          'The presentation asset path "${asset.packagePath}" must end in '
+          'png, svg, jpg, jpeg, or webp.',
+        );
+      }
+      files.add(PluginPackageFile(path: normalized, bytes: asset.bytes));
+    }
+    return files;
   }
 
   // -------------------------------------------------------------------------
@@ -112,7 +258,9 @@ final class const PluginPackageEmitter() {
     final names = <String>{};
     for (final skill in skills) {
       _requireName(skill.name, 'skill name');
-      if (!names.add(skill.name)) {
+      // Path-derived resource names that differ only by letter case can
+      // collide on case-insensitive filesystems, so they are duplicates.
+      if (!names.add(skill.name.toLowerCase())) {
         throw _invalid('The skill name "${skill.name}" is declared twice.');
       }
       if (!skill.files.containsKey('SKILL.md')) {
@@ -128,6 +276,197 @@ final class const PluginPackageEmitter() {
       }
     }
     return files;
+  }
+
+  // -------------------------------------------------------------------------
+  // Authored skills and agents
+
+  /// Emits fresh creation-form Skills: a generated `SKILL.md` frontmatter
+  /// envelope around the exact body bytes, plus the flat supporting files
+  /// under `scripts/`, `references/`, and `assets/`.
+  List<PluginPackageFile> _authoredSkillFiles(PluginPackageSource source) {
+    final files = <PluginPackageFile>[];
+    final names = <String>{
+      for (final skill in source.skills) skill.name.toLowerCase(),
+    };
+    for (final skill in source.authoredSkills) {
+      _requireName(skill.name, 'skill name');
+      if (!names.add(skill.name.toLowerCase())) {
+        throw _invalid('The skill name "${skill.name}" is declared twice.');
+      }
+      files.add(
+        PluginPackageFile(
+          path: 'skills/${skill.name}/SKILL.md',
+          bytes: _skillMarkdownBytes(skill),
+        ),
+      );
+      for (final (directory, selections) in <(String, List<PluginSkillFile>)>[
+        ('scripts', skill.scriptFiles),
+        ('references', skill.referenceFiles),
+        ('assets', skill.assetFiles),
+      ]) {
+        for (final file in selections) {
+          _requireName(file.basename, 'supporting file basename');
+          files.add(
+            PluginPackageFile(
+              path: 'skills/${skill.name}/$directory/${file.basename}',
+              bytes: file.bytes,
+            ),
+          );
+        }
+      }
+    }
+    return files;
+  }
+
+  /// Renders one authored Skill's `SKILL.md`: frontmatter carrying the
+  /// name, the required description, and the negative model-invocation
+  /// extension when the Skill is not model-invocable, followed by the
+  /// exact edited body bytes.
+  List<int> _skillMarkdownBytes(PluginAuthoredSkill skill) {
+    if (skill.description.trim().isEmpty) {
+      throw _invalid('The skill "${skill.name}" has a blank description.');
+    }
+    _requireNonblankBody(skill.bodyBytes, 'skill "${skill.name}"');
+    return _markdownDocument(<String, String>{
+      'name': _yamlScalar(skill.name),
+      'description': _yamlScalar(skill.description),
+      if (!skill.modelInvocable) 'disable-model-invocation': 'true',
+    }, skill.bodyBytes);
+  }
+
+  /// Emits fresh creation-form Agents as native Markdown definitions.
+  ///
+  /// Both supporting harnesses emit the flat `agents/<name>.md` layout:
+  /// it is Claude's documented plugin component shape and Antigravity's
+  /// canonical flat native form. The generic target cannot express native
+  /// Agents at all and refuses them before emission.
+  List<PluginPackageFile> _agentFiles(
+    PluginTargetDescriptor descriptor,
+    List<PluginAuthoredAgent> agents,
+  ) {
+    final files = <PluginPackageFile>[];
+    if (agents.isEmpty) return files;
+    if (!descriptor.target.supportsAgents) {
+      throw _invalid('The generic target cannot express native Agents.');
+    }
+    final names = <String>{};
+    for (final agent in agents) {
+      _requireName(agent.name, 'agent name');
+      if (!names.add(agent.name.toLowerCase())) {
+        throw _invalid('The agent name "${agent.name}" is declared twice.');
+      }
+      files.add(
+        PluginPackageFile(
+          path: descriptor.agentDefinitionPath(agent.name),
+          bytes: _agentMarkdownBytes(descriptor, agent),
+        ),
+      );
+    }
+    return files;
+  }
+
+  /// Renders one authored Agent's Markdown definition: frontmatter with
+  /// the name, the required description, and — when present — the tool
+  /// list in the target's native form, followed by the exact body bytes.
+  List<int> _agentMarkdownBytes(
+    PluginTargetDescriptor descriptor,
+    PluginAuthoredAgent agent,
+  ) {
+    if (agent.description.trim().isEmpty) {
+      throw _invalid('The agent "${agent.name}" has a blank description.');
+    }
+    _requireNonblankBody(agent.bodyBytes, 'agent "${agent.name}"');
+    final tools = agent.tools;
+    final hasTools = tools != null && tools.isNotEmpty;
+    if (hasTools) {
+      for (final tool in tools) {
+        if (tool.trim().isEmpty) {
+          throw _invalid('The agent "${agent.name}" declares a blank tool.');
+        }
+      }
+    }
+    final fields = <String, String>{
+      'name': _yamlScalar(agent.name),
+      'description': _yamlScalar(agent.description),
+    };
+    final buffer = StringBuffer('---\n');
+    for (final MapEntry(:key, :value) in fields.entries) {
+      buffer.writeln('$key: $value');
+    }
+    if (hasTools) {
+      switch (descriptor.target) {
+        case PluginTarget.portable:
+          throw StateError('unreachable: generic carries no agents');
+        case PluginTarget.claude:
+          // Claude's native form is the comma-separated scalar.
+          buffer.writeln('tools: ${_yamlScalar(tools.join(', '))}');
+        case PluginTarget.antigravity:
+          // Antigravity's native form is the YAML sequence.
+          buffer.writeln('tools:');
+          for (final tool in tools) {
+            buffer.writeln('  - ${_yamlScalar(tool)}');
+          }
+      }
+    }
+    buffer.writeln('---');
+    return <int>[...utf8.encode(buffer.toString()), ...agent.bodyBytes];
+  }
+
+  /// Validates that one instruction body is nonblank valid UTF-8, then
+  /// lets the exact bytes pass through unmodified.
+  static void _requireNonblankBody(List<int> bodyBytes, String what) {
+    final String body;
+    try {
+      body = utf8.decode(bodyBytes);
+    } on FormatException {
+      throw _invalid('The $what body is not valid UTF-8.');
+    }
+    if (body.trim().isEmpty) {
+      throw _invalid('The $what body is blank.');
+    }
+  }
+
+  /// Renders frontmatter fields in declaration order followed by the exact
+  /// body bytes. No trimming or newline normalization touches the body.
+  static List<int> _markdownDocument(
+    Map<String, String> fields,
+    List<int> bodyBytes,
+  ) {
+    final buffer = StringBuffer('---\n');
+    for (final MapEntry(:key, :value) in fields.entries) {
+      buffer.writeln('$key: $value');
+    }
+    buffer.writeln('---');
+    return <int>[...utf8.encode(buffer.toString()), ...bodyBytes];
+  }
+
+  /// Renders [value] as a double-quoted YAML scalar, escaping the
+  /// characters YAML requires. Double-quoting is always correct regardless
+  /// of the authored text, so no content-dependent bare-scalar rules are
+  /// needed.
+  static String _yamlScalar(String value) {
+    final buffer = StringBuffer('"');
+    for (final rune in value.runes) {
+      switch (rune) {
+        case 0x22:
+          buffer.write(r'\"');
+        case 0x5C:
+          buffer.write(r'\\');
+        case 0x0A:
+          buffer.write(r'\n');
+        case 0x0D:
+          buffer.write(r'\r');
+        case 0x09:
+          buffer.write(r'\t');
+        case < 0x20 || == 0x7F:
+          buffer.write('\\x${rune.toRadixString(16).padLeft(2, '0')}');
+        default:
+          buffer.writeCharCode(rune);
+      }
+    }
+    buffer.write('"');
+    return buffer.toString();
   }
 
   // -------------------------------------------------------------------------

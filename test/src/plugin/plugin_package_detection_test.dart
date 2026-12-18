@@ -241,6 +241,37 @@ void main() {
       expect(detection.kind, PluginTargetDetectionKind.undetected);
     });
 
+    test('detects antigravity from .antigravity-plugin/plugin.json', () {
+      _writeJson(p.join(root, '.antigravity-plugin', 'plugin.json'), {
+        r'$schema': _antigravitySchema,
+        'name': 'demo-plugin',
+      });
+
+      expect(pluginPackageRootStatus(root), PluginPackageRootStatus.eligible);
+      final detection = detectPluginPackageTarget(root);
+
+      expect(detection.kind, PluginTargetDetectionKind.detected);
+      expect(detection.target, PluginTarget.antigravity);
+    });
+
+    test(
+      'nested antigravity evidence combines with a portable root marker',
+      () {
+        _writeJson(p.join(root, 'plugin.json'), {
+          r'$schema': portablePluginManifestSchema,
+          'name': 'demo-plugin',
+        });
+        _writeJson(p.join(root, '.antigravity-plugin', 'plugin.json'), {
+          r'$schema': _antigravitySchema,
+          'name': 'demo-plugin',
+        });
+
+        final detection = detectPluginPackageTarget(root);
+
+        expect(detection.kind, PluginTargetDetectionKind.ambiguous);
+      },
+    );
+
     test('detects claude even when a root plugin.json carries another '
         '\$schema', () {
       Directory(p.join(root, '.claude-plugin')).createSync();

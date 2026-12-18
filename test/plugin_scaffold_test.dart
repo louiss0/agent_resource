@@ -1,9 +1,12 @@
+import 'dart:convert';
+
 import 'package:agent_resource/agent_resource.dart';
+import 'package:agent_resource/plugin_scaffold.dart';
 import 'package:agent_resource/src/lifecycle/management_documents.dart';
 import 'package:agent_resource/src/services/plugin_publication_service.dart';
-import 'package:agent_resource/src/plugin/plugin_target.dart';
-import 'package:agent_resource/src/services/plugin_scaffold_service.dart';
-import 'package:file/file.dart' show FileSystemEntityType;
+import 'package:agent_resource/src/services/plugin_scaffold_setup_service.dart';
+import 'package:file/file.dart';
+import 'package:file/local.dart';
 import 'package:file/memory.dart';
 import 'package:mamba/executor.dart';
 import 'package:test/test.dart';
@@ -12,46 +15,37 @@ import 'support/memory_no_replace_move.dart';
 
 void main() {
   late MemoryFileSystem fs;
-  late List<String> questions;
-  late List<String> confirmations;
-  late List<String?> answers;
-  late List<bool> confirmAnswers;
-  late List<String> reviews;
   late bool terminal;
   late MemoryNoReplaceMove move;
+  late List<PluginScaffoldInteractiveInvocation> laneInvocations;
   late MambaExecutor<MambaExecutionResult> executor;
+
+  PluginScaffoldCommand buildCommand() {
+    return PluginScaffoldCommand(
+      setup: PluginScaffoldSetupService(fileSystem: fs),
+      publication: PluginPublicationService(
+        fileSystem: fs,
+        io: LifecycleIO(fs: fs),
+        move: move,
+      ),
+      hasTerminal: () => terminal,
+      interactiveLane: (invocation) async {
+        laneInvocations.add(invocation);
+        return 'interactive-lane-output';
+      },
+    );
+  }
 
   setUp(() {
     fs = MemoryFileSystem(style: FileSystemStyle.posix);
     fs.directory('/sandbox/project').createSync(recursive: true);
     fs.currentDirectory = '/sandbox/project';
-    questions = <String>[];
-    confirmations = <String>[];
-    answers = <String?>[];
-    confirmAnswers = <bool>[];
-    reviews = <String>[];
     terminal = true;
     move = MemoryNoReplaceMove(fs);
+    laneInvocations = <PluginScaffoldInteractiveInvocation>[];
     executor = createExecutor(
       fileSystem: fs,
-      pluginScaffold: PluginScaffoldService(
-        fileSystem: fs,
-        terminal: () => terminal,
-        ask: (label) async {
-          questions.add(label);
-          return answers.isEmpty ? null : answers.removeAt(0);
-        },
-        confirm: (summary) async {
-          confirmations.add(summary);
-          return confirmAnswers.isEmpty ? false : confirmAnswers.removeAt(0);
-        },
-        presentReview: reviews.add,
-        publication: PluginPublicationService(
-          fileSystem: fs,
-          io: LifecycleIO(fs: fs),
-          move: move,
-        ),
-      ),
+      pluginScaffold: buildCommand(),
     ).fake();
   });
 
@@ -86,12 +80,6 @@ void main() {
     return failure;
   }
 
-  /// The stable plan identity reported by a successful text run.
-  String? planIdOf(String output) =>
-      RegExp(r'planId: (plugin-scaffold-[0-9a-f]{64})')
-          .firstMatch(output)
-          ?.group(1);
-
   /// Every filesystem entity path under the sandbox, for write detection.
   Map<String, String> snapshot() {
     final result = <String, String>{};
@@ -104,790 +92,624 @@ void main() {
     return result;
   }
 
-  /// Answers the minimal fresh-authoring session: every optional section
-  /// declined, and the publication offer declined so the run stays a
-  /// reviewed plan.
-  void scriptMinimalSession({bool publish = false}) {
-    // Component decision plus every opt-in gate declined.
-    answers.addAll(<String?>['fresh']);
-    confirmAnswers.addAll(<bool>[false, false, false, publish]);
+  String textAt(String path) =>
+      utf8.decode(fs.file(path).readAsBytesSync(), allowMalformed: true);
+
+  List<String> filePathsUnder(String root) {
+    final paths = <String>[];
+    for (final entity
+        in fs.directory(root).listSync(recursive: true, followLinks: false)) {
+      if (fs
+          .typeSync(entity.path, followLinks: false)
+          .toString()
+          .contains('file')) {
+        paths.add(entity.path.substring(root.length + 1));
+      }
+    }
+    paths.sort();
+    return paths;
   }
 
-  group('plugin scaffold', () {
-    test('is registered under plugin and exposes the spec surface', () async {
-      final group = expectSuccess(await executor.execute(['plugin', '--help']));
-      expect(group.output, contains('scaffold'));
-
+  group('plugin scaffold surface', () {
+    test('exposes the exact creation surface in help', () async {
       final help = expectSuccess(
         await executor.execute(['plugin', 'scaffold', '--help']),
       );
       for (final token in [
         '--target',
-        '--name',
         '--parent',
+        '--editor',
+        '--skill',
+        '--agent',
+        '--mcp',
+        '--no-interactive',
+      ]) {
+        expect(help.output, contains(token), reason: token);
+      }
+      for (final removed in [
+        '--mode',
+        '--name',
         '--plan-id',
         '--format',
         '--dry-run',
         '--apply',
         '--yes',
         '--show-content',
+        '--unattended',
       ]) {
-        expect(help.output, contains(token), reason: token);
+        expect(help.output, isNot(contains(removed)), reason: removed);
       }
     });
 
-    test('requires a usable terminal and writes nothing', () async {
-      terminal = false;
+    test('rejects every removed scaffold control', () async {
       final before = snapshot();
-
-      final result = await executor.execute(['plugin', 'scaffold']);
-
-      expectFailure(result, exitCode: 4, message: 'terminal');
-      expect(questions, isEmpty);
-      expect(confirmations, isEmpty);
-      expect(snapshot(), equals(before));
-    });
-
-    test(
-      'rejects positional and request-file style input at parse time',
-      () async {
-        // There is no request-file input and no positional contract: a
-        // request document path is an unexpected argument, never a plan.
-        for (final args in <List<String>>[
-          const <String>['request.json'],
-          const <String>['/tmp/plugin-request.json'],
-          const <String>['--request', 'request.json'],
-        ]) {
-          final result = await executor.execute([
-            'plugin',
-            'scaffold',
-            ...args,
-          ]);
-
-          expect(
-            result,
-            isA<MambaFailureResult>()
-                .having(
-                  (value) => value.error.phase,
-                  'phase',
-                  MambaExecutionPhase.parse,
-                )
-                .having((value) => value.output, 'output', isNull),
-            reason: args.join(' '),
-          );
-        }
-        expect(questions, isEmpty);
-        expect(confirmations, isEmpty);
-      },
-    );
-
-    test('asks the required questions in spec order', () async {
-      answers.addAll(<String?>['portable', 'demo-plugin', 'fresh']);
-      confirmAnswers.addAll(<bool>[true, false, false, false]);
-
-      final result = expectSuccess(
-        await executor.execute(['plugin', 'scaffold']),
-      );
-
-      expect(result.output, contains('plugin scaffold: planned'));
-      expect(result.output, contains('portable'));
-      expect(result.output, contains('/sandbox/project/demo-plugin'));
-      expect(planIdOf(result.output!), isNotNull);
-
-      // Required questions: target, manifest name, component decision.
-      // The parent directory is a confirmation offering the cwd default.
-      expect(questions, hasLength(3));
-      expect(questions[0], contains('portable'));
-      expect(questions[0], contains('claude'));
-      expect(questions[0], contains('antigravity'));
-      expect(questions[1], contains('name'));
-      expect(questions[2], contains('fresh'));
-      expect(questions[2], contains('imports'));
-      expect(questions[2], contains('both'));
-
-      expect(confirmations, hasLength(5));
-      expect(confirmations[0], contains('/sandbox/project'));
-      expect(confirmations[1], contains('Skill'));
-      expect(confirmations[2], contains('MCP'));
-      expect(confirmations[3], contains('metadata'));
-      // The final confirmation is the value-free publication review.
-      expect(confirmations[4], contains('Publish'));
-      expect(confirmations[4], contains(planIdOf(result.output!)!));
-    });
-
-    test('pre-answer flags skip their questions only', () async {
-      answers.add('fresh');
-      confirmAnswers.addAll(<bool>[false, false, false]);
-
-      final result = expectSuccess(
-        await executor.execute([
-          'plugin',
-          'scaffold',
-          '--target',
-          'portable',
-          '--name',
-          'demo-plugin',
-          '--parent',
-          '/sandbox/project',
-        ]),
-      );
-
-      expect(result.output, contains('planned'));
-      // Only the component decision remains a free-text question.
-      expect(questions, hasLength(1));
-      expect(questions.single, contains('fresh'));
-      // The parent confirmation is skipped by --parent as well; the
-      // remaining gates plus the publication review are confirmed.
-      expect(confirmations, hasLength(4));
-      expect(
-        confirmations
-            .take(3)
-            .every((label) => !label.contains('/sandbox/project')),
-        isTrue,
-      );
-      expect(confirmations.last, contains('Publish'));
-      expect(confirmations.last, contains('/sandbox/project/demo-plugin'));
-    });
-
-    test(
-      'rejects an invalid pre-answer name against the target rule',
-      () async {
-        // "demo.plugin" is valid portable but not antigravity kebab-case.
+      for (final removed in <List<String>>[
+        const <String>['--mode', 'fresh'],
+        const <String>['--name', 'demo'],
+        const <String>['--format', 'json'],
+        const <String>['--dry-run'],
+        const <String>['--apply'],
+        const <String>['--plan-id', 'x'],
+        const <String>['--yes'],
+        const <String>['--show-content'],
+        const <String>['--unattended'],
+      ]) {
         final result = await executor.execute([
           'plugin',
           'scaffold',
-          '--target',
-          'antigravity',
-          '--name',
-          'demo.plugin',
+          'demo',
+          ...removed,
         ]);
-
-        final failure = expectFailure(result, exitCode: 2);
-        expect(failure.message, contains('kebab-case'));
-        expect(questions, isEmpty);
-        expect(confirmations, isEmpty);
-      },
-    );
-
-    test('rejects a typed name invalid for the selected target', () async {
-      answers.addAll(<String?>['antigravity', 'demo.plugin']);
-
-      final result = await executor.execute(['plugin', 'scaffold']);
-
-      final failure = expectFailure(result, exitCode: 2);
-      expect(failure.message, contains('kebab-case'));
-      expect(questions, hasLength(2));
-    });
-
-    test('a blank answer cancels with status 7 at the first prompt', () async {
-      answers.add(null);
-
-      final result = await executor.execute(['plugin', 'scaffold']);
-
-      expectFailure(result, exitCode: 7);
-      expect(questions, hasLength(1));
-    });
-
-    test('a blank answer cancels with status 7 mid-flow', () async {
-      answers.addAll(<String?>['portable', 'demo-plugin']);
-      confirmAnswers.add(true); // accept the cwd parent default
-      // The component-decision question then receives no answer.
-
-      final result = await executor.execute(['plugin', 'scaffold']);
-
-      expectFailure(result, exitCode: 7);
-      expect(questions, hasLength(3));
-      expect(confirmations, hasLength(1));
-    });
-
-    test('--dry-run prints the plan and reports no writes', () async {
-      scriptMinimalSession();
-      final before = snapshot();
-
-      final result = expectSuccess(
-        await executor.execute([
-          'plugin',
-          'scaffold',
-          '--target',
-          'portable',
-          '--name',
-          'demo-plugin',
-          '--parent',
-          '/sandbox/project',
-          '--dry-run',
-        ]),
-      );
-
-      expect(result.output, contains('plugin scaffold: planned'));
-      expect(result.output, contains('dryRun: true'));
-      expect(planIdOf(result.output!), isNotNull);
-      expect(result.output, contains('plugin.json'));
-      expect(result.output, contains('sha256'));
-      // Planning writes nothing: the destination is never created.
-      expect(snapshot(), equals(before));
-      expect(
-        fs.directory('/sandbox/project/demo-plugin').existsSync(),
-        isFalse,
-      );
-    });
-
-    test('plan identity is stable across identical runs', () async {
-      List<String> args() => [
-        'plugin',
-        'scaffold',
-        '--target',
-        'portable',
-        '--name',
-        'demo-plugin',
-        '--parent',
-        '/sandbox/project',
-      ];
-
-      Future<String> run() async {
-        scriptMinimalSession();
-        final result = expectSuccess(await executor.execute(args()));
-        return planIdOf(result.output!)!;
-      }
-
-      final first = await run();
-      final second = await run();
-      expect(second, equals(first));
-
-      // A different authored name is a different plan.
-      answers.add('fresh');
-      confirmAnswers.addAll(<bool>[false, false, false]);
-      final renamed = expectSuccess(
-        await executor.execute([...args(), '--name', 'other-plugin']),
-      );
-      expect(planIdOf(renamed.output!), isNot(equals(first)));
-    });
-
-    test('--show-content includes the proposed manifest bytes', () async {
-      scriptMinimalSession();
-
-      final result = expectSuccess(
-        await executor.execute([
-          'plugin',
-          'scaffold',
-          '--target',
-          'portable',
-          '--name',
-          'demo-plugin',
-          '--parent',
-          '/sandbox/project',
-          '--show-content',
-        ]),
-      );
-
-      expect(
-        result.output,
-        contains('https://agent-plugins.org/schemas/1.0.0/plugin.schema.json'),
-      );
-      expect(result.output, contains('"name": "demo-plugin"'));
-    });
-
-    test('conflicting and unpaired flags are refused', () async {
-      // --apply and --dry-run cannot be supplied together.
-      expectFailure(
-        await executor.execute([
-          'plugin',
-          'scaffold',
-          '--apply',
-          '--dry-run',
-          '--plan-id',
-          'plugin-scaffold-abc',
-        ]),
-        message: 'conflicts',
-      );
-
-      // --apply and --plan-id are a pair: either alone is a usage error.
-      expectFailure(
-        await executor.execute(['plugin', 'scaffold', '--apply']),
-        exitCode: 4,
-      );
-      expectFailure(
-        await executor.execute([
-          'plugin',
-          'scaffold',
-          '--plan-id',
-          'plugin-scaffold-abc',
-        ]),
-        exitCode: 4,
-      );
-    });
-
-    test('review then --apply --plan-id publishes the reviewed plan', () async {
-      // First invocation: plan and review, publication declined.
-      scriptMinimalSession();
-      final planned = expectSuccess(
-        await executor.execute([
-          'plugin',
-          'scaffold',
-          '--target',
-          'portable',
-          '--name',
-          'demo-plugin',
-          '--parent',
-          '/sandbox/project',
-        ]),
-      );
-      final planId = planIdOf(planned.output!)!;
-      expect(planned.output, contains('publication: declined'));
-
-      // Later invocation: the same guided answers replan to the reviewed
-      // identity; --yes skips only the final confirmation.
-      questions.clear();
-      confirmations.clear();
-      reviews.clear();
-      scriptMinimalSession();
-      final applied = expectSuccess(
-        await executor.execute([
-          'plugin',
-          'scaffold',
-          '--target',
-          'portable',
-          '--name',
-          'demo-plugin',
-          '--parent',
-          '/sandbox/project',
-          '--apply',
-          '--plan-id',
-          planId,
-          '--yes',
-        ]),
-      );
-
-      expect(applied.output, contains('plugin scaffold: published'));
-      expect(applied.output, contains('receiptId:'));
-      expect(
-        fs.file('/sandbox/project/demo-plugin/plugin.json').existsSync(),
-        isTrue,
-      );
-      // --yes skipped the publication confirmation but still disclosed
-      // the review; every content gate ran.
-      expect(confirmations, hasLength(3));
-      expect(
-        confirmations.every((label) => !label.contains('Publish')),
-        isTrue,
-      );
-      expect(reviews, hasLength(1));
-      expect(reviews.single, contains('Publish the reviewed plugin package?'));
-      expect(reviews.single, contains(planId));
-    });
-
-    test('a stale --plan-id is refused with the current identity', () async {
-      scriptMinimalSession();
-      final planned = expectSuccess(
-        await executor.execute([
-          'plugin',
-          'scaffold',
-          '--target',
-          'portable',
-          '--name',
-          'demo-plugin',
-          '--parent',
-          '/sandbox/project',
-        ]),
-      );
-      final planId = planIdOf(planned.output!)!;
-
-      questions.clear();
-      confirmations.clear();
-      scriptMinimalSession();
-      final applied = await executor.execute([
-        'plugin',
-        'scaffold',
-        '--target',
-        'portable',
-        '--name',
-        'demo-plugin',
-        '--parent',
-        '/sandbox/project',
-        '--apply',
-        '--plan-id',
-        'plugin-scaffold-${'0' * 64}',
-        '--yes',
-      ]);
-
-      final failure = expectFailure(applied, exitCode: 4);
-      expect(failure.message, contains('stale'));
-      expect(failure.message, contains(planId));
-    });
-
-    test('confirming the review publishes the package', () async {
-      scriptMinimalSession(publish: true);
-
-      final result = expectSuccess(
-        await executor.execute([
-          'plugin',
-          'scaffold',
-          '--target',
-          'portable',
-          '--name',
-          'demo-plugin',
-          '--parent',
-          '/sandbox/project',
-        ]),
-      );
-
-      expect(result.output, contains('plugin scaffold: published'));
-      expect(result.output, contains('receiptId:'));
-      expect(
-        fs.file('/sandbox/project/demo-plugin/plugin.json').existsSync(),
-        isTrue,
-      );
-    });
-
-    test('publishes the exact minimal tree for every target', () async {
-      // Golden-tree evidence at the CLI surface: a name-only scaffold
-      // publishes exactly one manifest file per target — the canonical
-      // schema, the kebab name, and nothing else.
-      const expected = <PluginTarget, ({String manifest, String body})>{
-        PluginTarget.portable: (
-          manifest: 'plugin.json',
-          body:
-              '{\n'
-              '  "\$schema": "https://agent-plugins.org/schemas/1.0.0/'
-              'plugin.schema.json",\n'
-              '  "name": "demo-plugin"\n'
-              '}\n',
-        ),
-        PluginTarget.claude: (
-          manifest: '.claude-plugin/plugin.json',
-          body:
-              '{\n'
-              '  "\$schema": "https://json.schemastore.org/'
-              'claude-code-plugin-manifest.json",\n'
-              '  "name": "demo-plugin"\n'
-              '}\n',
-        ),
-        PluginTarget.antigravity: (
-          manifest: 'plugin.json',
-          body:
-              '{\n'
-              '  "\$schema": "https://antigravity.google/schemas/v1/'
-              'plugin.json",\n'
-              '  "name": "demo-plugin"\n'
-              '}\n',
-        ),
-      };
-      for (final target in PluginTarget.values) {
-        final parent = '/sandbox/project/pkg-${target.name}';
-        fs.directory(parent).createSync(recursive: true);
-        questions.clear();
-        confirmations.clear();
-        answers.clear();
-        confirmAnswers.clear();
-        scriptMinimalSession(publish: true);
-
-        final result = expectSuccess(
-          await executor.execute([
-            'plugin',
-            'scaffold',
-            '--target',
-            target.name,
-            '--name',
-            'demo-plugin',
-            '--parent',
-            parent,
-          ]),
-        );
-
         expect(
-          result.output,
-          contains('plugin scaffold: published'),
-          reason: target.name,
+          result,
+          isA<MambaFailureResult>(),
+          reason: '${removed.join(' ')} must be rejected',
         );
-        final root = '$parent/demo-plugin';
-        final files = <String>[
-          for (final entity
-              in fs
-                  .directory(root)
-                  .listSync(recursive: true, followLinks: false))
-            if (fs.typeSync(entity.path, followLinks: false) ==
-                FileSystemEntityType.file)
-              fs.path.relative(entity.path, from: root),
-        ]..sort();
-        expect(files, <String>[
-          expected[target]!.manifest,
-        ], reason: target.name);
         expect(
-          fs.file('$root/${expected[target]!.manifest}').readAsStringSync(),
-          expected[target]!.body,
-          reason: target.name,
+          (result as MambaFailureResult).message,
+          contains(removed.first),
+          reason: removed.first,
         );
       }
-    });
-
-    test('--yes on a plan run confirms publication and publishes', () async {
-      scriptMinimalSession();
-
-      final result = expectSuccess(
-        await executor.execute([
-          'plugin',
-          'scaffold',
-          '--target',
-          'portable',
-          '--name',
-          'demo-plugin',
-          '--parent',
-          '/sandbox/project',
-          '--yes',
-        ]),
-      );
-
-      // --yes skipped the review confirmation but the review itself was
-      // still disclosed before publication.
-      expect(result.output, contains('plugin scaffold: published'));
-      expect(
-        confirmations.every((label) => !label.contains('Publish')),
-        isTrue,
-      );
-      expect(reviews, hasLength(1));
-      expect(reviews.single, contains('Publish the reviewed plugin package?'));
-      expect(reviews.single, contains('plan: plugin-scaffold-'));
-    });
-
-    test('an uncertain placement is a recovery-required failure', () async {
-      move.behavior = MemoryMoveBehavior.moveThenThrow;
-      scriptMinimalSession(publish: true);
-
-      final result = await executor.execute([
-        'plugin',
-        'scaffold',
-        '--target',
-        'portable',
-        '--name',
-        'demo-plugin',
-        '--parent',
-        '/sandbox/project',
-      ]);
-
-      final failure = expectFailure(result, exitCode: 1);
-      expect(failure.message, contains('recovery-required'));
-      expect(failure.message, contains('uncertain'));
-      // The placed tree is preserved for reviewed recovery and no
-      // success is claimed.
-      expect(
-        fs.file('/sandbox/project/demo-plugin/plugin.json').existsSync(),
-        isTrue,
-      );
-    });
-
-    test('--format json conflicts with the interactive flow', () async {
-      expectFailure(
-        await executor.execute(['plugin', 'scaffold', '--format', 'json']),
-        exitCode: 4,
-        message: 'json',
-      );
-      expect(questions, isEmpty);
-    });
-
-    test('--yes never answers a content question', () async {
-      // No scripted answers: --yes must not satisfy the component decision.
-      final result = await executor.execute([
-        'plugin',
-        'scaffold',
-        '--target',
-        'portable',
-        '--name',
-        'demo-plugin',
-        '--parent',
-        '/sandbox/project',
-        '--yes',
-      ]);
-
-      expectFailure(result, exitCode: 7);
-      expect(questions, isNotEmpty);
-    });
-
-    test('planning writes nothing anywhere', () async {
-      scriptMinimalSession();
-      final before = snapshot();
-
-      expectSuccess(
-        await executor.execute([
-          'plugin',
-          'scaffold',
-          '--target',
-          'portable',
-          '--name',
-          'demo-plugin',
-          '--parent',
-          '/sandbox/project',
-        ]),
-      );
-
+      expect(laneInvocations, isEmpty);
       expect(snapshot(), equals(before));
     });
 
-    test('collects a fresh Skill, an MCP server and metadata', () async {
-      answers.addAll(<String?>[
+    test('requires the positional name', () async {
+      final result = await executor.execute(['plugin', 'scaffold']);
+      expectFailure(result);
+      expect(laneInvocations, isEmpty);
+    });
+
+    test('rejects additional positionals beyond the description', () async {
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        'a description',
+        'extra',
+      ]);
+      expectFailure(result);
+    });
+
+    test('rejects the internal portable target spelling', () async {
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'portable',
+        '--no-interactive',
+        '--skill',
+        'alpha',
+      ]);
+      expectFailure(result, message: 'generic');
+    });
+  });
+
+  group('plugin scaffold --no-interactive gating', () {
+    test('requires an explicit --target', () async {
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--no-interactive',
+        '--skill',
+        'alpha',
+      ]);
+      expectFailure(result, exitCode: 4, message: '--target');
+    });
+
+    test('requires at least one resource flag', () async {
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+      ]);
+      expectFailure(result, exitCode: 4, message: '--skill');
+    });
+
+    test('conflicts with --editor', () async {
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--skill',
+        'alpha',
+        '--editor',
+        'code',
+      ]);
+      expectFailure(result, exitCode: 4, message: '--editor');
+    });
+
+    test('rejects Agent commitments for the generic target', () async {
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--agent',
+        'alpha',
+      ]);
+      expectFailure(result, exitCode: 4, message: 'Agent');
+    });
+
+    test('rejects a blank resource name', () async {
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--skill',
+        ' ',
+      ]);
+      expectFailure(result, exitCode: 4);
+    });
+
+    test('rejects a path-unsafe resource name', () async {
+      for (final bad in ['a/b', '..', 'a\\b']) {
+        final result = await executor.execute([
+          'plugin',
+          'scaffold',
+          'demo',
+          '--target',
+          'generic',
+          '--no-interactive',
+          '--skill',
+          bad,
+        ]);
+        expectFailure(result, exitCode: 4);
+      }
+    });
+
+    test('rejects duplicate and case-colliding resource names', () async {
+      for (final pair in [
+        const <String>['alpha', 'alpha'],
+        const <String>['alpha', 'ALPHA'],
+      ]) {
+        final result = await executor.execute([
+          'plugin',
+          'scaffold',
+          'demo',
+          '--target',
+          'generic',
+          '--no-interactive',
+          '--skill',
+          pair.first,
+          '--skill',
+          pair.last,
+        ]);
+        expectFailure(result, exitCode: 4, message: 'already committed');
+      }
+    });
+
+    test('rejects a manifest name outside the target grammar', () async {
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        'Bad_Name',
+        '--target',
+        'claude',
+        '--no-interactive',
+        '--skill',
+        'alpha',
+      ]);
+      expectFailure(result, exitCode: 4);
+    });
+
+    test('refuses an occupied destination before any write', () async {
+      fs.directory('/sandbox/project/demo').createSync(recursive: true);
+      final before = snapshot();
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--skill',
+        'alpha',
+      ]);
+      expectFailure(result, exitCode: 4, message: 'already exists');
+      expect(move.calls, 0);
+      expect(snapshot(), equals(before));
+    });
+
+    test('refuses a missing explicit parent directory', () async {
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--skill',
+        'alpha',
+        '--parent',
+        '/sandbox/nowhere',
+      ]);
+      expectFailure(result, exitCode: 4, message: 'parent');
+    });
+  });
+
+  group('plugin scaffold placeholder publication', () {
+    test('publishes the golden generic placeholder tree', () async {
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        'A demo package.',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--skill',
+        'alpha',
+        '--mcp',
+        'omega',
+      ]);
+      final success = expectSuccess(result);
+      expect(success.output, contains('generic'));
+      expect(success.output, contains('placeholder'));
+      expect(success.output, contains('may fail `plugin validate`'));
+
+      final root = '/sandbox/project/demo';
+      expect(
+        filePathsUnder(root),
+        equals(<String>['mcp.json', 'plugin.json', 'skills/alpha/SKILL.md']),
+      );
+
+      final manifest =
+          jsonDecode(textAt('$root/plugin.json')) as Map<String, Object?>;
+      expect(manifest['name'], 'demo');
+      expect(manifest['description'], 'A demo package.');
+      expect(manifest[r'$schema'], isNotNull);
+
+      final skill = textAt('$root/skills/alpha/SKILL.md');
+      expect(skill, contains('name: "alpha"'));
+      expect(skill, contains('PLACEHOLDER SKILL'));
+
+      final mcp = textAt('$root/mcp.json');
+      expect(mcp, contains('omega'));
+      expect(mcp, contains('placeholder-omega-do-not-run'));
+    });
+
+    test('publishes the golden claude placeholder tree with agents', () async {
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'claude',
+        '--no-interactive',
+        '--skill',
+        'alpha',
+        '--agent',
+        'beta',
+        '--mcp',
+        'omega',
+      ]);
+      expectSuccess(result);
+      final root = '/sandbox/project/demo';
+      expect(
+        filePathsUnder(root),
+        equals(<String>[
+          '.claude-plugin/plugin.json',
+          '.mcp.json',
+          'agents/beta.md',
+          'skills/alpha/SKILL.md',
+        ]),
+      );
+      expect(textAt('$root/agents/beta.md'), contains('PLACEHOLDER AGENT'));
+      final mcp = textAt('$root/.mcp.json');
+      expect(mcp, contains('placeholder-omega-do-not-run'));
+    });
+
+    test('publishes the golden antigravity placeholder tree', () async {
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
         'antigravity',
-        'demo-plugin',
-        'fresh',
-        // Skill name, SKILL.md, extra file path, extra file content.
-        'reviewer',
-        '# Reviewer skill',
-        'references/api.md',
-        '# API',
-        // MCP server name, transport, command, args.
-        'local-tools',
-        'stdio',
-        'node',
-        'server.js, --verbose',
-        // env name, env value.
-        'API_TOKEN',
-        's3cr3t-value',
-        // version, description, author name, author email, keywords.
-        '1.0.0',
-        'A demo plugin.',
-        'Ada Lovelace',
-        'ada@example.com',
-        'demo, tools',
+        '--no-interactive',
+        '--skill',
+        'alpha',
+        '--agent',
+        'beta',
+        '--mcp',
+        'omega',
       ]);
-      confirmAnswers.addAll(<bool>[
-        true, // use the cwd parent default
-        true, // add a Skill
-        true, // add a file to the Skill
-        false, // no more files
-        false, // no more Skills
-        true, // add an MCP server
-        true, // add arguments
-        true, // set environment variables
-        false, // no more env vars
-        false, // no working directory
-        false, // no more MCP servers
-        true, // add optional metadata
-        true, // set version
-        true, // set description
-        true, // set author
-        true, // set author email
-        false, // no author URL
-        false, // no homepage
-        false, // no repository
-        false, // no license
-        true, // set keywords
-      ]);
-
-      final result = expectSuccess(
-        await executor.execute(['plugin', 'scaffold', '--show-content']),
+      expectSuccess(result);
+      final root = '/sandbox/project/demo';
+      expect(
+        filePathsUnder(root),
+        equals(<String>[
+          'agents/beta.md',
+          'mcp_config.json',
+          'plugin.json',
+          'skills/alpha/SKILL.md',
+        ]),
       );
+    });
 
-      expect(result.output, contains('plugin scaffold: planned'));
-      expect(result.output, contains('antigravity'));
-      expect(result.output, contains('mcp_config.json'));
-      expect(result.output, contains('skills/reviewer/SKILL.md'));
-      expect(result.output, contains('skills/reviewer/references/api.md'));
-      // The emitted manifest carries the authored metadata.
-      expect(result.output, contains('"version": "1.0.0"'));
-      expect(result.output, contains('"name": "demo-plugin"'));
-      // Environment values are never disclosed, even with --show-content.
-      expect(result.output, isNot(contains('s3cr3t-value')));
-      expect(result.output, contains('redacted'));
+    test('omits the description when the positional is absent', () async {
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--skill',
+        'alpha',
+      ]);
+      expectSuccess(result);
+      final manifest = jsonDecode(
+        textAt('/sandbox/project/demo/plugin.json'),
+      ) as Map<String, Object?>;
+      expect(manifest.containsKey('description'), isFalse);
+    });
+
+    test('publishes without any terminal', () async {
+      terminal = false;
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--skill',
+        'alpha',
+      ]);
+      expectSuccess(result);
+    });
+
+    test('honors an explicit parent directory', () async {
+      fs.directory('/sandbox/parents').createSync(recursive: true);
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--skill',
+        'alpha',
+        '--parent',
+        '/sandbox/parents',
+      ]);
+      expectSuccess(result);
+      expect(
+        fs
+            .typeSync(
+              '/sandbox/parents/demo/skills/alpha/SKILL.md',
+              followLinks: false,
+            )
+            .toString(),
+        contains('file'),
+      );
+    });
+
+    test('an uncertain placement is recovery-required with status 1', () async {
+      move.behavior = MemoryMoveBehavior.moveThenThrow;
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--skill',
+        'alpha',
+      ]);
+      expectFailure(result, exitCode: 1, message: 'recovery');
+    });
+
+    test('constructor filesystem is forwarded to both default collaborator services', () async {
+      const localFs = LocalFileSystem();
+      final recordingFs = _RecordingLocalFileSystem();
+      final temp = localFs.systemTempDirectory.createTempSync(
+        'plugin-scaffold-forwarding-',
+      );
+      addTearDown(() {
+        if (temp.existsSync()) temp.deleteSync(recursive: true);
+      });
+      executor = createExecutor(
+        fileSystem: fs,
+        pluginScaffold: PluginScaffoldCommand(fileSystem: recordingFs),
+      ).fake();
+
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--skill',
+        'alpha',
+        '--parent',
+        temp.path,
+      ]);
+
+      expectSuccess(result);
+      // Setup performs the parent and occupancy checks; publication performs
+      // further staged/published tree type checks. Both must use the injected
+      // filesystem rather than silently falling back to LocalFileSystem.
+      expect(recordingFs.typeChecks, greaterThan(2));
+    });
+
+    test('placeholder publication writes only the destination tree', () async {
+      Map<String, String> filesystemSnapshot() {
+        final result = <String, String>{};
+        for (final entity
+            in fs
+                .directory('/')
+                .listSync(recursive: true, followLinks: false)) {
+          result[entity.path] = fs.typeSync(entity.path).toString();
+        }
+        return result;
+      }
+
+      final before = filesystemSnapshot();
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--skill',
+        'alpha',
+        '--mcp',
+        'omega',
+      ]);
+      expectSuccess(result);
+      final after = filesystemSnapshot();
+      final added = <String>[
+        for (final path in after.keys)
+          if (!before.containsKey(path)) path,
+      ]..sort();
+      // Every added entity is inside the destination tree: no visible
+      // staging residue, no plan stores, no management records, no
+      // client state, no lifecycle enrollment and no user-state drafts —
+      // placeholders never open an editor or create drafts.
+      expect(added, isNotEmpty);
+      for (final path in added) {
+        final normalized = path.startsWith('/') ? path.substring(1) : path;
+        expect(
+          normalized.startsWith('sandbox/project/demo'),
+          isTrue,
+          reason: '$path is outside the destination tree',
+        );
+      }
+      expect(
+        added.where((path) => path.contains('stage')),
+        isEmpty,
+        reason: 'no visible staging residue',
+      );
+    });
+  });
+
+  group('plugin scaffold interactive gating', () {
+    test('requires a usable terminal and writes nothing', () async {
+      terminal = false;
+      final before = snapshot();
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'generic',
+      ]);
+      expectFailure(result, exitCode: 4, message: 'terminal');
+      expect(laneInvocations, isEmpty);
+      expect(snapshot(), equals(before));
     });
 
     test(
-      'rejects a Skill file path below the mandatory SKILL.md file',
+      'validates pre-answers before terminal gating and delegation',
       () async {
-        answers.addAll(<String?>[
-          'portable',
-          'demo-plugin',
-          'fresh',
-          // Skill name, SKILL.md, then a path beneath the SKILL.md file.
-          'reviewer',
-          '# Reviewer skill',
-          'SKILL.md/extra.md',
+        // A generic --agent commitment is a usage error even when the
+        // terminal is available and the lane exists.
+        final result = await executor.execute([
+          'plugin',
+          'scaffold',
+          'demo',
+          '--target',
+          'generic',
+          '--agent',
+          'alpha',
         ]);
-        confirmAnswers.addAll(<bool>[
-          true, // use the cwd parent default
-          true, // add a Skill
-          true, // add a file to the Skill
-        ]);
-
-        final result = await executor.execute(['plugin', 'scaffold']);
-
-        final failure = expectFailure(result, exitCode: 2);
-        expect(failure.message, contains('conflicts'));
-        expect(failure.message, contains('SKILL.md'));
+        expectFailure(result, exitCode: 4, message: 'Agent');
+        expect(laneInvocations, isEmpty);
       },
     );
 
-    test('rejects a Skill file path above a declared file', () async {
-      answers.addAll(<String?>[
-        'portable',
-        'demo-plugin',
-        'fresh',
-        // Skill name, SKILL.md, a nested file, then its parent as a file.
-        'reviewer',
-        '# Reviewer skill',
-        'references/guide.md',
-        '# Guide',
-        'references',
+    test('delegates the validated invocation to the forms lane', () async {
+      final result = await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        'A demo package.',
+        '--target',
+        'claude',
+        '--parent',
+        '/sandbox/project',
+        '--skill',
+        'alpha',
+        '--agent',
+        'beta',
+        '--mcp',
+        'omega',
+        '--editor',
+        'code --wait',
       ]);
-      confirmAnswers.addAll(<bool>[
-        true, // use the cwd parent default
-        true, // add a Skill
-        true, // add a file to the Skill
-        true, // add another file to the Skill
-      ]);
-
-      final result = await executor.execute(['plugin', 'scaffold']);
-
-      final failure = expectFailure(result, exitCode: 2);
-      expect(failure.message, contains('conflicts'));
-      expect(failure.message, contains('references/guide.md'));
+      final success = expectSuccess(result);
+      expect(success.output, contains('interactive-lane-output'));
+      expect(laneInvocations, hasLength(1));
+      final invocation = laneInvocations.single;
+      expect(invocation.description, 'A demo package.');
+      expect(invocation.editor, 'code --wait');
+      expect(invocation.seed.packageName, 'demo');
+      expect(invocation.seed.committedSkillNames, ['alpha']);
+      expect(invocation.seed.committedAgentNames, ['beta']);
+      expect(invocation.seed.committedMcpServerNames, ['omega']);
     });
 
-    test('imports and both run the local import flow', () async {
-      // 'imports' with no admitted sources plans a manifest-only package;
-      // 'both' layers declined fresh sections on top of the same flow.
-      for (final decision in ['imports', 'both']) {
-        questions.clear();
-        confirmations.clear();
-        answers.addAll(<String?>['portable', 'demo-plugin', decision]);
-        confirmAnswers.addAll(
-          decision == 'imports'
-              ? <bool>[
-                  true, // accept the cwd parent default
-                  false, // no local import source
-                  false, // no optional metadata
-                ]
-              : <bool>[
-                  true, // accept the cwd parent default
-                  false, // no local import source
-                  false, // no fresh Skill
-                  false, // no fresh MCP server
-                  false, // no optional metadata
-                ],
-        );
-
-        final result = expectSuccess(
-          await executor.execute(['plugin', 'scaffold']),
-        );
-
-        expect(result.output, contains('plugin scaffold: planned'));
-      }
-    });
-
-    test('unsupported settings are explained as deferred', () async {
-      scriptMinimalSession();
-
-      final result = expectSuccess(
-        await executor.execute([
-          'plugin',
-          'scaffold',
-          '--target',
-          'portable',
-          '--name',
-          'demo-plugin',
-          '--parent',
-          '/sandbox/project',
-        ]),
-      );
-
-      expect(result.output, contains('deferred'));
-      expect(result.output, contains('hooks'));
+    test('interactive invocation writes nothing before the lane', () async {
+      final before = snapshot();
+      await executor.execute([
+        'plugin',
+        'scaffold',
+        'demo',
+        '--target',
+        'generic',
+      ]);
+      expect(snapshot(), equals(before));
     });
   });
+}
+
+final class _RecordingLocalFileSystem extends ForwardingFileSystem {
+  _RecordingLocalFileSystem() : super(const LocalFileSystem());
+
+  var typeChecks = 0;
+
+  @override
+  FileSystemEntityType typeSync(String path, {bool followLinks = true}) {
+    typeChecks++;
+    return super.typeSync(path, followLinks: followLinks);
+  }
 }

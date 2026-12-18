@@ -3,10 +3,9 @@ import 'dart:convert';
 import 'package:agent_resource/src/diagnostics/app_diagnostics.dart';
 import 'package:agent_resource/src/lifecycle/management_documents.dart';
 import 'package:agent_resource/src/plugin/plugin_package_emitter.dart';
-import 'package:agent_resource/src/plugin/plugin_scaffold_plan.dart';
+import 'package:agent_resource/src/plugin/plugin_file_observation.dart';
 import 'package:agent_resource/src/plugin/plugin_target.dart';
 import 'package:agent_resource/src/services/plugin_publication_service.dart';
-import 'package:agent_resource/src/services/plugin_scaffold_service.dart';
 import 'package:crypto/crypto.dart';
 import 'package:file/memory.dart';
 import 'package:logsmith/logsmith.dart';
@@ -122,66 +121,5 @@ void main() {
       expect(events().last, 'plugin.publication.refused');
       expect(records.last.attrs['failure_category'], 'publication_refused');
     });
-  });
-
-  group('plugin scaffold diagnostics', () {
-    PluginScaffoldService scaffold({required bool publish}) {
-      var answers = ['fresh'];
-      var confirmations = <bool>[false, false, false, publish];
-      return PluginScaffoldService(
-        fileSystem: fs,
-        terminal: () => true,
-        ask: (_) async => answers.removeAt(0),
-        confirm: (_) async => confirmations.removeAt(0),
-        publication: publication(),
-        log: log,
-      );
-    }
-
-    PluginScaffoldRequest request() => const PluginScaffoldRequest(
-      target: PluginTarget.portable,
-      name: 'demo-plugin',
-      parent: '/sandbox/project',
-    );
-
-    test(
-      'declined publication records approval without implying cutover',
-      () async {
-        final outcome = await scaffold(publish: false).scaffold(request());
-        expect(outcome.outcome, 'planned');
-        expect(events(), contains('plugin.publication.approval_decided'));
-        expect(
-          records
-              .singleWhere(
-                (record) =>
-                    record.attrs['event'] ==
-                    'plugin.publication.approval_decided',
-              )
-              .attrs['approved'],
-          isFalse,
-        );
-        expect(events(), isNot(contains('plugin.publication.completed')));
-        expect(records.toString(), isNot(contains('cutover')));
-      },
-    );
-
-    test(
-      'successful publication correlates package and harness events',
-      () async {
-        final outcome = await scaffold(publish: true).scaffold(request());
-        expect(outcome.outcome, 'published');
-        expect(
-          events(),
-          containsAllInOrder([
-            'plugin.package.created',
-            'plugin.validation.started',
-            'plugin.validation.completed',
-            'plugin.publication.completed',
-            'plugin.scaffold.completed',
-          ]),
-        );
-        expect(records.toString(), isNot(contains('cutover')));
-      },
-    );
   });
 }

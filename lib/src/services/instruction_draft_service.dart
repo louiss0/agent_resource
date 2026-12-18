@@ -466,6 +466,64 @@ interface class InstructionDraftService {
     return workingPath;
   }
 
+  /// Sets an unreadable working copy aside inside the protected draft
+  /// storage.
+  ///
+  /// An edited working copy that is not valid UTF-8 or that exceeds the
+  /// instruction-size boundary cannot be read back, so the pre-launch
+  /// confirmation of an editor session would refuse every reopening. The
+  /// re-edit loop of an editor-led flow therefore moves the unreadable copy
+  /// aside: the bytes are preserved inside the protected draft storage under
+  /// a sibling name, nothing is removed, and the next session prepares a
+  /// fresh working copy from the immutable prepared snapshot.
+  ///
+  /// Returns the aside path of the preserved copy, or null when the draft
+  /// has no working copy. It is an explicit mutation and it is refused in
+  /// dry-run mode.
+  Future<String?> setWorkingCopyAside(
+    LifecycleOptions options,
+    String draftId,
+  ) async {
+    if (options.dryRun) {
+      throw MambaException(
+        'Setting a working copy aside writes protected storage; it is not '
+        'available in dry-run mode.',
+        exitCode: 4,
+      );
+    }
+    final context = LifecycleContext.resolve(options, fileSystem: _fileSystem);
+    final draft = await _load(context, draftId);
+    _confirmContainerPrivacy(draft);
+    final workingPath = _fileSystem.path.join(
+      draft.path,
+      instructionDraftWorkingFileName,
+    );
+    if (_io.type(workingPath, followLinks: false) !=
+        FileSystemEntityType.file) {
+      return null;
+    }
+    var ordinal = 1;
+    String asidePath;
+    do {
+      asidePath = _fileSystem.path.join(
+        draft.path,
+        'working-aside-$ordinal.txt',
+      );
+      ordinal += 1;
+    } while (_io.type(asidePath, followLinks: false) !=
+        FileSystemEntityType.notFound);
+    _io.rename(workingPath, asidePath);
+    context.log.info(
+      'instruction draft working copy set aside',
+      attrs: {
+        'event': 'authoring.draft.working_copy_set_aside',
+        'draft_id': draftId,
+        'scope': context.scope.name,
+      },
+    );
+    return asidePath;
+  }
+
   /// Resumes one retained draft with fresh context and a fresh plan.
   ///
   /// The resume rebuilds the authoring inputs from the retained intent and
