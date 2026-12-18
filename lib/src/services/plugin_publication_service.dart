@@ -10,7 +10,7 @@ import '../lifecycle/management_documents.dart';
 import '../plugin/no_replace_directory_move.dart';
 import '../plugin/plugin_package_emitter.dart';
 import '../plugin/plugin_package_paths.dart';
-import '../plugin/plugin_scaffold_plan.dart';
+import '../plugin/plugin_file_observation.dart';
 
 /// The outcome of one publication attempt.
 enum PluginPublicationStatus {

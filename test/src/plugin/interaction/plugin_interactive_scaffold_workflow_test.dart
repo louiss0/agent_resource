@@ -772,6 +772,159 @@ void main() {
         contains('file'),
       );
     });
+
+    test(
+      'writes the golden interactive package tree for every target',
+      () async {
+        const skillFiles = <String>[
+          'skills/alpha/SKILL.md',
+          'skills/alpha/assets/pixel.png',
+          'skills/alpha/references/notes.txt',
+          'skills/alpha/scripts/run.sh',
+        ];
+        final expectations = <PluginTarget, List<String>>{
+          PluginTarget.portable: <String>['mcp.json', 'plugin.json', ...skillFiles],
+          PluginTarget.claude: <String>[
+            '.claude-plugin/plugin.json',
+            '.mcp.json',
+            'agents/reviewer.md',
+            ...skillFiles,
+          ],
+          PluginTarget.antigravity: <String>[
+            'agents/reviewer.md',
+            'mcp_config.json',
+            'plugin.json',
+            ...skillFiles,
+          ],
+        };
+        for (final entry in expectations.entries) {
+          final target = entry.key;
+          final move = MemoryNoReplaceMove(fs);
+          publication = _RecordingPublication(
+            delegate: PluginPublicationService(
+              fileSystem: fs,
+              io: LifecycleIO(fs: fs),
+              move: move,
+            ),
+          );
+
+          await runWorkflow(buildWorkflow(target: target), target);
+
+          final root = '/workspace/demo-plugin';
+          final actual = <String>[
+            for (final entity in fs
+                .directory(root)
+                .listSync(recursive: true, followLinks: false))
+              if (fs
+                      .typeSync(entity.path, followLinks: false)
+                      .toString()
+                      .contains('file'))
+                entity.path.substring(root.length + 1),
+          ]..sort();
+          expect(actual, entry.value, reason: '${target.spelling} tree');
+
+          // Every published byte is exactly the emitted byte.
+          final expected = publication.requests.single.package;
+          for (final file in expected.files) {
+            expect(
+              fs.file('$root/${file.path}').readAsBytesSync(),
+              file.bytes,
+              reason: '${target.spelling}:${file.path}',
+            );
+          }
+
+          // Native Agent emission is byte-exact per target and absent for
+          // the generic target.
+          final agentPath = '$root/agents/reviewer.md';
+          if (target == PluginTarget.portable) {
+            expect(
+              fs.typeSync(agentPath, followLinks: false).toString(),
+              contains('notFound'),
+            );
+          } else {
+            final agentText = utf8.decode(
+              fs.file(agentPath).readAsBytesSync(),
+            );
+            expect(agentText, contains('name: "reviewer"'));
+            expect(agentText, contains('Exact agent body'));
+          }
+
+          // The generic target emits the inert portable MCP envelope shape;
+          // the harness targets emit their native envelope file.
+          final mcpPath = switch (target) {
+            PluginTarget.portable => '$root/mcp.json',
+            PluginTarget.claude => '$root/.mcp.json',
+            PluginTarget.antigravity => '$root/mcp_config.json',
+          };
+          final mcpText = utf8.decode(fs.file(mcpPath).readAsBytesSync());
+          expect(mcpText, contains('backend'), reason: mcpPath);
+          expect(mcpText, contains('remote'), reason: mcpPath);
+
+          // Reset for the next target.
+          fs.directory(root).deleteSync(recursive: true);
+          events.clear();
+        }
+      },
+    );
+
+    test(
+      'a successful run leaves only the destination tree and no other state',
+      () async {
+        final move = MemoryNoReplaceMove(fs);
+        publication = _RecordingPublication(
+          delegate: PluginPublicationService(
+            fileSystem: fs,
+            io: LifecycleIO(fs: fs),
+            move: move,
+          ),
+        );
+
+        await runWorkflow(
+          buildWorkflow(target: PluginTarget.claude),
+          PluginTarget.claude,
+        );
+
+        // Every filesystem entity outside the destination tree: only the
+        // pre-existing scaffold of the sandbox may remain. No visible
+        // staging residue, no plan stores, no management records, no client
+        // state, no lifecycle enrollment, and no retained protected drafts
+        // after accepted publication and cleanup.
+        final outside = <String>[
+          for (final entity in fs.directory('/').listSync(
+            recursive: true,
+            followLinks: false,
+          ))
+            if (!entity.path.startsWith('/workspace/demo-plugin'))
+              entity.path,
+        ];
+        expect(
+          outside.where((path) => path.contains('stage')),
+          isEmpty,
+          reason: 'no visible staging residue',
+        );
+        expect(
+          outside.where((path) => path.contains('draft')),
+          isEmpty,
+          reason: 'published drafts are cleaned',
+        );
+        expect(
+          outside.where((path) => path.contains('plan')),
+          isEmpty,
+          reason: 'no plan stores',
+        );
+        // The state directory itself may exist, but it must carry no
+        // plugin-scaffold content beyond the cleaned drafts.
+        if (fs.typeSync('/state', followLinks: false).toString().contains(
+          'directory',
+        )) {
+          expect(
+            fs.directory('/state').listSync(recursive: true),
+            isEmpty,
+            reason: 'no protected user-state residue after cleanup',
+          );
+        }
+      },
+    );
   });
 }
 
