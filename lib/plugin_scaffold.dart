@@ -1,12 +1,15 @@
 import 'dart:io' show stdin, stdout;
 
 import 'package:crypto/crypto.dart';
+import 'package:file/file.dart' as fslib;
+import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
 import 'diagnostic_executor.dart';
 import 'src/plugin/plugin_package_emitter.dart';
 import 'src/plugin/plugin_placeholder_source.dart';
 import 'src/plugin/plugin_scaffold_plan.dart';
+import 'src/plugin/interaction/plugin_interactive_scaffold_workflow.dart';
 import 'src/plugin/plugin_creation_setup.dart';
 import 'src/plugin/plugin_target.dart';
 import 'src/services/plugin_publication_service.dart';
@@ -79,8 +82,9 @@ final class PluginScaffoldInteractiveInvocation {
 /// The interactive forms lane contract. Implementations own every Noctua
 /// form, the editor handoff, review and the interactive publication flow;
 /// they are composed outside this command.
-typedef PluginScaffoldInteractiveLane =
-    Future<String> Function(PluginScaffoldInteractiveInvocation invocation);
+typedef PluginScaffoldInteractiveLane = Future<String> Function(
+  PluginScaffoldInteractiveInvocation invocation,
+);
 
 /// The `plugin scaffold` command surface.
 ///
@@ -103,13 +107,13 @@ final class PluginScaffoldCommand extends AppCommand {
   PluginScaffoldCommand({
     PluginScaffoldSetupService? setup,
     PluginPublicationService? publication,
-    bool Function()? hasTerminal,
-    PluginScaffoldInteractiveLane? interactiveLane,
+    this._hasTerminal,
+    this._interactiveLane,
+    this._interactiveWorkflow,
+    this._fileSystem = const local.LocalFileSystem(),
     super.recordVerbosity,
   }) : _setup = setup ?? PluginScaffoldSetupService(),
        _publication = publication ?? PluginPublicationService(),
-       _hasTerminal = hasTerminal,
-       _interactiveLane = interactiveLane,
        super(
          mandatoryPositionals: [_namePositional],
          discretionaryPositionals: [_descriptionPositional],
@@ -133,6 +137,8 @@ Interactive operation presents the creation forms; --no-interactive instead writ
   final PluginPublicationService _publication;
   final bool Function()? _hasTerminal;
   final PluginScaffoldInteractiveLane? _interactiveLane;
+  final PluginInteractiveScaffoldWorkflow? _interactiveWorkflow;
+  final fslib.FileSystem _fileSystem;
 
   @override
   String get name => 'scaffold';
@@ -145,10 +151,7 @@ Interactive operation presents the creation forms; --no-interactive instead writ
   Future<String> run(ValueOf valueOf, List<String> args) async {
     final name = valueOf(_namePositional).trim();
     if (name.isEmpty) {
-      throw MambaException(
-        'The plugin name must not be blank.',
-        exitCode: 4,
-      );
+      throw MambaException('The plugin name must not be blank.', exitCode: 4);
     }
     final rawDescription = valueOf(_descriptionPositional);
     final description = rawDescription == null || rawDescription.isEmpty
@@ -215,9 +218,8 @@ Interactive operation presents the creation forms; --no-interactive instead writ
   ///
   /// The terminal gate is part of this command: interactive authoring is
   /// impossible without one, and `--no-interactive` is the only terminal-
-  /// free path. The forms lane itself is owned by the creation-forms
-  /// tickets and may be incomplete; when none is composed the run is
-  /// refused cleanly after gating rather than falling back to line prompts.
+  /// free path. Unless a test lane is injected, the run composes the
+  /// complete interactive workflow; there is never a line-prompt fallback.
   Future<String> _runInteractive(
     PluginScaffoldSetupSeed seed,
     String? description,
@@ -233,15 +235,20 @@ Interactive operation presents the creation forms; --no-interactive instead writ
         exitCode: 4,
       );
     }
-    final lane = _interactiveLane;
-    if (lane == null) {
-      throw MambaException(
-        'The interactive creation forms lane is not yet implemented; use '
-        '--no-interactive with explicit resource flags for deterministic '
-        'placeholder creation.',
-        exitCode: 4,
-      );
-    }
+    final lane =
+        _interactiveLane ??
+        (invocation) =>
+            (_interactiveWorkflow ??
+                    PluginInteractiveScaffoldWorkflow(
+                      fileSystem: _fileSystem,
+                      publication: _publication,
+                      setupService: _setup,
+                    ))
+                .run(
+                  seed: invocation.seed,
+                  description: invocation.description,
+                  editor: invocation.editor,
+                );
     return lane(
       PluginScaffoldInteractiveInvocation(
         seed: seed,
