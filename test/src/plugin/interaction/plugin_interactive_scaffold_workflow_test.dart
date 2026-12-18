@@ -896,6 +896,126 @@ void main() {
       },
     );
   });
+
+  group('plugin directory (--cwd) mode', () {
+    PluginCreationSetup pluginDirectorySetup(
+      PluginTarget target, {
+      required String pluginDirectory,
+    }) => PluginCreationSetup(
+      packageName: 'demo-plugin',
+      target: target,
+      pluginDirectory: pluginDirectory,
+      destination: pluginDirectory,
+      skillNames: const <String>['alpha'],
+      agentNames: target == PluginTarget.portable
+          ? const <String>[]
+          : const <String>['reviewer'],
+      mcpServerNames: const <String>['backend'],
+      committedSkillCount: 1,
+      committedAgentCount: target == PluginTarget.portable ? 0 : 1,
+      committedMcpServerCount: 1,
+    );
+
+    test(
+      'publishes through the merge boundary into the plugin directory itself',
+      () async {
+        fs.directory('/plugin-dir').createSync(recursive: true);
+
+        await runWorkflow(
+          buildWorkflow(
+            target: PluginTarget.claude,
+            setupRunner: (_) async => FormSessionResult.completed(
+              pluginDirectorySetup(
+                PluginTarget.claude,
+                pluginDirectory: '/plugin-dir',
+              ),
+            ),
+          ),
+          PluginTarget.claude,
+        );
+
+        expect(publication.calls, 1);
+        expect(publication.intoDirectoryCalls, 1);
+        expect(publication.requests.single.destination, '/plugin-dir');
+        expect(
+          capturedReview!.mergesIntoExistingDirectory,
+          isFalse,
+          reason: 'an empty plugin directory needs no merge confirmation',
+        );
+        expect(capturedReview!.destination, '/plugin-dir');
+      },
+    );
+
+    test(
+      'flags a non-empty plugin directory for merge confirmation in the review',
+      () async {
+        fs.directory('/plugin-dir').createSync(recursive: true);
+        fs.file('/plugin-dir/keep.txt').writeAsStringSync('keep');
+
+        await runWorkflow(
+          buildWorkflow(
+            target: PluginTarget.claude,
+            setupRunner: (_) async => FormSessionResult.completed(
+              pluginDirectorySetup(
+                PluginTarget.claude,
+                pluginDirectory: '/plugin-dir',
+              ),
+            ),
+          ),
+          PluginTarget.claude,
+        );
+
+        expect(capturedReview!.mergesIntoExistingDirectory, isTrue);
+        expect(publication.intoDirectoryCalls, 1);
+      },
+    );
+
+    test(
+      'a real merge publication overwrites same-path files and preserves unrelated entries',
+      () async {
+        fs.directory('/plugin-dir/old-notes').createSync(recursive: true);
+        fs.file('/plugin-dir/keep.txt').writeAsStringSync('keep');
+        fs.file('/plugin-dir/old-notes/note.md').writeAsStringSync('old');
+        fs.file('/plugin-dir/plugin.json').writeAsStringSync('stale');
+        publication = _RecordingPublication(
+          onPublish: () => events.add('publish'),
+          delegate: PluginPublicationService(
+            fileSystem: fs,
+            io: LifecycleIO(fs: fs),
+          ),
+        );
+
+        await runWorkflow(
+          buildWorkflow(
+            target: PluginTarget.claude,
+            setupRunner: (_) async => FormSessionResult.completed(
+              pluginDirectorySetup(
+                PluginTarget.claude,
+                pluginDirectory: '/plugin-dir',
+              ),
+            ),
+          ),
+          PluginTarget.claude,
+        );
+
+        // Same-path plugin files are written directly at the root.
+        final manifest = jsonDecode(
+          fs.file('/plugin-dir/.claude-plugin/plugin.json').readAsStringSync(),
+        ) as Map<String, Object?>;
+        expect(manifest['name'], 'demo-plugin');
+        expect(
+          fs.file('/plugin-dir/agents/reviewer.md').existsSync(),
+          isTrue,
+        );
+        // Unrelated entries survive untouched; nothing is deleted.
+        expect(fs.file('/plugin-dir/keep.txt').readAsStringSync(), 'keep');
+        expect(
+          fs.file('/plugin-dir/old-notes/note.md').readAsStringSync(),
+          'old',
+        );
+      },
+    );
+  });
 }
 
 enum _PublicationBehavior { publish, occupied, uncertain }
@@ -907,6 +1027,7 @@ final class _RecordingPublication implements PluginPublicationService {
   final void Function()? onPublish;
   _PublicationBehavior behavior = _PublicationBehavior.publish;
   int calls = 0;
+  int intoDirectoryCalls = 0;
   final List<PluginPublicationRequest> requests = <PluginPublicationRequest>[];
 
   @override
@@ -929,6 +1050,30 @@ final class _RecordingPublication implements PluginPublicationService {
       );
     }
     return await delegate?.publish(request) ??
+        PluginPublicationResult.published();
+  }
+
+  @override
+  Future<PluginPublicationResult> publishIntoDirectory(
+    PluginPublicationRequest request,
+  ) async {
+    calls++;
+    intoDirectoryCalls++;
+    onPublish?.call();
+    requests.add(request);
+    if (behavior == _PublicationBehavior.occupied) {
+      throw MambaException(
+        'The publication destination is occupied: ${request.destination}',
+        exitCode: 4,
+      );
+    }
+    if (behavior == _PublicationBehavior.uncertain) {
+      return PluginPublicationResult.uncertain(
+        detail: 'the placement could not be verified',
+        stagedPath: '/workspace/.demo-plugin.stage',
+      );
+    }
+    return await delegate?.publishIntoDirectory(request) ??
         PluginPublicationResult.published();
   }
 }

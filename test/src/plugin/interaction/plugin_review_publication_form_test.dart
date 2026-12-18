@@ -137,5 +137,63 @@ void main() {
         isFalse,
       );
     });
+
+    group('merge into an existing directory', () {
+      const mergeReview = PluginInteractiveReview(
+        targetSpelling: 'claude',
+        destination: '/packages/demo',
+        packageName: 'demo',
+        validationSummary: 'valid (0 errors, 0 warnings)',
+        mergesIntoExistingDirectory: true,
+      );
+
+      test(
+        'adds a default-no merge confirmation before the publish decision',
+        () {
+          final confirmation = PluginReviewPublicationForm(
+            review: mergeReview,
+          ).buildConfirmationForm(onSuccess: (_) => null);
+
+          final confirms = confirmation.children
+              .whereType<ConfirmField>()
+              .toList();
+          expect(confirms, hasLength(2));
+          expect(confirms[0].label, pluginMergeConfirmLabel);
+          expect(confirms[0].initialValue, YesNo.no.name);
+          expect(confirms[1].label, pluginPublishConfirmLabel);
+          expect(confirms[1].initialValue, YesNo.no.name);
+        },
+      );
+
+      test('requires both the merge and publish answers to be yes', () {
+        expect(
+          PluginReviewPublicationForm.interpretSubmission(const <
+              String,
+              Object?>{
+            pluginMergeConfirmLabel: 'yes',
+            pluginPublishConfirmLabel: 'yes',
+          }),
+          isTrue,
+        );
+        expect(
+          PluginReviewPublicationForm.interpretSubmission(const <
+              String,
+              Object?>{
+            pluginMergeConfirmLabel: 'no',
+            pluginPublishConfirmLabel: 'yes',
+          }),
+          isFalse,
+        );
+        expect(
+          PluginReviewPublicationForm.interpretSubmission(const <
+              String,
+              Object?>{
+            pluginMergeConfirmLabel: 'yes',
+            pluginPublishConfirmLabel: 'no',
+          }),
+          isFalse,
+        );
+      });
+    });
   });
 }

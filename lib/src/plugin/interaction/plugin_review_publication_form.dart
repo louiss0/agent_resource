@@ -7,6 +7,10 @@ import 'noctua_form_session_adapter.dart';
 /// The stable label of the final publication confirmation.
 const pluginPublishConfirmLabel = 'Publish the package now';
 
+/// The stable label of the merge-into-existing-directory confirmation.
+const pluginMergeConfirmLabel =
+    'Merge the package into the existing directory contents';
+
 /// Builds and interprets the compact fixed review and final publication
 /// confirmation.
 ///
@@ -41,7 +45,10 @@ final class PluginReviewPublicationForm {
   ///
   /// This is exactly the kind of single-step confirmation surface for which
   /// the interaction contract permits `SingleForm`. The explicit default is
-  /// no; anything other than yes declines publication.
+  /// no; anything other than yes declines publication. When the package
+  /// merges into an existing non-empty directory, a second default-no
+  /// confirmation precedes the publish decision so overwriting same-path
+  /// files is never implicit.
   SingleForm buildConfirmationForm({
     required SubmissionSuccessHandler<Map<String, Object?>> onSuccess,
   }) {
@@ -49,6 +56,11 @@ final class PluginReviewPublicationForm {
       onSuccess: onSuccess,
       submitLabel: 'Finish review',
       children: <Component>[
+        if (review.mergesIntoExistingDirectory)
+          ConfirmField(
+            label: pluginMergeConfirmLabel,
+            initialValue: YesNo.no.name,
+          ),
         ConfirmField(
           label: pluginPublishConfirmLabel,
           initialValue: YesNo.no.name,
@@ -79,8 +91,13 @@ final class PluginReviewPublicationForm {
   }
 
   /// Converts the fixed decision. Anything other than an explicit affirmative
-  /// answer is a decline because publication defaults to false.
+  /// answer is a decline because publication defaults to false. When the
+  /// merge confirmation is present it must also be an explicit yes.
   static bool interpretSubmission(Map<String, Object?> submission) {
-    return submission[pluginPublishConfirmLabel] == YesNo.yes.name;
+    if (submission[pluginPublishConfirmLabel] != YesNo.yes.name) {
+      return false;
+    }
+    final merge = submission[pluginMergeConfirmLabel];
+    return merge == null || merge == YesNo.yes.name;
   }
 }

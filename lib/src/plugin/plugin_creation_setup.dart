@@ -8,6 +8,7 @@ import 'plugin_target.dart';
 /// Nocterm or Noctua.
 const setupTargetLabel = 'target';
 const setupParentLabel = 'parent';
+const setupPluginDirectoryLabel = 'plugin_directory';
 const setupAdditionalSkillNamesLabel = 'additional_skill_names';
 const setupAdditionalAgentNamesLabel = 'additional_agent_names';
 const setupAdditionalMcpNamesLabel = 'additional_mcp_names';
@@ -52,7 +53,8 @@ final class PluginCreationSetup {
   PluginCreationSetup({
     required this.packageName,
     required this.target,
-    required this.parent,
+    this.parent,
+    this.pluginDirectory,
     required this.destination,
     required List<String> skillNames,
     required List<String> agentNames,
@@ -70,10 +72,16 @@ final class PluginCreationSetup {
   /// The selected package target.
   final PluginTarget target;
 
-  /// The normalized absolute parent directory.
-  final String parent;
+  /// The normalized absolute parent directory in dedicated-directory mode;
+  /// null when [pluginDirectory] selects the plugin root directly.
+  final String? parent;
 
-  /// The normalized absolute package destination.
+  /// The normalized absolute plugin root directory in `--cwd` mode: the
+  /// package tree merges into this existing directory instead of a dedicated
+  /// `<parent>/<package-name>/` folder. Null in dedicated-directory mode.
+  final String? pluginDirectory;
+
+  /// The normalized absolute package destination the tree is published into.
   final String destination;
 
   /// Skill names in authoring order: committed flag order, then setup order.
@@ -129,6 +137,7 @@ final class PluginScaffoldSetupSeed {
     this.target,
     this.parent,
     this.explicitParent = false,
+    this.cwd = false,
     List<String> committedSkillNames = const <String>[],
     List<String> committedAgentNames = const <String>[],
     List<String> committedMcpServerNames = const <String>[],
@@ -156,6 +165,10 @@ final class PluginScaffoldSetupSeed {
   /// default. Occupied destinations under explicit parents are usage errors;
   /// interactive answers are field validation errors instead.
   final bool explicitParent;
+
+  /// Whether `--cwd` selected the current working directory as the plugin
+  /// root. Mutually exclusive with an explicit `--parent`.
+  final bool cwd;
 
   /// Names committed through repeated `--skill` flags, in flag order.
   final List<String> committedSkillNames;

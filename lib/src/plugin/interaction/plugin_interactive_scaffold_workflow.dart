@@ -316,14 +316,15 @@ class PluginInteractiveScaffoldWorkflow {
 
     // The final form has completed. This is the single filesystem publication
     // side effect of the workflow; no Noctua retry handler owns or repeats it.
-    final publication = await _publication.publish(
-      PluginPublicationRequest.forPackage(
-        destination: setup.destination,
-        package: package,
-        validateStaged: (stagedRoot) =>
-            _validateStagedPackage(stagedRoot, setup.target),
-      ),
+    final request = PluginPublicationRequest.forPackage(
+      destination: setup.destination,
+      package: package,
+      validateStaged: (stagedRoot) =>
+          _validateStagedPackage(stagedRoot, setup.target),
     );
+    final publication = setup.pluginDirectory == null
+        ? await _publication.publish(request)
+        : await _publication.publishIntoDirectory(request);
     if (publication.status == PluginPublicationStatus.uncertain) {
       throw MambaException(
         pluginPublicationUncertainMessage(publication),
@@ -479,6 +480,23 @@ class PluginInteractiveScaffoldWorkflow {
     return PluginReviewPublicationForm(review: review).run(_forms);
   }
 
+  /// Whether [path] lists at least one entry.
+  ///
+  /// This only decides whether the final confirmation asks about merging;
+  /// the publication boundary re-validates the directory at write time. A
+  /// directory that cannot be listed is treated as non-empty so the merge is
+  /// still confirmed explicitly.
+  bool _directoryContainsEntries(String path) {
+    try {
+      return fileSystem
+          .directory(path)
+          .listSync(followLinks: false)
+          .isNotEmpty;
+    } on Object {
+      return true;
+    }
+  }
+
   T _requireCompleted<T>(
     FormSessionResult<T> result, {
     required String phase,
@@ -544,6 +562,9 @@ class PluginInteractiveScaffoldWorkflow {
       targetSpelling: setup.target.spelling,
       destination: setup.destination,
       packageName: setup.packageName,
+      mergesIntoExistingDirectory:
+          setup.pluginDirectory != null &&
+          _directoryContainsEntries(setup.pluginDirectory!),
       skillNames: <String>[for (final skill in skills) skill.name],
       agentNames: <String>[for (final agent in agents) agent.name],
       mcpServerNames: <String>[for (final server in mcps) server.name],

@@ -23,6 +23,7 @@ void main() {
     PluginTarget? target,
     String? parent,
     bool explicitParent = false,
+    bool cwd = false,
     List<String> skills = const <String>['flag-skill'],
     List<String> agents = const <String>[],
     List<String> mcps = const <String>[],
@@ -32,6 +33,7 @@ void main() {
       target: target,
       parent: parent,
       explicitParent: explicitParent,
+      cwd: cwd,
       committedSkillNames: skills,
       committedAgentNames: agents,
       committedMcpServerNames: mcps,
@@ -119,6 +121,42 @@ void main() {
         reason: 'the destination is derived fixed text',
       );
     });
+
+    test(
+      'renders a fixed --cwd plugin directory as text with no parent field',
+      () {
+        final form = formFor(
+          seed(target: PluginTarget.claude, cwd: true),
+        ).build(onSuccess: (_) => null);
+        final packageChildren = form.fieldSets[0].children;
+        final notes = packageChildren.whereType<FormNote>().toList();
+
+        expect(packageChildren.whereType<TextInput>(), isEmpty);
+        expect(
+          notes.any(
+            (note) =>
+                note.text.startsWith('Plugin directory:') &&
+                note.text.contains('/workspace'),
+          ),
+          isTrue,
+          reason: 'the current directory is fixed text',
+        );
+        expect(
+          notes.any(
+            (note) =>
+                note.text.startsWith('Destination:') &&
+                note.text.contains('/workspace'),
+          ),
+          isTrue,
+          reason: 'the destination is the current directory itself',
+        );
+        expect(
+          notes.any((note) => note.text.contains('/workspace/demo-plugin')),
+          isFalse,
+          reason: 'no <name>/ child folder is derived',
+        );
+      },
+    );
 
     test('renders committed resource names as fixed text in flag order, never editable fields', () {
       final form = formFor(
@@ -259,6 +297,22 @@ void main() {
 
       expect(setup.target, PluginTarget.antigravity);
       expect(setup.parent, '/workspace');
+    });
+
+    test('a fixed --cwd submission resolves the plugin directory itself', () {
+      final setupForm = formFor(
+        seed(target: PluginTarget.claude, cwd: true),
+      );
+
+      final setup = setupForm.interpretSubmission(<String, Object?>{
+        setupAdditionalSkillNamesLabel: '',
+        setupAdditionalAgentNamesLabel: '',
+        setupAdditionalMcpNamesLabel: '',
+      });
+
+      expect(setup.pluginDirectory, '/workspace');
+      expect(setup.parent, isNull);
+      expect(setup.destination, '/workspace');
     });
   });
 

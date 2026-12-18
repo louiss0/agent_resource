@@ -334,6 +334,46 @@ deleted. What remains:
   terminal-free schema publication, exact body bytes, malformed-JSON
   usage error, occupied-destination refusal).
 
+## `--cwd` plugin-directory mode
+
+`--cwd` is a boolean flag: the current working directory itself becomes
+the plugin root. The package tree merges into it (same-path files
+overwritten, unrelated entries preserved, nothing deleted) instead of
+creating `<parent>/<name>/`. It applies to interactive,
+`--no-interactive` and `--schema` modes and cannot be combined with
+`--parent`.
+
+- `test/src/services/plugin_scaffold_setup_service_test.dart`: `--cwd`
+  resolution to the current directory, `--cwd`/`--parent` conflict,
+  non-directory current-directory rejection, and
+  `resolveNonInteractivePluginDirectory`.
+- `test/src/services/plugin_publication_service_test.dart` group
+  `publishIntoDirectory`: merge semantics, same-path overwrite,
+  unrelated-entry preservation, occupied-link/conflict refusal,
+  staging cleanup, partial-merge honesty, and post-merge byte
+  verification.
+- `test/plugin_scaffold_test.dart` group `plugin scaffold --cwd
+  directory mode`: conflict rejection in every mode, placeholder and
+  `--schema` publication directly into the current directory, non-empty
+  merge without asking in `--no-interactive`, and `--cwd` passed to the
+  interactive lane as a fixed pre-answer.
+- `test/plugin_scaffold_process_test.dart`:
+  `publishes a schema package into the current directory without a
+  terminal` (compiled-process merge into a non-empty working directory,
+  `--cwd`/`--parent` conflict).
+- `test/src/plugin/interaction/plugin_scaffold_setup_form_test.dart`:
+  `renders a fixed --cwd plugin directory as text with no parent
+  field`, `a fixed --cwd submission resolves the plugin directory
+  itself`.
+- `test/src/plugin/interaction/plugin_interactive_scaffold_workflow_test.dart`
+  group `plugin directory (--cwd) mode`: merge-boundary publication,
+  non-empty-directory review flag, and real merge publication
+  preserving unrelated entries.
+- `test/src/plugin/interaction/plugin_review_publication_form_test.dart`
+  group `merge into an existing directory`: the default-no merge
+  confirmation renders before the publish decision and both answers
+  must be yes.
+
 ## Retained machinery note
 
 The amendment removes the import/migration and stored-plan scaffold lanes

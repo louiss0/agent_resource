@@ -283,6 +283,56 @@ Future<void> main() async {
       expect(skill.readAsStringSync(), endsWith(body));
     });
 
+    test('publishes a schema package into the current directory without a terminal',
+        () async {
+      // The process stdin is piped, so no terminal exists: --cwd must merge
+      // into the working directory without asking.
+      File(p.join(sandbox.path, 'keep.txt')).writeAsStringSync('keep');
+      File(p.join(sandbox.path, 'plugin.json')).writeAsStringSync('stale');
+
+      final result = await invoke([
+        'demo',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--schema',
+        '--skill',
+        '{"name":"alpha","description":"Desc","body":"Exact body."}',
+        '--cwd',
+      ]);
+      expect(result.exitCode, 0, reason: result.stderr);
+
+      // The working directory itself is the plugin root: no demo/ child.
+      expect(
+        File(p.join(sandbox.path, 'skills', 'alpha', 'SKILL.md')).existsSync(),
+        isTrue,
+      );
+      expect(Directory(p.join(sandbox.path, 'demo')).existsSync(), isFalse);
+      final manifest =
+          jsonDecode(
+                File(p.join(sandbox.path, 'plugin.json')).readAsStringSync(),
+              )
+              as Map<String, Object?>;
+      expect(manifest['name'], 'demo');
+      // Unrelated entries are preserved; nothing is deleted.
+      expect(File(p.join(sandbox.path, 'keep.txt')).readAsStringSync(), 'keep');
+
+      // --cwd and --parent cannot be combined.
+      final conflict = await invoke([
+        'demo2',
+        '--target',
+        'generic',
+        '--no-interactive',
+        '--skill',
+        'alpha',
+        '--cwd',
+        '--parent',
+        sandbox.path,
+      ]);
+      expect(conflict.exitCode, 4);
+      expect(conflict.stderr, contains('cannot be used together'));
+    });
+
     test('interactive invocation exits 4 without a terminal', () async {
       final result = await invoke(['demo', '--target', 'generic']);
       expect(result.exitCode, 4);

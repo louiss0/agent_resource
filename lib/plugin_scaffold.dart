@@ -50,6 +50,12 @@ final _mcpOption = RepeatableStringOption(
       'Commit one MCP server name, or one MCP JSON object in --schema mode.',
 );
 
+const _cwdFlag = BooleanFlag(
+  'cwd',
+  description:
+      'Use the current working directory as the plugin root; cannot be '
+      'combined with --parent.',
+);
 const _noInteractiveFlag = BooleanFlag(
   'no-interactive',
   description:
@@ -90,8 +96,9 @@ typedef PluginScaffoldInteractiveLane = Future<String> Function(
 /// The `plugin scaffold` command surface.
 ///
 /// The exact surface is the positional `<name> [description]`, `--target`,
-/// `--parent`, the repeatable `--skill`, `--agent` and `--mcp` resource
-/// flags and `--no-interactive`/`--schema`. Every prior scaffold control —
+/// `--parent`, `--cwd`, the repeatable `--skill`, `--agent` and `--mcp`
+/// resource flags and `--no-interactive`/`--schema`. Every prior scaffold
+/// control —
 /// `--mode`, `--name`, `--editor`, TOML fragments,
 /// metadata/presentation/asset flags, `--unattended`, `--format`,
 /// `--dry-run`, `--apply`, `--plan-id`, `--yes`, `--show-content` and every
@@ -128,7 +135,7 @@ final class PluginScaffoldCommand extends AppCommand {
            _agentOption,
            _mcpOption,
          ],
-         flags: [_noInteractiveFlag, _schemaFlag],
+         flags: [_cwdFlag, _noInteractiveFlag, _schemaFlag],
          longDescription: '''Author one plugin package for one target.
 
 The positional <name> is the manifest name; [description] seeds the manifest description.
@@ -137,6 +144,8 @@ Operation modes:
 1. Interactive authoring (default): presents guided forms with multiline instruction-body fields for Skills and Agents. Repeatable --skill, --agent and --mcp flags commit resource names only before the forms begin.
 2. Placeholder creation (--no-interactive): writes deterministic inert placeholder skeletons for bare resource names without a terminal. Placeholders may fail `plugin validate` until edited.
 3. Schema authoring (--no-interactive --schema): accepts one complete JSON object per --skill, --agent or --mcp occurrence, validates the authored package before writing, and publishes without prompts or review.
+
+Destination: by default the package is created as <parent>/<name>/ under --parent or the working directory. With --cwd the current working directory itself is the plugin root and the package merges into it — same-path files are overwritten, unrelated entries are preserved, and a non-empty directory asks for confirmation interactively while --no-interactive proceeds. --cwd and --parent cannot be combined.
 
 Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quotes in POSIX shells, and never pass real credential values in command-line arguments):
   Skill:
@@ -175,6 +184,7 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
         : rawDescription;
     final target = valueOf(_targetOption);
     final parent = valueOf(_parentOption);
+    final cwd = valueOf(_cwdFlag);
     final skills = valueOf(_skillOption) ?? const <String>[];
     final agents = valueOf(_agentOption) ?? const <String>[];
     final mcps = valueOf(_mcpOption) ?? const <String>[];
@@ -209,6 +219,7 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
         packageName: name,
         target: target!,
         parent: parent,
+        cwd: cwd,
         description: description,
         skillJsonList: skills,
         agentJsonList: agents,
@@ -221,6 +232,7 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
       target: target,
       parent: parent,
       explicitParent: parent != null,
+      cwd: cwd,
       committedSkillNames: skills,
       committedAgentNames: agents,
       committedMcpServerNames: mcps,
@@ -238,6 +250,7 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
       seed: seed,
       target: target!,
       parent: parent,
+      cwd: cwd,
       description: description,
     );
   }
@@ -285,24 +298,17 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
   ///
   /// Builds the inert placeholder source for exactly the committed resource
   /// names, emits the target tree and publishes it through the verified
-  /// no-replace boundary. Nothing is written before the publication
-  /// boundary accepts, and an uncertain placement is recovery-required,
-  /// never a success.
+  /// boundary — the no-replace move, or the directory merge under `--cwd`.
+  /// Nothing is written before the publication boundary accepts, and an
+  /// uncertain placement is recovery-required, never a success.
   Future<String> _publishPlaceholders({
     required PluginScaffoldSetupSeed seed,
     required PluginTarget target,
     required String? parent,
+    required bool cwd,
     required String? description,
   }) async {
-    final String destination;
-    try {
-      destination = _setup.resolveNonInteractiveDestination(
-        parent,
-        seed.packageName,
-      );
-    } on PluginScaffoldSetupUsageException catch (error) {
-      throw MambaException(error.message, exitCode: error.exitCode);
-    }
+    final destination = _resolveDestination(parent, cwd, seed.packageName);
     final source = const PluginPlaceholderSourceBuilder().build(
       name: seed.packageName,
       target: target,
@@ -312,11 +318,12 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
       mcpNames: seed.committedMcpServerNames,
     );
     final package = const PluginPackageEmitter().emit(source, target);
-    final result = await _publication.publish(
+    final result = await _publish(
       PluginPublicationRequest.forPackage(
         destination: destination,
         package: package,
       ),
+      merge: cwd,
     );
     if (result.status == PluginPublicationStatus.uncertain) {
       // An uncertain placement is recovery-required, never a success: the
@@ -348,6 +355,7 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
     required String packageName,
     required PluginTarget target,
     required String? parent,
+    required bool cwd,
     required String? description,
     required List<String> skillJsonList,
     required List<String> agentJsonList,
@@ -361,6 +369,7 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
           target: target,
           parent: parent,
           explicitParent: parent != null,
+          cwd: cwd,
         ),
       );
       parsed = PluginSchemaParser(fileSystem: _fileSystem).parse(
@@ -375,6 +384,7 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
           target: target,
           parent: parent,
           explicitParent: parent != null,
+          cwd: cwd,
           committedSkillNames: <String>[
             for (final skill in parsed.skills) skill.name,
           ],
@@ -392,15 +402,7 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
       throw MambaException(error.message, exitCode: error.exitCode);
     }
 
-    final String destination;
-    try {
-      destination = _setup.resolveNonInteractiveDestination(
-        parent,
-        packageName,
-      );
-    } on PluginScaffoldSetupUsageException catch (error) {
-      throw MambaException(error.message, exitCode: error.exitCode);
-    }
+    final destination = _resolveDestination(parent, cwd, packageName);
 
     final source = PluginPackageSource(
       metadata: PluginMetadata(name: packageName, description: description),
@@ -423,7 +425,7 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
       );
     }
 
-    final result = await _publication.publish(
+    final result = await _publish(
       PluginPublicationRequest.forPackage(
         destination: destination,
         package: package,
@@ -441,6 +443,7 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
           }
         },
       ),
+      merge: cwd,
     );
     if (result.status == PluginPublicationStatus.uncertain) {
       throw MambaException(
@@ -459,6 +462,31 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
       buffer.writeln('  ${file.path}');
     }
     return buffer.toString();
+  }
+
+  /// Publishes [request] through the boundary matching the destination
+  /// mode: the verified no-replace move, or the directory merge when `--cwd`
+  /// made an existing directory the plugin root.
+  Future<PluginPublicationResult> _publish(
+    PluginPublicationRequest request, {
+    required bool merge,
+  }) {
+    return merge
+        ? _publication.publishIntoDirectory(request)
+        : _publication.publish(request);
+  }
+
+  /// Resolves the absolute publish destination for a terminal-free run:
+  /// the current working directory under `--cwd`, or `<parent>/<name>`
+  /// otherwise.
+  String _resolveDestination(String? parent, bool cwd, String packageName) {
+    try {
+      return cwd
+          ? _setup.resolveNonInteractivePluginDirectory()
+          : _setup.resolveNonInteractiveDestination(parent, packageName);
+    } on PluginScaffoldSetupUsageException catch (error) {
+      throw MambaException(error.message, exitCode: error.exitCode);
+    }
   }
 
   static String _renderSchemaValidationFailure(PluginPackageReport report) {

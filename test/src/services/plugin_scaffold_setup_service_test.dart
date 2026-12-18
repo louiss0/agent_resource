@@ -19,6 +19,7 @@ void main() {
     PluginTarget? target,
     String? parent,
     bool explicitParent = false,
+    bool cwd = false,
     List<String> skills = const <String>['committed-skill'],
     List<String> agents = const <String>[],
     List<String> mcps = const <String>[],
@@ -28,6 +29,7 @@ void main() {
       target: target,
       parent: parent,
       explicitParent: explicitParent,
+      cwd: cwd,
       committedSkillNames: skills,
       committedAgentNames: agents,
       committedMcpServerNames: mcps,
@@ -178,6 +180,40 @@ void main() {
         (resolution as PluginScaffoldSetupAccepted).setup.parent,
         '/workspace/repo/authoring/nested/incoming',
       );
+    });
+
+    test('resolves --cwd into plugin-directory mode at the current directory', () {
+      fileSystem.file('/workspace/keep.txt').writeAsStringSync('keep');
+
+      final resolution = service.resolve(
+        seed(cwd: true),
+        answers(parent: ' /elsewhere '),
+      );
+
+      final accepted = resolution as PluginScaffoldSetupAccepted;
+      expect(accepted.setup.pluginDirectory, '/workspace');
+      expect(accepted.setup.parent, isNull);
+      expect(accepted.setup.destination, '/workspace');
+    });
+
+    test('rejects --cwd when the current directory is not a directory', () {
+      fileSystem.directory('/workspace').deleteSync(recursive: true);
+
+      final resolution = service.resolve(seed(cwd: true), answers());
+
+      final rejected = resolution as PluginScaffoldSetupRejected;
+      final issue = rejected.issues.singleWhere(
+        (candidate) => candidate.label == setupPluginDirectoryLabel,
+      );
+      expect(issue.code, 'invalid-cwd');
+    });
+
+    test('does not refuse a non-empty current directory during setup', () {
+      fileSystem.file('/workspace/keep.txt').writeAsStringSync('keep');
+
+      final resolution = service.resolve(seed(cwd: true), answers());
+
+      expect(resolution, isA<PluginScaffoldSetupAccepted>());
     });
 
     test('rejects missing target with a target-labelled issue', () {
@@ -379,6 +415,66 @@ void main() {
       fileSystem.directory('/workspace/demo-plugin').createSync();
 
       expect(() => service.preflightSeed(seed()), returnsNormally);
+    });
+
+    test('rejects --cwd combined with an explicit --parent as a usage error', () {
+      expect(
+        () => service.preflightSeed(
+          seed(parent: '/workspace', explicitParent: true, cwd: true),
+        ),
+        throwsA(
+          isA<PluginScaffoldSetupUsageException>().having(
+            (error) => error.code,
+            'code',
+            'conflicting-destination-options',
+          ),
+        ),
+      );
+    });
+
+    test('rejects --cwd when the current directory is not a directory', () {
+      fileSystem.directory('/workspace').deleteSync(recursive: true);
+
+      expect(
+        () => service.preflightSeed(seed(cwd: true)),
+        throwsA(
+          isA<PluginScaffoldSetupUsageException>().having(
+            (error) => error.code,
+            'code',
+            'invalid-cwd',
+          ),
+        ),
+      );
+    });
+
+    test('accepts a non-empty current directory under --cwd', () {
+      fileSystem.file('/workspace/keep.txt').writeAsStringSync('keep');
+
+      expect(
+        () => service.preflightSeed(seed(cwd: true)),
+        returnsNormally,
+      );
+    });
+  });
+
+  group('resolveNonInteractivePluginDirectory', () {
+    test('returns the normalized absolute current directory', () {
+      expect(service.resolveNonInteractivePluginDirectory(), '/workspace');
+    });
+
+    test('rejects when the current directory is not a directory', () {
+      fileSystem.directory('/workspace').deleteSync(recursive: true);
+
+      expect(
+        () => service.resolveNonInteractivePluginDirectory(),
+        throwsA(
+          isA<PluginScaffoldSetupUsageException>().having(
+            (error) => error.code,
+            'code',
+            'invalid-cwd',
+          ),
+        ),
+      );
     });
   });
 }

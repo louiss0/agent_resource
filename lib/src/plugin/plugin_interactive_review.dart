@@ -33,6 +33,7 @@ final class PluginInteractiveReview {
     required this.validationSummary,
     this.warnings = const <String>[],
     this.supportingFileCounts = const <String, int>{},
+    this.mergesIntoExistingDirectory = false,
   });
 
   /// The user-facing target spelling (`generic`, `claude`, `antigravity`).
@@ -68,6 +69,14 @@ final class PluginInteractiveReview {
 
   /// Supporting-file counts by category (`scripts`, `references`, `assets`).
   final Map<String, int> supportingFileCounts;
+
+  /// Whether publication merges the package into an existing non-empty
+  /// directory rather than creating a dedicated `<parent>/<name>/` folder.
+  ///
+  /// This is a boolean outcome only: the review never lists directory
+  /// contents, so unrelated entries and file bytes cannot leak into the
+  /// fixed review.
+  final bool mergesIntoExistingDirectory;
 
   /// The fixed values handed to `FormReview.fixed`.
   ///

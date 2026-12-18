@@ -14,7 +14,8 @@ import '../plugin/plugin_file_observation.dart';
 
 /// The outcome of one publication attempt.
 enum PluginPublicationStatus {
-  /// The verified no-replace move placed the exact reviewed tree.
+  /// The reviewed tree was verifiably placed — by the no-replace move or by
+  /// a verified merge into an existing plugin directory.
   published,
 
   /// The placement cannot be confirmed; reviewed recovery is required and
@@ -64,7 +65,7 @@ final class PluginPublicationResult {
 /// Everything one publication attempt needs: the exact destination, the
 /// planned package bytes and the reviewed file observations they must
 /// reproduce, plus an optional hook that revalidates the staged tree before
-/// the move.
+/// placement.
 final class PluginPublicationRequest {
   const PluginPublicationRequest({
     required this.destination,
@@ -108,7 +109,7 @@ final class PluginPublicationRequest {
   final List<PluginScaffoldFileObservation> expected;
 
   /// An optional hook run against the populated staging directory after its
-  /// bytes are verified and before the destination is re-checked and moved.
+  /// bytes are verified and before the destination is re-checked and placed.
   /// It may throw to refuse publication; the staging tree is then removed.
   final Future<void> Function(String stagedRoot)? validateStaged;
 }
@@ -123,16 +124,17 @@ String pluginPublicationUncertainMessage(PluginPublicationResult result) {
       '${result.stagedPath != null ? ' Staging evidence remains at ${result.stagedPath}.' : ''}';
 }
 
-/// Publishes one reviewed plugin package through a verified no-replace
-/// directory move.
+/// Publishes one reviewed plugin package through a verified boundary.
 ///
-/// The service never replaces an existing destination, never falls back to
-/// a cross-filesystem copy, and never claims success for an unverified
-/// placement. It stages the complete package in a private sibling directory,
-/// verifies every staged byte against the reviewed observations, re-checks
-/// occupancy, performs the atomic no-replace move, and verifies the placed
-/// tree. Pre-placement failures clean the staging tree and are reported as
-/// [MambaException]s; post-attempt uncertainty is reported as
+/// [publish] uses a verified no-replace directory move and never replaces an
+/// existing destination; [publishIntoDirectory] merges the package into an
+/// existing plugin directory instead. Neither falls back to a
+/// cross-filesystem copy, and neither claims success for an unverified
+/// placement. Both stage the complete package in a private sibling directory,
+/// verify every staged byte against the reviewed observations, re-check the
+/// destination, place the tree, and verify the result. Pre-placement
+/// failures clean the staging tree and are reported as [MambaException]s;
+/// post-attempt uncertainty is reported as
 /// [PluginPublicationStatus.uncertain] and always preserves the destination
 /// for reviewed recovery.
 interface class PluginPublicationService {
@@ -168,12 +170,38 @@ interface class PluginPublicationService {
   /// post-attempt states.
   Future<PluginPublicationResult> publish(
     PluginPublicationRequest request,
+  ) => _execute(request, 'publish', _publish);
+
+  /// Merges [request]'s package into an existing plugin directory or
+  /// refuses.
+  ///
+  /// Unlike [publish], the destination is an existing directory that is
+  /// itself the plugin root: package files are written into it, same-path
+  /// files are overwritten, unrelated entries are preserved, and nothing is
+  /// deleted. Conflicts that cannot merge — a file or link occupying a
+  /// needed directory, or a directory or link occupying a needed file —
+  /// refuse before anything is written. A failure during the merge is
+  /// reported honestly: files already merged stay in place and the message
+  /// names them.
+  Future<PluginPublicationResult> publishIntoDirectory(
+    PluginPublicationRequest request,
+  ) => _execute(request, 'merge', _publishMerge);
+
+  Future<PluginPublicationResult> _execute(
+    PluginPublicationRequest request,
+    String operation,
+    Future<PluginPublicationResult> Function(
+      PluginPublicationRequest request,
+      Map<String, Object?> attrs,
+      Stopwatch started,
+    )
+    body,
   ) async {
     final started = Stopwatch()..start();
     final plugin = _io.fs.path.basename(request.destination);
     final attrs = <String, Object?>{
       'plugin': plugin,
-      'operation': 'publish',
+      'operation': operation,
       'publication_unit': 'plugin_package',
       'file_count': request.package.files.length,
       'bytes': request.package.files.fold<int>(
@@ -186,7 +214,7 @@ interface class PluginPublicationService {
       attrs: {'event': 'plugin.publication.started', ...attrs},
     );
     try {
-      final result = await _publish(request, attrs, started);
+      final result = await body(request, attrs, started);
       if (result.status == PluginPublicationStatus.published) {
         _log.success(
           'plugin publication completed',
@@ -239,6 +267,78 @@ interface class PluginPublicationService {
     _requireDestinationAbsent(request.destination);
     _requireNoCaseVariant(request.destination);
 
+    final staged = await _stageVerified(request, expected, attrs, started);
+    // Narrow the race window; the no-replace primitive remains the
+    // authoritative guarantee.
+    try {
+      _requireDestinationAbsent(request.destination);
+    } on Object catch (error) {
+      throw _unpublished(error, staged);
+    }
+
+    try {
+      _move.move(staged, request.destination);
+    } on Object catch (moveFailure) {
+      return _moveFailure(request.destination, staged, expected, moveFailure);
+    }
+    return _placement(request.destination, staged, expected);
+  }
+
+  /// The merge counterpart of [_publish]: the destination is an existing
+  /// plugin directory the package tree is written into.
+  Future<PluginPublicationResult> _publishMerge(
+    PluginPublicationRequest request,
+    Map<String, Object?> attrs,
+    Stopwatch started,
+  ) async {
+    _requireSafeDestination(request.destination);
+    _requireExistingDirectory(request.destination);
+    final expected = _expectedMap(request.expected);
+    _requireSafePackage(request.package, expected);
+    _requireMergeConflictsAbsent(request);
+
+    final staged = await _stageVerified(request, expected, attrs, started);
+    // Narrow the race window; the merge preflight remains the authoritative
+    // conflict check for paths that do not change mid-write.
+    try {
+      _requireExistingDirectory(request.destination);
+    } on Object catch (error) {
+      throw _unpublished(error, staged);
+    }
+
+    try {
+      _mergePackage(request);
+      _requireMergedFiles(request.destination, expected);
+    } on Object catch (error) {
+      throw _unpublished(
+        error,
+        staged,
+        nonMambaPrefix: 'The plugin directory merge failed',
+      );
+    }
+
+    final note = _cleanupNote(staged);
+    if (note.isNotEmpty) {
+      _log.warning(
+        'plugin staging cleanup failed after merge',
+        attrs: {
+          'event': 'plugin.publication.merge_cleanup_failed',
+          ...attrs,
+        },
+      );
+    }
+    return PluginPublicationResult.published();
+  }
+
+  /// Populates the private staging sibling, verifies its bytes against the
+  /// reviewed observations, runs the staged-validation hook and returns the
+  /// staging path. Failures clean the staging tree and refuse publication.
+  Future<String> _stageVerified(
+    PluginPublicationRequest request,
+    Map<String, PluginScaffoldFileObservation> expected,
+    Map<String, Object?> attrs,
+    Stopwatch started,
+  ) async {
     final staged = _stagingPath(request.destination);
     _documents.requireAbsent(staged);
     _log.trace(
@@ -276,19 +376,10 @@ interface class PluginPublicationService {
           'duration_ms': started.elapsedMilliseconds,
         },
       );
-      // Narrow the race window; the no-replace primitive remains the
-      // authoritative guarantee.
-      _requireDestinationAbsent(request.destination);
+      return staged;
     } on Object catch (error) {
       throw _unpublished(error, staged);
     }
-
-    try {
-      _move.move(staged, request.destination);
-    } on Object catch (moveFailure) {
-      return _moveFailure(request.destination, staged, expected, moveFailure);
-    }
-    return _placement(request.destination, staged, expected);
   }
 
   // -------------------------------------------------------------------------
@@ -429,6 +520,153 @@ interface class PluginPublicationService {
         'The publication destination is occupied: $destination',
         exitCode: 4,
       );
+    }
+  }
+
+  /// Requires the merge destination to be a real directory — never a file,
+  /// link, or missing path — so package bytes cannot be written through a
+  /// link or into a non-directory.
+  void _requireExistingDirectory(String destination) {
+    if (_io.type(destination, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      throw MambaException(
+        'The plugin directory "$destination" does not exist or is not a '
+        'directory.',
+        exitCode: 4,
+      );
+    }
+  }
+
+  /// Refuses the merge before staging when any package path is blocked by
+  /// an existing non-directory ancestor or by a directory or link at the
+  /// file's own path. Files and absent paths merge cleanly.
+  void _requireMergeConflictsAbsent(PluginPublicationRequest request) {
+    final destination = request.destination;
+    final checkedDirectories = <String>{};
+    for (final file in request.package.files) {
+      final segments = file.path.split('/');
+      var current = destination;
+      for (var index = 0; index < segments.length - 1; index++) {
+        current = _io.fs.path.join(current, segments[index]);
+        if (!checkedDirectories.add(current)) continue;
+        final type = _io.type(current, followLinks: false);
+        if (type == FileSystemEntityType.notFound ||
+            type == FileSystemEntityType.directory) {
+          continue;
+        }
+        throw _mergeConflict(current, type);
+      }
+      final target = _io.fs.path.joinAll(<String>[
+        destination,
+        ...segments,
+      ]);
+      final type = _io.type(target, followLinks: false);
+      if (type == FileSystemEntityType.notFound ||
+          type == FileSystemEntityType.file) {
+        continue;
+      }
+      throw _mergeConflict(target, type);
+    }
+  }
+
+  MambaException _mergeConflict(String path, FileSystemEntityType type) =>
+      MambaException(
+        'The plugin directory merge conflicts at "$path": a '
+        '${_entityTypeLabel(type)} occupies the package path.',
+        exitCode: 4,
+      );
+
+  static String _entityTypeLabel(FileSystemEntityType type) =>
+      switch (type) {
+        FileSystemEntityType.file => 'file',
+        FileSystemEntityType.directory => 'directory',
+        FileSystemEntityType.link => 'link',
+        _ => 'entry',
+      };
+
+  /// Writes every planned package file into [request.destination],
+  /// creating only the directories the package needs. Same-path files are
+  /// overwritten; unrelated entries are never touched. On failure the
+  /// directories this merge created are removed while still empty and the
+  /// error reports exactly which files were already merged.
+  void _mergePackage(PluginPublicationRequest request) {
+    final destination = request.destination;
+    final createdDirectories = <String>[];
+    final createdSet = <String>{};
+    final written = <String>[];
+    String attempted = '';
+    try {
+      for (final file in request.package.files) {
+        attempted = file.path;
+        final segments = file.path.split('/');
+        var current = destination;
+        for (var index = 0; index < segments.length - 1; index++) {
+          current = _io.fs.path.join(current, segments[index]);
+          if (createdSet.contains(current)) continue;
+          final type = _io.type(current, followLinks: false);
+          if (type == FileSystemEntityType.notFound) {
+            _io.createDirectory(current);
+            createdSet.add(current);
+            createdDirectories.add(current);
+          } else if (type != FileSystemEntityType.directory) {
+            throw _mergeConflict(current, type);
+          }
+        }
+        _io.write(
+          _io.fs.path.joinAll(<String>[destination, ...segments]),
+          file.bytes,
+        );
+        written.add(file.path);
+      }
+    } on Object catch (error) {
+      _removeCreatedMergeDirectories(createdDirectories);
+      final merged = written.isEmpty
+          ? 'none'
+          : written.take(5).join(', ') +
+                (written.length > 5 ? ', …' : '');
+      throw MambaException(
+        'The plugin directory merge partially completed: ${written.length} '
+        'of ${request.package.files.length} package files were merged into '
+        '$destination ($merged) before "$attempted" failed: $error. Files '
+        'already merged were left in place for review.',
+        exitCode: 1,
+      );
+    }
+  }
+
+  /// Removes merge-created directories deepest-first while they remain
+  /// empty. Pre-existing directories and directories holding merged or
+  /// unrelated files are never removed.
+  void _removeCreatedMergeDirectories(List<String> createdDirectories) {
+    for (final directory in createdDirectories.reversed) {
+      try {
+        _io.deleteEmptyDirectory(directory);
+      } on Object {
+        // Non-empty or already removed: leave it for review.
+      }
+    }
+  }
+
+  /// Verifies every merged file at [destination] reproduces the reviewed
+  /// bytes. Extra entries in the directory are expected and ignored.
+  void _requireMergedFiles(
+    String destination,
+    Map<String, PluginScaffoldFileObservation> expected,
+  ) {
+    for (final entry in expected.entries) {
+      final target = _io.fs.path.joinAll(<String>[
+        destination,
+        ...entry.key.split('/'),
+      ]);
+      final bytes = _io.read(target, entry.value.byteLength);
+      if (bytes.length != entry.value.byteLength ||
+          sha256.convert(bytes).toString() != entry.value.sha256) {
+        throw MambaException(
+          'The merged plugin files do not match the reviewed bytes; the '
+          'destination was left in place for review.',
+          exitCode: 1,
+        );
+      }
     }
   }
 
@@ -605,17 +843,19 @@ interface class PluginPublicationService {
     }
   }
 
-  /// Removes the staging tree after a pre-placement failure and returns the
-  /// exception to throw, appending a cleanup note when removal fails.
-  MambaException _unpublished(Object error, String staged) {
+  /// Removes the staging tree after a pre-placement or merge failure and
+  /// returns the exception to throw, appending a cleanup note when removal
+  /// fails. [nonMambaPrefix] names the failure kind for non-usage errors.
+  MambaException _unpublished(
+    Object error,
+    String staged, {
+    String nonMambaPrefix = 'Publication failed before placement',
+  }) {
     final note = _cleanupNote(staged);
     if (error is MambaException) {
       return MambaException('${error.message}$note', exitCode: error.exitCode);
     }
-    return MambaException(
-      'Publication failed before placement: $error.$note',
-      exitCode: 1,
-    );
+    return MambaException('$nonMambaPrefix: $error.$note', exitCode: 1);
   }
 
   MambaException _moveFailureError(String destination, Object error) {

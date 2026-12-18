@@ -66,6 +66,29 @@ final class PluginScaffoldSetupService {
   String destinationPreview(String parent, String packageName) =>
       _destination(parent.trim(), packageName.trim());
 
+  /// Resolves the absolute plugin root directory of a `--cwd` run: the
+  /// current working directory itself. The package tree merges into it
+  /// rather than into a `<name>/` child. A missing or non-directory current
+  /// directory is a usage error; existing contents are not an error because
+  /// merge publication preserves unrelated entries.
+  String resolveNonInteractivePluginDirectory() {
+    return _requireCurrentPluginDirectory();
+  }
+
+  /// Requires the current working directory to be a real directory and
+  /// returns its normalized absolute path. Throws
+  /// [PluginScaffoldSetupUsageException] otherwise.
+  String _requireCurrentPluginDirectory() {
+    if (!_isDirectory(defaultParent)) {
+      throw PluginScaffoldSetupUsageException(
+        'The current working directory "$defaultParent" does not exist or '
+        'is not a directory.',
+        code: 'invalid-cwd',
+      );
+    }
+    return defaultParent;
+  }
+
   /// Resolves the absolute package destination of a `--no-interactive` run.
   ///
   /// A null or absent [parent] falls back to the current-directory default;
@@ -134,6 +157,16 @@ final class PluginScaffoldSetupService {
       pathDerived: false,
     );
 
+    if (seed.explicitParent && seed.cwd) {
+      throw const PluginScaffoldSetupUsageException(
+        '`--cwd` and `--parent` cannot be used together.',
+        code: 'conflicting-destination-options',
+      );
+    }
+    if (seed.cwd) {
+      _requireCurrentPluginDirectory();
+    }
+
     final explicitParent = seed.parent;
     if (seed.explicitParent && explicitParent != null) {
       final trimmed = explicitParent.trim();
@@ -191,33 +224,54 @@ final class PluginScaffoldSetupService {
       }
     }
 
-    final rawParent = seed.parent ?? answers.parent;
-    final trimmedParent = rawParent.trim();
-    final parent = _absolute(
-      trimmedParent.isEmpty ? defaultParent : trimmedParent,
-    );
-    var parentValid = true;
-    if (!_isDirectory(parent)) {
-      parentValid = false;
-      issues.add(
-        PluginSetupValidationIssue(
-          label: setupParentLabel,
-          code: 'invalid-parent',
-          message:
-              'The parent directory "$parent" does not exist or is not '
-              'a directory.',
-        ),
+    final String? pluginDirectory;
+    final String? parent;
+    final String destination;
+    if (seed.cwd) {
+      if (!_isDirectory(defaultParent)) {
+        issues.add(
+          PluginSetupValidationIssue(
+            label: setupPluginDirectoryLabel,
+            code: 'invalid-cwd',
+            message:
+                'The current working directory "$defaultParent" does not '
+                'exist or is not a directory.',
+          ),
+        );
+      }
+      pluginDirectory = defaultParent;
+      parent = null;
+      destination = defaultParent;
+    } else {
+      final rawParent = seed.parent ?? answers.parent;
+      final trimmedParent = rawParent.trim();
+      parent = _absolute(
+        trimmedParent.isEmpty ? defaultParent : trimmedParent,
       );
-    }
-    final destination = _destination(parent, seed.packageName.trim());
-    if (parentValid && _exists(destination)) {
-      issues.add(
-        PluginSetupValidationIssue(
-          label: setupParentLabel,
-          code: 'occupied-destination',
-          message: 'The destination "$destination" already exists.',
-        ),
-      );
+      var parentValid = true;
+      if (!_isDirectory(parent)) {
+        parentValid = false;
+        issues.add(
+          PluginSetupValidationIssue(
+            label: setupParentLabel,
+            code: 'invalid-parent',
+            message:
+                'The parent directory "$parent" does not exist or is not '
+                'a directory.',
+          ),
+        );
+      }
+      destination = _destination(parent, seed.packageName.trim());
+      if (parentValid && _exists(destination)) {
+        issues.add(
+          PluginSetupValidationIssue(
+            label: setupParentLabel,
+            code: 'occupied-destination',
+            message: 'The destination "$destination" already exists.',
+          ),
+        );
+      }
+      pluginDirectory = null;
     }
 
     final skillParse = parseNewlineList(
@@ -316,6 +370,7 @@ final class PluginScaffoldSetupService {
         packageName: seed.packageName.trim(),
         target: target!,
         parent: parent,
+        pluginDirectory: pluginDirectory,
         destination: destination,
         skillNames: skillNames,
         agentNames: agentNames,

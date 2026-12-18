@@ -116,6 +116,7 @@ final class PluginScaffoldSetupForm {
   List<Component> _packageChildren() {
     final fixedTarget = seed.target;
     final fixedParent = seed.parent;
+    final useCurrentDirectory = seed.cwd;
     return <Component>[
       const FormNote(
         'Author fresh Skills, Agents, and MCP server entries into one package.',
@@ -134,27 +135,32 @@ final class PluginScaffoldSetupForm {
             ChoiceOption(value: PluginTarget.antigravity, label: 'Antigravity'),
           ],
         ),
-      if (fixedParent != null)
-        FormNote('Parent directory: ${fixedParent.trim()}')
-      else
-        TextInput(label: setupParentLabel, initialValue: service.defaultParent),
-      if (fixedParent != null)
-        FormNote(
-          'Destination: '
-          '${service.destinationPreview(fixedParent, seed.packageName)}',
-        )
-      else
-        _FormAnswerBuilder(
-          builder: (context, values) {
-            final rawParent = values[setupParentLabel];
-            final parent = rawParent is String && rawParent.trim().isNotEmpty
-                ? rawParent
-                : service.defaultParent;
-            return FormNote(
-              'Destination: ${service.destinationPreview(parent, seed.packageName)}',
-            );
-          },
-        ),
+      if (useCurrentDirectory) ...<Component>[
+        FormNote('Plugin directory: ${service.defaultParent}'),
+        FormNote('Destination: ${service.defaultParent}'),
+      ] else ...<Component>[
+        if (fixedParent != null)
+          FormNote('Parent directory: ${fixedParent.trim()}')
+        else
+          TextInput(label: setupParentLabel, initialValue: service.defaultParent),
+        if (fixedParent != null)
+          FormNote(
+            'Destination: '
+            '${service.destinationPreview(fixedParent, seed.packageName)}',
+          )
+        else
+          _FormAnswerBuilder(
+            builder: (context, values) {
+              final rawParent = values[setupParentLabel];
+              final parent = rawParent is String && rawParent.trim().isNotEmpty
+                  ? rawParent
+                  : service.defaultParent;
+              return FormNote(
+                'Destination: ${service.destinationPreview(parent, seed.packageName)}',
+              );
+            },
+          ),
+      ],
     ];
   }
 
