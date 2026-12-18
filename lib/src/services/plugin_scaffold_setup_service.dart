@@ -66,6 +66,32 @@ final class PluginScaffoldSetupService {
   String destinationPreview(String parent, String packageName) =>
       _destination(parent.trim(), packageName.trim());
 
+  /// Resolves the absolute package destination of a `--no-interactive` run.
+  ///
+  /// A null or absent [parent] falls back to the current-directory default;
+  /// there is no repository-root search without a form answer. A missing or
+  /// non-directory parent and an occupied destination are usage errors,
+  /// never writes. The publication boundary re-checks occupancy before the
+  /// no-replace move because the filesystem can change after this check.
+  String resolveNonInteractiveDestination(String? parent, String packageName) {
+    final trimmed = (parent ?? '').trim();
+    final base = trimmed.isEmpty ? defaultParent : _absolute(trimmed);
+    if (!_isDirectory(base)) {
+      throw PluginScaffoldSetupUsageException(
+        'The parent directory "$base" does not exist or is not a directory.',
+        code: 'invalid-parent',
+      );
+    }
+    final destination = _destination(base, packageName.trim());
+    if (_exists(destination)) {
+      throw PluginScaffoldSetupUsageException(
+        'The destination "$destination" already exists.',
+        code: 'occupied-destination',
+      );
+    }
+    return destination;
+  }
+
   /// Validates fixed command-line commitments before a form is constructed.
   ///
   /// This method intentionally does not require at least one resource: in an
