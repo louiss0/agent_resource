@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:agent_resource/agent_resource.dart';
 import 'package:agent_resource/plugin_scaffold.dart';
 import 'package:agent_resource/src/lifecycle/management_documents.dart';
+import 'package:agent_resource/src/plugin/interaction/plugin_interactive_scaffold_workflow.dart';
+import 'package:agent_resource/src/plugin/plugin_creation_setup.dart';
 import 'package:agent_resource/src/services/plugin_publication_service.dart';
 import 'package:agent_resource/src/services/plugin_scaffold_setup_service.dart';
 import 'package:file/memory.dart';
@@ -18,7 +20,10 @@ void main() {
   late List<PluginScaffoldInteractiveInvocation> laneInvocations;
   late MambaExecutor<MambaExecutionResult> executor;
 
-  PluginScaffoldCommand buildCommand({bool withLane = true}) {
+  PluginScaffoldCommand buildCommand({
+    bool withLane = true,
+    PluginInteractiveScaffoldWorkflow? interactiveWorkflow,
+  }) {
     return PluginScaffoldCommand(
       setup: PluginScaffoldSetupService(fileSystem: fs),
       publication: PluginPublicationService(
@@ -33,6 +38,7 @@ void main() {
               return 'interactive-lane-output';
             }
           : null,
+      interactiveWorkflow: interactiveWorkflow,
     );
   }
 
@@ -607,20 +613,35 @@ void main() {
       expect(invocation.seed.committedMcpServerNames, ['omega']);
     });
 
-    test('refuses cleanly when no forms lane is composed', () async {
+    test(
+      'uses the composed interactive workflow when no lane override exists',
+      () async {
+      final workflow = _RecordingInteractiveWorkflow(fileSystem: fs);
       executor = createExecutor(
         fileSystem: fs,
-        pluginScaffold: buildCommand(withLane: false),
+        pluginScaffold: buildCommand(
+          withLane: false,
+          interactiveWorkflow: workflow,
+        ),
       ).fake();
       final result = await executor.execute([
         'plugin',
         'scaffold',
         'demo',
+        'A demo package.',
         '--target',
         'generic',
+        '--editor',
+        'code --wait',
       ]);
-      expectFailure(result, exitCode: 4, message: 'not yet implemented');
-    });
+      final success = expectSuccess(result);
+      expect(success.output, contains('composed-workflow-output'));
+      expect(workflow.invocations, hasLength(1));
+      expect(workflow.invocations.single.seed.packageName, 'demo');
+      expect(workflow.invocations.single.description, 'A demo package.');
+      expect(workflow.invocations.single.editor, 'code --wait');
+      },
+    );
 
     test('interactive invocation writes nothing before the lane', () async {
       final before = snapshot();
@@ -634,4 +655,39 @@ void main() {
       expect(snapshot(), equals(before));
     });
   });
+}
+
+final class _RecordingInteractiveWorkflow
+    extends PluginInteractiveScaffoldWorkflow {
+  _RecordingInteractiveWorkflow({required super.fileSystem});
+
+  final List<_WorkflowInvocation> invocations = <_WorkflowInvocation>[];
+
+  @override
+  Future<String> run({
+    required PluginScaffoldSetupSeed seed,
+    String? description,
+    String? editor,
+  }) async {
+    invocations.add(
+      _WorkflowInvocation(
+        seed: seed,
+        description: description,
+        editor: editor,
+      ),
+    );
+    return 'composed-workflow-output';
+  }
+}
+
+final class _WorkflowInvocation {
+  const _WorkflowInvocation({
+    required this.seed,
+    required this.description,
+    required this.editor,
+  });
+
+  final PluginScaffoldSetupSeed seed;
+  final String? description;
+  final String? editor;
 }

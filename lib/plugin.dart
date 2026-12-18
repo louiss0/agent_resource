@@ -20,6 +20,7 @@ final class PluginCommand extends GroupCommand {
          <Command>[
            scaffold ??
                PluginScaffoldCommand(
+                 fileSystem: fileSystem,
                  setup: PluginScaffoldSetupService(fileSystem: fileSystem),
                  publication: PluginPublicationService(fileSystem: fileSystem),
                  recordVerbosity: recordVerbosity,
