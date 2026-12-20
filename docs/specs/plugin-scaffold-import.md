@@ -17,9 +17,18 @@
 `plugin scaffold` remains a creation-focused workflow. Import flags extend
 it: imported resources and freshly authored resources land in the **same
 canonical resource-component model** — a set of kind-qualified resource
-units. Provenance is evidence shown in review and reporting; it never
-appears in the package layout. There is no source-preserving grouping and
-no target-native divergence: one canonical model, emitted per target.
+units. There is no source-preserving grouping and no target-native
+divergence: one canonical model, emitted per target.
+
+Import is a **pure copy**. Provenance is evidence shown in review and
+reporting during the run; nothing about the source survives publication —
+no manifest metadata, no sidecar, no update lineage. A published plugin is
+indistinguishable from hand-authored content, and any future
+refresh-from-upstream surface is a separate feature that would re-acquire
+from scratch. This was decided explicitly after establishing that no
+target manifest can carry per-resource provenance: the portable metadata
+core is a closed key set, harness-owned envelopes are fixed schemas, and
+the scaffold contract prohibits vendor extensions.
 
 One invocation still creates exactly one target package.
 
@@ -59,18 +68,29 @@ solving a real problem.
 
 **Remote:**
 
-- Recognized hosts are exactly `github.com`, `gitlab.com`, and
-  `bitbucket.org`. Enterprise or custom hosts are refused, never probed or
-  provider-inferred.
-- Repository root URL (`…/owner/repo`) — a container locator:
-  inventory-then-select.
+Acquisition is host-independent: any git-reachable URL is a valid remote
+locator, because the git protocol carries no provider inference. What
+varies by host is only how much exactness the URL can express.
+
+- Any repository root or clone URL (`…/owner/repo`, `….git`, ssh forms) —
+  a container locator: inventory-then-select. Valid on any host.
 - Provider-native tree URL (`…/tree/<ref>/<path>`) — an exact skill
-  directory.
+  directory. Recognized by shape on the three documented SaaS hosts
+  (`github.com`, `gitlab.com`, `bitbucket.org`), whose grammars are
+  verified in
+  [../research/provider-repository-urls.md](../research/provider-repository-urls.md).
 - Provider-native blob URL (`…/blob/<ref>/<path>`) — an exact agent file
-  or MCP document.
+  or MCP document, same host scope.
 - Blob URL plus `#server-key` — an exact MCP server entry. The fragment is
   an application-owned addressing convention, not part of what the browser
   or provider resolves. Keys needing it are percent-escaped.
+- Any git URL plus a **locator fragment** — exactness where no native
+  grammar exists. The fragment is application-owned and host-independent:
+  `#<ref>:<path>` addresses exact content at ref and path (git refs cannot
+  contain colons, so the separator is unambiguous); `#<ref>:<path>@<key>`
+  addresses one MCP server entry within the document at ref and path.
+  Characters needing it are percent-escaped; the exact escaping rules are
+  implementation-owned but must be total and reversible.
 
 Branch names containing slashes make tree/blob URLs ambiguous
 (`…/tree/feature/foo/skills/reviewer`). No provider documents a public
@@ -119,6 +139,18 @@ before the operator invests in fresh content:
 Inventory never selects. Selection is explicit, with identities that are
 source- and kind-qualified — a skill's source-relative path, an agent's
 file path, an MCP document and entry key — never ambiguous display names.
+
+Container inventory recognizes **harness-native layouts only**: a resource
+is discoverable where it sits in a position a supported harness or plugin
+layout natively recognizes — the discovery roots and file layouts of the
+agent harness profiles, native skill positions, and MCP configuration
+documents in their native locations. Arbitrary repositories never opted
+into any doctrine, so discovery is deliberately the precision-oriented
+convenience surface: no recursive interpretation of examples, fixtures, or
+vendored content. Resources outside native positions remain fully
+reachable through exact locators — tree/blob URLs and locator fragments —
+which bypass discovery entirely. Inventory is the convenience surface;
+exactness is the exhaustive surface.
 
 ## 5. Collision doctrine
 
@@ -208,32 +240,23 @@ attachments are out of scope; repository content is the import surface.
 
 ## 9. Non-goals
 
-- Provider-inference from arbitrary hosts, host probing, enterprise or
-  self-managed provider deployments.
+- Provider-inference from any host, host probing, and provider API clients.
+  Enterprise or self-managed git hosts are ordinary remote locators under
+  the host-independent grammar of §2; what never happens is guessing
+  provider behavior from a hostname.
 - Release artifacts, attachments, or packages outside repository content.
 - Importing credential values.
 - Renaming or aliasing imported identities, including destination-only
   aliasing.
 - Merge or overwrite collision resolution in any mode.
 - Multi-target emission in one invocation.
+- Provenance persistence in the published package and
+  refresh-from-upstream lineage. Import is a pure copy (§1).
 
 ## 10. Open questions
 
-Product decisions not yet made:
-
-- **Provenance persistence**: whether the published package carries any
-  durable record of where an imported resource came from — nothing at all,
-  manifest metadata, or a provenance sidecar. Provenance during the run is
-  evidence; whether any of it survives publication is undecided.
-- **Update lineage**: whether an import is a one-time copy with no ongoing
-  source relationship, or retains enough evidence to support a future
-  refresh-from-upstream surface.
-- **Repository-discovery semantics**: what counts as discoverable when
-  inventorying an arbitrary repository container — pack-style discovery
-  doctrine, harness-native roots only, or recursive scan with budgets —
-  and whether the answer differs per resource kind.
-
-Implementation-shaping facts not yet established:
+All product decisions are resolved. Implementation-shaping facts not yet
+established:
 
 - The exact diagnostic and approval-evidence shape for non-interactive
   import failures.

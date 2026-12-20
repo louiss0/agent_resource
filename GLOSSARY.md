@@ -319,16 +319,22 @@ built-in default.
 One occurrence of `--import-skill`, `--import-agent`, or `--import-mcp` naming where one resource or resource container comes from: a local path or a remote repository URL. An import source is a locator, never a selection by itself.
 
 **Canonical remote locator**:
-The provider-native URL as the single source of truth for repository, ref, and path within the repository. No parallel ref or subpath fields exist, so nothing can contradict the URL. Recognized hosts are exactly `github.com`, `gitlab.com`, and `bitbucket.org`; enterprise or custom hosts are refused rather than probed or inferred.
+The remote URL as the single source of truth for repository, ref, and path within the repository. No parallel ref or subpath fields exist, so nothing can contradict the URL. Any git-reachable host is a valid container locator because the git protocol carries no provider inference; provider-native tree and blob grammars are recognized on the documented SaaS hosts, and exactness everywhere else uses the locator fragment convention.
 
 **Exact import locator**:
-A locator identifying exactly one resource: a local path ending at the skill folder, a local path ending at the agent file including its extension, a remote tree or blob URL, or a blob URL carrying an MCP server key fragment. Exactness is what makes a decision-free import possible.
+A locator identifying exactly one resource: a local path ending at the skill folder, a local path ending at the agent file including its extension, a remote tree or blob URL, or any remote URL carrying a locator fragment. Exactness is what makes a decision-free import possible.
+
+**Locator fragment**:
+The application-owned, host-independent `#`-suffix convention on a remote URL. `#<ref>:<path>` addresses exact content at one ref and path, and `#<ref>:<path>@<key>` addresses one MCP server entry inside the addressed document. It is never part of what a browser, provider, or git remote resolves.
 
 **Container locator**:
 A locator identifying a source that must be inventoried before selection: a remote repository root URL, or a local MCP configuration file. Inventory never selects; selection is explicit and interactive, and a non-interactive run that reaches one fails with diagnostics naming the required decision.
 
 **MCP server key fragment**:
-The `#server-key` suffix convention on a blob URL, identifying exactly one server entry inside the addressed configuration file. It is an application-owned addressing convention, not part of what the browser or provider resolves.
+The server-key carrying form of a locator fragment, identifying exactly one server entry inside the addressed configuration file — `#server-key` on a provider-native blob URL, or the `@<key>` component of a host-independent locator fragment.
+
+**Pure copy**:
+The import publication doctrine that nothing about the source survives publication: no manifest metadata, no sidecar, no update lineage. Provenance is run-time review and reporting evidence only, and a published plugin is indistinguishable from hand-authored content.
 
 **Imported resource identity**:
 The immutable natural identity of an imported resource: the skill folder name, the agent's native name as its harness profile determines it, or the MCP server key. Imported identities are never renamed, aliased, or rewritten; a name that cannot be used is a collision, not a rename opportunity.
