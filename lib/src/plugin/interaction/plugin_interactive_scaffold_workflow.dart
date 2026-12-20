@@ -237,7 +237,9 @@ class PluginInteractiveScaffoldWorkflow {
     List<String> importSkillLocators = const <String>[],
     List<String> importAgentLocators = const <String>[],
     List<String> importMcpLocators = const <String>[],
+    List<String> approvedImportNames = const <String>[],
   }) async {
+    final approvedNames = approvedImportNames.toSet();
     final setupResult = await (_setupRunner ?? _defaultSetupRunner)(seed);
     final setup = _requireCompleted(
       setupResult,
@@ -270,6 +272,7 @@ class PluginInteractiveScaffoldWorkflow {
         importedSkills: importedSkills,
         importedAgents: importedAgents,
         importedMcps: importedMcps,
+        approvedNames: approvedNames,
       );
       for (final locator in importSkillLocators) {
         if (_isContainerLocator(locator)) continue;
@@ -288,7 +291,11 @@ class PluginInteractiveScaffoldWorkflow {
       for (final locator in importAgentLocators) {
         if (_isContainerLocator(locator)) continue;
         importedAgents.add(
-          await resolver.resolveAgent(locator, target: setup.target),
+          await resolver.resolveAgent(
+            locator,
+            target: setup.target,
+            approvedNames: approvedNames,
+          ),
         );
       }
       throwIfPluginAgentCollisions(
@@ -470,6 +477,7 @@ class PluginInteractiveScaffoldWorkflow {
     required List<PluginImportedSkill> importedSkills,
     required List<PluginImportedAgent> importedAgents,
     required List<PluginImportedMcpServer> importedMcps,
+    required Set<String> approvedNames,
   }) async {
     const acquisition = PluginRemoteAcquisitionService();
     var workspaceIndex = 0;
@@ -507,6 +515,7 @@ class PluginInteractiveScaffoldWorkflow {
           root,
           item,
           target: target,
+          approvedNames: approvedNames,
           importedSkills: importedSkills,
           importedAgents: importedAgents,
           importedMcps: importedMcps,
@@ -571,6 +580,7 @@ class PluginInteractiveScaffoldWorkflow {
     String root,
     PluginInventoryItem item, {
     required PluginTarget target,
+    required Set<String> approvedNames,
     required List<PluginImportedSkill> importedSkills,
     required List<PluginImportedAgent> importedAgents,
     required List<PluginImportedMcpServer> importedMcps,
@@ -590,6 +600,7 @@ class PluginInteractiveScaffoldWorkflow {
             path,
             target: target,
             fileSystem: fileSystem,
+            approvedNames: approvedNames,
           ),
         );
       case PluginInventoryKind.mcpServer:
