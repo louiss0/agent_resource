@@ -553,6 +553,9 @@ void main() {
       addTearDown(() {
         if (temp.existsSync()) temp.deleteSync(recursive: true);
       });
+      // The destination must be link-free; on macOS system temp lives under
+      // the /var -> /private/var link.
+      final resolvedTempPath = temp.resolveSymbolicLinksSync();
       executor = createExecutor(
         fileSystem: fs,
         pluginScaffold: PluginScaffoldCommand(fileSystem: recordingFs),
@@ -568,7 +571,7 @@ void main() {
         '--skill',
         'alpha',
         '--parent',
-        temp.path,
+        resolvedTempPath,
       ]);
 
       expectSuccess(result);
