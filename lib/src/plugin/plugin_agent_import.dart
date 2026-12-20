@@ -4,6 +4,7 @@ import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 
 import 'plugin_creation_setup.dart';
+import 'plugin_import_collisions.dart';
 import 'plugin_package_source.dart';
 import 'plugin_target.dart';
 
@@ -132,25 +133,17 @@ void throwIfPluginAgentCollisions({
   required List<PluginImportedAgent> imported,
   required List<String> freshNames,
 }) {
-  final seen = <String, String>{};
-  for (final entry in imported) {
-    final key = entry.name.toLowerCase();
-    final prior = seen[key];
-    if (prior != null) {
-      throw PluginAgentImportException(
-        'Agent import collision (import vs import): "$prior" collides with '
-        '"${entry.name}". Deselect one of the conflicting --import-agent flags.',
-      );
-    }
-    seen[key] = entry.name;
-  }
-  for (final fresh in freshNames) {
-    final prior = seen[fresh.toLowerCase()];
-    if (prior != null) {
-      throw PluginAgentImportException(
-        'Agent collision (fresh vs import): fresh agent "$fresh" collides with '
-        'imported agent "$prior".',
-      );
-    }
+  final collisions = findPluginImportCollisions(
+    importedNames: <String>[for (final entry in imported) entry.name],
+    freshNames: freshNames,
+    noun: 'Agent',
+    flag: '--import-agent',
+    caseInsensitive: true,
+    importedSources: <String?>[for (final entry in imported) entry.sourcePath],
+  );
+  if (collisions.isNotEmpty) {
+    throw PluginAgentImportException(
+      collisions.map((c) => c.formatDiagnostic()).join('\n'),
+    );
   }
 }

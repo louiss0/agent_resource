@@ -1,6 +1,7 @@
 import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 
+import 'plugin_import_collisions.dart';
 import 'plugin_package_paths.dart';
 import 'plugin_package_source.dart';
 
@@ -137,39 +138,25 @@ List<PluginSkillCollision> checkPluginSkillCollisions({
   required List<PluginImportedSkill> imported,
   required List<String> freshNames,
 }) {
-  final collisions = <PluginSkillCollision>[];
-  final seenImported = <String, PluginImportedSkill>{};
-  for (final entry in imported) {
-    final key = entry.name.toLowerCase();
-    final prior = seenImported[key];
-    if (prior != null) {
-      collisions.add(
-        PluginSkillCollision(
-          kind: PluginSkillCollisionKind.importToImport,
-          importedName: prior.name,
-          otherName: entry.name,
-          importedSource: entry.sourcePath,
-        ),
-      );
-    } else {
-      seenImported[key] = entry;
-    }
-  }
-  for (final freshName in freshNames) {
-    final key = freshName.toLowerCase();
-    final prior = seenImported[key];
-    if (prior != null) {
-      collisions.add(
-        PluginSkillCollision(
-          kind: PluginSkillCollisionKind.freshToImport,
-          importedName: prior.name,
-          otherName: freshName,
-          importedSource: prior.sourcePath,
-        ),
-      );
-    }
-  }
-  return collisions;
+  final collisions = findPluginImportCollisions(
+    importedNames: <String>[for (final entry in imported) entry.name],
+    freshNames: freshNames,
+    noun: 'Skill',
+    flag: '--import-skill',
+    caseInsensitive: true,
+    importedSources: <String?>[for (final entry in imported) entry.sourcePath],
+  );
+  return <PluginSkillCollision>[
+    for (final c in collisions)
+      PluginSkillCollision(
+        kind: c.kind == PluginImportCollisionKind.importToImport
+            ? PluginSkillCollisionKind.importToImport
+            : PluginSkillCollisionKind.freshToImport,
+        importedName: c.importedName,
+        otherName: c.otherName,
+        importedSource: c.importedSource,
+      ),
+  ];
 }
 
 /// Throws [PluginSkillImportException] if any collision exists.

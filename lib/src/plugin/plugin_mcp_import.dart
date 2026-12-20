@@ -4,6 +4,7 @@ import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 
 import '../mcp/mcp_types.dart';
+import 'plugin_import_collisions.dart';
 import 'plugin_package_source.dart';
 
 /// A validation, mapping, or collision error produced while importing MCP servers.
@@ -232,21 +233,17 @@ void throwIfPluginMcpCollisions({
   required List<PluginImportedMcpServer> imported,
   required List<String> freshNames,
 }) {
-  final seen = <String>{};
-  for (final entry in imported) {
-    if (!seen.add(entry.name)) {
-      throw PluginMcpImportException(
-        'MCP import collision (import vs import): duplicate server key '
-        '"${entry.name}". Deselect one of the conflicting --import-mcp flags.',
-      );
-    }
-  }
-  for (final fresh in freshNames) {
-    if (seen.contains(fresh)) {
-      throw PluginMcpImportException(
-        'MCP collision (fresh vs import): fresh server "$fresh" collides with '
-        'imported server "$fresh".',
-      );
-    }
+  final collisions = findPluginImportCollisions(
+    importedNames: <String>[for (final entry in imported) entry.name],
+    freshNames: freshNames,
+    noun: 'MCP',
+    flag: '--import-mcp',
+    caseInsensitive: false,
+    importedSources: <String?>[for (final entry in imported) entry.sourcePath],
+  );
+  if (collisions.isNotEmpty) {
+    throw PluginMcpImportException(
+      collisions.map((c) => c.formatDiagnostic()).join('\n'),
+    );
   }
 }
