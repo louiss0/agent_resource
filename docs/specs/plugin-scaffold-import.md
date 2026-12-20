@@ -1,3 +1,7 @@
+> **Historical design record** — this document may not describe
+> current behavior. See [README.md](../README.md) and
+> [docs/guides/](guides/) for current guidance.
+
 # Plugin scaffold import surface
 
 > **Approved design direction — not yet implemented.** This document records
@@ -69,10 +73,16 @@ solving a real problem.
   or provider resolves. Keys needing it are percent-escaped.
 
 Branch names containing slashes make tree/blob URLs ambiguous
-(`…/tree/feature/foo/skills/reviewer`). The ambiguity is resolved against
-the repository's actual refs through the provider API — longest matching
-ref wins; unresolvable ambiguity is a refusal with the reason stated. This
-is implementation machinery, never operator input.
+(`…/tree/feature/foo/skills/reviewer`). No provider documents a public
+algorithm for splitting ref from path, so the ambiguity is resolved against
+the repository's actual refs listed through the git protocol
+(`git ls-remote`) — longest matching ref wins; unresolvable ambiguity is a
+refusal with the reason stated. Bitbucket's own documentation excludes
+slash-containing branch names from `/src/` URLs, so resolution there pins
+the branch to its commit SHA before interpretation. This is implementation
+machinery, never operator input. Verified per-provider URL grammars and
+resolution behavior are recorded in
+[../research/provider-repository-urls.md](../research/provider-repository-urls.md).
 
 ## 3. Imported resource identity
 
@@ -81,7 +91,13 @@ Imported identities are immutable:
 - Skill: the folder name.
 - Agent: the native name as its harness profile determines it — declared
   frontmatter/config name, file stem, or layout directory, per the
-  profile's comparison rules. Conversion preserves identity across profiles.
+  profile's comparison rules. Verified per-profile name authority is
+  recorded in
+  [../research/agent-profile-field-matrix.md](../research/agent-profile-field-matrix.md);
+  note that Claude's identity is frontmatter-only even when the filename
+  mismatches, and no profile except Pi documents case folding, so
+  conversion preserves one exact spelling and never normalizes case.
+  Conversion preserves identity across profiles.
 - MCP: the server key.
 
 Identities are never renamed, aliased, or rewritten. A name that cannot be
@@ -125,8 +141,15 @@ Interactive repair:
 
 Import conversion is **full native conversion** across all four supported
 agent harness profiles (Claude, Codex, Pi, Antigravity), not merely the
-small cross-target core. Field-level review follows the migration contract
-the historical sections preserve:
+small cross-target core. Two researched realities shape the cost: Pi is not
+one schema but two divergent extension providers, so Pi conversion follows
+their interoperable core; and plugin targets only support Agents for
+`claude` and `antigravity`, so conversion is four-plus source profiles into
+two target envelopes. The verified cross-profile field correspondence and
+its explicit unknowns are recorded in
+[../research/agent-profile-field-matrix.md](../research/agent-profile-field-matrix.md).
+Field-level review follows the migration contract the historical sections
+preserve:
 
 - safety-significant omissions are refusals with reasons, never questions;
 - non-safety omissions require explicit approval;
@@ -166,13 +189,22 @@ those remain refusals in every mode.
 
 ## 8. Acquisition
 
-Remote acquisition materializes source content into an inert temporary
-workspace — never an execution surface — reusing the acquisition doctrine
-of packs: bounded discovery, pinned refs, provenance evidence. Provider API
-access is explicit per the recognized-hosts rule of §2; credentials come
-only from the operator's existing provider authentication, never from
-imported content. Release artifacts and attachments are out of scope;
-repository content is the import surface.
+Remote acquisition rides the **git protocol and the existing
+`AcquisitionService` spine** — inert temporary workspace, pinned refs,
+provenance evidence, origin-scoped credentials, bounded deadlines. There
+are no provider API clients. Research established that every hard
+requirement — ref resolution, default-branch discovery, content fetch at
+ref+path — is served by the git protocol uniformly across all three
+recognized hosts, while provider APIs would add only single-file-fetch
+efficiency at the cost of three divergent client implementations (GitLab
+percent-encoding machinery, Bitbucket SHA-pinning workflow, distinct auth
+models). That trade-off is rejected deliberately: the deleted
+provider-profile subsystem was the same shape, and clone cost is bounded
+with partial clone and sparse checkout where large repositories matter.
+
+Credentials come only from the operator's existing git or provider
+authentication, never from imported content. Release artifacts and
+attachments are out of scope; repository content is the import surface.
 
 ## 9. Non-goals
 
@@ -185,14 +217,30 @@ repository content is the import surface.
 - Merge or overwrite collision resolution in any mode.
 - Multi-target emission in one invocation.
 
-## 10. Open implementation questions
+## 10. Open questions
 
-These are implementation-shaping facts to establish, not product decisions:
+Product decisions not yet made:
 
-- The per-profile field matrix for agent conversion: which declared name
-  is authoritative per harness, how layout-derived and declared names
-  reconcile during conversion.
-- Provider URL shapes and ref-matching behavior per host, verified against
-  current GitHub, GitLab, and Bitbucket documentation.
+- **Provenance persistence**: whether the published package carries any
+  durable record of where an imported resource came from — nothing at all,
+  manifest metadata, or a provenance sidecar. Provenance during the run is
+  evidence; whether any of it survives publication is undecided.
+- **Update lineage**: whether an import is a one-time copy with no ongoing
+  source relationship, or retains enough evidence to support a future
+  refresh-from-upstream surface.
+- **Repository-discovery semantics**: what counts as discoverable when
+  inventorying an arbitrary repository container — pack-style discovery
+  doctrine, harness-native roots only, or recursive scan with budgets —
+  and whether the answer differs per resource kind.
+
+Implementation-shaping facts not yet established:
+
 - The exact diagnostic and approval-evidence shape for non-interactive
   import failures.
+
+Resolved since first drafting: provider URL grammars and ref-resolution
+behavior (see
+[../research/provider-repository-urls.md](../research/provider-repository-urls.md))
+and the per-profile agent field matrix (see
+[../research/agent-profile-field-matrix.md](../research/agent-profile-field-matrix.md),
+whose own unknowns section bounds what conversion can promise).
