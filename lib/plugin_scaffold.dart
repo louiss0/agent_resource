@@ -11,8 +11,13 @@ import 'src/plugin/plugin_package_source.dart';
 import 'src/plugin/plugin_package_validator.dart';
 import 'src/plugin/plugin_placeholder_source.dart';
 import 'src/plugin/interaction/plugin_interactive_scaffold_workflow.dart';
+import 'src/plugin/plugin_agent_import.dart';
 import 'src/plugin/plugin_creation_setup.dart';
+import 'src/plugin/plugin_import_resolver.dart';
+import 'src/plugin/plugin_mcp_import.dart';
+import 'src/plugin/plugin_remote_locator.dart';
 import 'src/plugin/plugin_schema_parser.dart';
+import 'src/plugin/plugin_skill_import.dart';
 import 'src/plugin/plugin_target.dart';
 import 'src/services/plugin_publication_service.dart';
 import 'src/services/plugin_scaffold_setup_service.dart';
@@ -49,6 +54,23 @@ final _mcpOption = RepeatableStringOption(
   description:
       'Commit one MCP server name, or one MCP JSON object in --schema mode.',
 );
+final _importSkillOption = RepeatableStringOption(
+  'import-skill',
+  description: 'Import one Skill from an exact local skill folder path.',
+);
+final _importAgentOption = RepeatableStringOption(
+  'import-agent',
+  description: 'Import one Agent from an exact local agent file path.',
+);
+final _importMcpOption = RepeatableStringOption(
+  'import-mcp',
+  description: 'Import one MCP server entry from a local MCP config file.',
+);
+final _approveImportOption = RepeatableStringOption(
+  'approve-import',
+  description:
+      'Approve non-safety conversion omissions for one named imported resource.',
+);
 
 const _cwdFlag = BooleanFlag(
   'cwd',
@@ -77,6 +99,10 @@ final class PluginScaffoldInteractiveInvocation {
   const PluginScaffoldInteractiveInvocation({
     required this.seed,
     this.description,
+    this.importSkillLocators = const <String>[],
+    this.importAgentLocators = const <String>[],
+    this.importMcpLocators = const <String>[],
+    this.approvedImportNames = const <String>[],
   });
 
   /// The validated positional and committed flag pre-answers.
@@ -84,6 +110,18 @@ final class PluginScaffoldInteractiveInvocation {
 
   /// The optional positional manifest description seed.
   final String? description;
+
+  /// Repeatable `--import-skill` locators passed on the command line.
+  final List<String> importSkillLocators;
+
+  /// Repeatable `--import-agent` locators passed on the command line.
+  final List<String> importAgentLocators;
+
+  /// Repeatable `--import-mcp` locators passed on the command line.
+  final List<String> importMcpLocators;
+
+  /// Repeatable `--approve-import` resource names passed on the command line.
+  final List<String> approvedImportNames;
 }
 
 /// The interactive forms lane contract. Implementations own every Noctua
@@ -134,6 +172,10 @@ final class PluginScaffoldCommand extends AppCommand {
            _skillOption,
            _agentOption,
            _mcpOption,
+          _importSkillOption,
+          _importAgentOption,
+          _importMcpOption,
+          _approveImportOption,
          ],
          flags: [_cwdFlag, _noInteractiveFlag, _schemaFlag],
          longDescription: '''Author one plugin package for one target.
@@ -165,6 +207,9 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
   final PluginScaffoldInteractiveLane? _interactiveLane;
   final fslib.FileSystem _fileSystem;
 
+  late final PluginImportResolver _imports =
+      PluginImportResolver(fileSystem: _fileSystem);
+
   @override
   String get name => 'scaffold';
 
@@ -188,8 +233,20 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
     final skills = valueOf(_skillOption) ?? const <String>[];
     final agents = valueOf(_agentOption) ?? const <String>[];
     final mcps = valueOf(_mcpOption) ?? const <String>[];
+    final importSkills = valueOf(_importSkillOption) ?? const <String>[];
+    final importAgents = valueOf(_importAgentOption) ?? const <String>[];
+    final importMcps = valueOf(_importMcpOption) ?? const <String>[];
+    final approvedImports = valueOf(_approveImportOption) ?? const <String>[];
     final noInteractive = valueOf(_noInteractiveFlag);
     final schema = valueOf(_schemaFlag);
+
+    if (target != null && importAgents.isNotEmpty) {
+      try {
+        ensureTargetSupportsAgentImport(target);
+      } on PluginAgentImportException catch (error) {
+        throw MambaException(error.message, exitCode: error.exitCode);
+      }
+    }
 
     if (schema && !noInteractive) {
       throw MambaException(
@@ -205,10 +262,16 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
           exitCode: 4,
         );
       }
-      if (skills.isEmpty && agents.isEmpty && mcps.isEmpty) {
+      if (skills.isEmpty &&
+          agents.isEmpty &&
+          mcps.isEmpty &&
+          importSkills.isEmpty &&
+          importAgents.isEmpty &&
+          importMcps.isEmpty) {
         throw MambaException(
-          '--no-interactive requires at least one of --skill, --agent or '
-          '--mcp; it creates resources only for explicit resource flags.',
+          '--no-interactive requires at least one of --skill, --agent, '
+          '--mcp, --import-skill, --import-agent or --import-mcp; it creates '
+          'resources only for explicit resource flags.',
           exitCode: 4,
         );
       }
@@ -224,6 +287,10 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
         skillJsonList: skills,
         agentJsonList: agents,
         mcpJsonList: mcps,
+        importSkillLocators: importSkills,
+        importAgentLocators: importAgents,
+        importMcpLocators: importMcps,
+        approvedImportNames: approvedImports,
       );
     }
 
@@ -244,7 +311,14 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
     }
 
     if (!noInteractive) {
-      return _runInteractive(seed, description);
+      return _runInteractive(
+        seed,
+        description,
+        importSkills,
+        importAgentLocators: importAgents,
+        importMcpLocators: importMcps,
+        approvedImportNames: approvedImports,
+      );
     }
     return _publishPlaceholders(
       seed: seed,
@@ -252,6 +326,10 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
       parent: parent,
       cwd: cwd,
       description: description,
+      importSkillLocators: importSkills,
+      importAgentLocators: importAgents,
+      importMcpLocators: importMcps,
+      approvedImportNames: approvedImports,
     );
   }
 
@@ -264,7 +342,11 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
   Future<String> _runInteractive(
     PluginScaffoldSetupSeed seed,
     String? description,
-  ) async {
+    List<String> importSkillLocators, {
+    List<String> importAgentLocators = const <String>[],
+    List<String> importMcpLocators = const <String>[],
+    List<String> approvedImportNames = const <String>[],
+  }) async {
     final terminal =
         _hasTerminal?.call() ?? (stdin.hasTerminal && stdout.hasTerminal);
     if (!terminal) {
@@ -285,11 +367,19 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
             ).run(
               seed: invocation.seed,
               description: invocation.description,
+              importSkillLocators: invocation.importSkillLocators,
+              importAgentLocators: invocation.importAgentLocators,
+              importMcpLocators: invocation.importMcpLocators,
+              approvedImportNames: invocation.approvedImportNames,
             );
     return lane(
       PluginScaffoldInteractiveInvocation(
         seed: seed,
         description: description,
+        importSkillLocators: importSkillLocators,
+        importAgentLocators: importAgentLocators,
+        importMcpLocators: importMcpLocators,
+        approvedImportNames: approvedImportNames,
       ),
     );
   }
@@ -307,9 +397,65 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
     required String? parent,
     required bool cwd,
     required String? description,
+    List<String> importSkillLocators = const <String>[],
+    List<String> importAgentLocators = const <String>[],
+    List<String> importMcpLocators = const <String>[],
+    List<String> approvedImportNames = const <String>[],
   }) async {
+    final approvedNames = approvedImportNames.toSet();
+    final List<PluginImportedSkill> importedSkills;
+    final List<PluginImportedAgent> importedAgents;
+    final List<PluginImportedMcpServer> importedMcps;
+    try {
+      importedSkills = <PluginImportedSkill>[
+        for (final locator in importSkillLocators)
+          await _imports.resolveSkill(locator),
+      ];
+      throwIfPluginSkillCollisions(
+        checkPluginSkillCollisions(
+          imported: importedSkills,
+          freshNames: seed.committedSkillNames,
+        ),
+      );
+      importedAgents = <PluginImportedAgent>[
+        for (final locator in importAgentLocators)
+          await _imports.resolveAgent(
+            locator,
+            target: target,
+            approvedNames: approvedNames,
+          ),
+      ];
+      throwIfPluginAgentCollisions(
+        imported: importedAgents,
+        freshNames: seed.committedAgentNames,
+      );
+      importedMcps = <PluginImportedMcpServer>[
+        for (final locator in importMcpLocators)
+          await _imports.resolveMcp(locator),
+      ];
+      throwIfPluginMcpCollisions(
+        imported: importedMcps,
+        freshNames: seed.committedMcpServerNames,
+      );
+    } on PluginSkillImportException catch (error) {
+      throw MambaException(error.message, exitCode: error.exitCode);
+    } on PluginAgentImportException catch (error) {
+      throw MambaException(error.message, exitCode: error.exitCode);
+    } on PluginMcpImportException catch (error) {
+      throw MambaException(error.message, exitCode: error.exitCode);
+    } on PluginRemoteLocatorException catch (error) {
+      throw MambaException(error.message, exitCode: error.exitCode);
+    }
+    _ensureApprovalsBound(
+      approvedNames,
+      <String>{
+        for (final i in importedSkills) i.name,
+        for (final i in importedAgents) i.name,
+        for (final i in importedMcps) i.name,
+      },
+    );
     final destination = _resolveDestination(parent, cwd, seed.packageName);
-    final source = const PluginPlaceholderSourceBuilder().build(
+    final placeholderSource = const PluginPlaceholderSourceBuilder().build(
       name: seed.packageName,
       target: target,
       description: description,
@@ -317,6 +463,29 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
       agentNames: seed.committedAgentNames,
       mcpNames: seed.committedMcpServerNames,
     );
+    final hasImports = importedSkills.isNotEmpty ||
+        importedAgents.isNotEmpty ||
+        importedMcps.isNotEmpty;
+    final source = !hasImports
+        ? placeholderSource
+        : PluginPackageSource(
+            metadata: placeholderSource.metadata,
+            skills: <PluginSkill>[
+              ...placeholderSource.skills,
+              for (final imported in importedSkills) imported.skill,
+            ],
+            mcpServers: <PluginMcpServer>[
+              ...placeholderSource.mcpServers,
+              for (final imported in importedMcps) imported.server,
+            ],
+            supportingFiles: placeholderSource.supportingFiles,
+            authoredSkills: placeholderSource.authoredSkills,
+            agents: <PluginAuthoredAgent>[
+              ...placeholderSource.agents,
+              for (final imported in importedAgents) imported.agent,
+            ],
+            presentation: placeholderSource.presentation,
+          );
     final package = const PluginPackageEmitter().emit(source, target);
     final result = await _publish(
       PluginPublicationRequest.forPackage(
@@ -342,6 +511,9 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
     for (final file in package.files) {
       buffer.writeln('  ${file.path}');
     }
+    for (final line in _imports.evidence) {
+      buffer.writeln('Import evidence: $line');
+    }
     buffer.writeln(
       'Warning: placeholders are incomplete author-only skeletons; they '
       'carry no real instructions, name no real executable or endpoint, and '
@@ -360,8 +532,16 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
     required List<String> skillJsonList,
     required List<String> agentJsonList,
     required List<String> mcpJsonList,
+    List<String> importSkillLocators = const <String>[],
+    List<String> importAgentLocators = const <String>[],
+    List<String> importMcpLocators = const <String>[],
+    List<String> approvedImportNames = const <String>[],
   }) async {
+    final approvedNames = approvedImportNames.toSet();
     final PluginParsedSchemaResources parsed;
+    final List<PluginImportedSkill> importedSkills;
+    final List<PluginImportedAgent> importedAgents;
+    final List<PluginImportedMcpServer> importedMcps;
     try {
       _setup.preflightSeed(
         PluginScaffoldSetupSeed(
@@ -377,6 +557,42 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
         skillJsonList: skillJsonList,
         agentJsonList: agentJsonList,
         mcpJsonList: mcpJsonList,
+      );
+      importedSkills = <PluginImportedSkill>[
+        for (final locator in importSkillLocators)
+          await _imports.resolveSkill(locator),
+      ];
+      throwIfPluginSkillCollisions(
+        checkPluginSkillCollisions(
+          imported: importedSkills,
+          freshNames: <String>[
+            for (final skill in parsed.skills) skill.name,
+          ],
+        ),
+      );
+      importedAgents = <PluginImportedAgent>[
+        for (final locator in importAgentLocators)
+          await _imports.resolveAgent(
+            locator,
+            target: target,
+            approvedNames: approvedNames,
+          ),
+      ];
+      throwIfPluginAgentCollisions(
+        imported: importedAgents,
+        freshNames: <String>[
+          for (final agent in parsed.agents) agent.name,
+        ],
+      );
+      importedMcps = <PluginImportedMcpServer>[
+        for (final locator in importMcpLocators)
+          await _imports.resolveMcp(locator),
+      ];
+      throwIfPluginMcpCollisions(
+        imported: importedMcps,
+        freshNames: <String>[
+          for (final server in parsed.mcpServers) server.name,
+        ],
       );
       _setup.preflightSeed(
         PluginScaffoldSetupSeed(
@@ -400,15 +616,40 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
       throw MambaException(error.message, exitCode: error.exitCode);
     } on PluginSchemaParseException catch (error) {
       throw MambaException(error.message, exitCode: error.exitCode);
+    } on PluginSkillImportException catch (error) {
+      throw MambaException(error.message, exitCode: error.exitCode);
+    } on PluginAgentImportException catch (error) {
+      throw MambaException(error.message, exitCode: error.exitCode);
+    } on PluginMcpImportException catch (error) {
+      throw MambaException(error.message, exitCode: error.exitCode);
+    } on PluginRemoteLocatorException catch (error) {
+      throw MambaException(error.message, exitCode: error.exitCode);
     }
+    _ensureApprovalsBound(
+      approvedNames,
+      <String>{
+        for (final i in importedSkills) i.name,
+        for (final i in importedAgents) i.name,
+        for (final i in importedMcps) i.name,
+      },
+    );
 
     final destination = _resolveDestination(parent, cwd, packageName);
 
     final source = PluginPackageSource(
       metadata: PluginMetadata(name: packageName, description: description),
+      skills: <PluginSkill>[
+        for (final imported in importedSkills) imported.skill,
+      ],
       authoredSkills: parsed.skills,
-      agents: parsed.agents,
-      mcpServers: parsed.mcpServers,
+      agents: <PluginAuthoredAgent>[
+        ...parsed.agents,
+        for (final imported in importedAgents) imported.agent,
+      ],
+      mcpServers: <PluginMcpServer>[
+        ...parsed.mcpServers,
+        for (final imported in importedMcps) imported.server,
+      ],
     );
     final PluginEmittedPackage package;
     try {
@@ -461,7 +702,26 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
     for (final file in package.files) {
       buffer.writeln('  ${file.path}');
     }
+    for (final line in _imports.evidence) {
+      buffer.writeln('Import evidence: $line');
+    }
     return buffer.toString();
+  }
+
+  /// `--approve-import` binds to a resource name precisely, so an approval
+  /// can never cover an unknown or unreviewed resource.
+  void _ensureApprovalsBound(
+    Set<String> approvedNames,
+    Set<String> importedNames,
+  ) {
+    for (final name in approvedNames) {
+      if (!importedNames.contains(name)) {
+        throw MambaException(
+          '--approve-import "$name" does not name any imported resource.',
+          exitCode: 4,
+        );
+      }
+    }
   }
 
   /// Publishes [request] through the boundary matching the destination
