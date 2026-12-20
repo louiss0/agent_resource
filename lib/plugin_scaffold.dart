@@ -290,6 +290,7 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
         importSkillLocators: importSkills,
         importAgentLocators: importAgents,
         importMcpLocators: importMcps,
+        approvedImportNames: approvedImports,
       );
     }
 
@@ -328,6 +329,7 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
       importSkillLocators: importSkills,
       importAgentLocators: importAgents,
       importMcpLocators: importMcps,
+      approvedImportNames: approvedImports,
     );
   }
 
@@ -368,6 +370,7 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
               importSkillLocators: invocation.importSkillLocators,
               importAgentLocators: invocation.importAgentLocators,
               importMcpLocators: invocation.importMcpLocators,
+              approvedImportNames: invocation.approvedImportNames,
             );
     return lane(
       PluginScaffoldInteractiveInvocation(
@@ -397,7 +400,9 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
     List<String> importSkillLocators = const <String>[],
     List<String> importAgentLocators = const <String>[],
     List<String> importMcpLocators = const <String>[],
+    List<String> approvedImportNames = const <String>[],
   }) async {
+    final approvedNames = approvedImportNames.toSet();
     final List<PluginImportedSkill> importedSkills;
     final List<PluginImportedAgent> importedAgents;
     final List<PluginImportedMcpServer> importedMcps;
@@ -414,7 +419,11 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
       );
       importedAgents = <PluginImportedAgent>[
         for (final locator in importAgentLocators)
-          await _imports.resolveAgent(locator, target: target),
+          await _imports.resolveAgent(
+            locator,
+            target: target,
+            approvedNames: approvedNames,
+          ),
       ];
       throwIfPluginAgentCollisions(
         imported: importedAgents,
@@ -515,7 +524,9 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
     List<String> importSkillLocators = const <String>[],
     List<String> importAgentLocators = const <String>[],
     List<String> importMcpLocators = const <String>[],
+    List<String> approvedImportNames = const <String>[],
   }) async {
+    final approvedNames = approvedImportNames.toSet();
     final PluginParsedSchemaResources parsed;
     final List<PluginImportedSkill> importedSkills;
     final List<PluginImportedAgent> importedAgents;
@@ -550,7 +561,11 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
       );
       importedAgents = <PluginImportedAgent>[
         for (final locator in importAgentLocators)
-          await _imports.resolveAgent(locator, target: target),
+          await _imports.resolveAgent(
+            locator,
+            target: target,
+            approvedNames: approvedNames,
+          ),
       ];
       throwIfPluginAgentCollisions(
         imported: importedAgents,

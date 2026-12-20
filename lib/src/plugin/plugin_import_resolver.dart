@@ -66,12 +66,14 @@ final class PluginImportResolver {
     String locator, {
     required PluginTarget target,
     String sourceLabel = '--import-agent',
+    Set<String> approvedNames = const <String>{},
   }) async {
     if (!isRemotePluginLocator(locator)) {
       return loadLocalExactAgent(
         locator,
         target: target,
         fileSystem: fileSystem,
+        approvedNames: approvedNames,
       );
     }
     final parsed = parsePluginRemoteLocator(locator);
@@ -97,6 +99,7 @@ final class PluginImportResolver {
       acquired.contentPath,
       target: target,
       fileSystem: fileSystem,
+      approvedNames: approvedNames,
     );
   }
 
