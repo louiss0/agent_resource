@@ -140,17 +140,18 @@ Inventory never selects. Selection is explicit, with identities that are
 source- and kind-qualified — a skill's source-relative path, an agent's
 file path, an MCP document and entry key — never ambiguous display names.
 
-Container inventory recognizes **harness-native layouts only**: a resource
-is discoverable where it sits in a position a supported harness or plugin
-layout natively recognizes — the discovery roots and file layouts of the
-agent harness profiles, native skill positions, and MCP configuration
-documents in their native locations. Arbitrary repositories never opted
-into any doctrine, so discovery is deliberately the precision-oriented
-convenience surface: no recursive interpretation of examples, fixtures, or
-vendored content. Resources outside native positions remain fully
-reachable through exact locators — tree/blob URLs and locator fragments —
-which bypass discovery entirely. Inventory is the convenience surface;
-exactness is the exhaustive surface.
+Container inventory is a **recursive scan with budgets**: anything shaped
+like a resource anywhere in the repository counts as discoverable — a
+directory carrying `SKILL.md`, a file carrying agent frontmatter or the
+harness's config shape, a JSON document containing server entries —
+bounded by depth and count budgets following the existing bounded-discovery
+doctrine. Import containers are arbitrary repositories that never opted
+into any doctrine, and selection is the precision mechanism: a false
+positive costs the operator one deselect, while a resource the operator
+knows exists going undiscovered is the worse failure. Examples, fixtures,
+and vendored content may appear in the inventory; they are never selected
+by default, and exact locators — tree/blob URLs and locator fragments —
+bypass discovery entirely for operators who already know the path.
 
 ## 5. Collision doctrine
 
