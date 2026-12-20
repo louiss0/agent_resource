@@ -16,6 +16,7 @@ import '../plugin_package_report.dart';
 import '../plugin_package_source.dart';
 import '../plugin_package_validator.dart';
 import '../plugin_resource_authoring.dart';
+import '../plugin_skill_import.dart';
 import '../plugin_target.dart';
 import 'noctua_form_session_adapter.dart';
 import 'plugin_metadata_presentation_form.dart';
@@ -216,6 +217,7 @@ class PluginInteractiveScaffoldWorkflow {
   Future<String> run({
     required PluginScaffoldSetupSeed seed,
     String? description,
+    List<String> importSkillLocators = const <String>[],
   }) async {
     final setupResult = await (_setupRunner ?? _defaultSetupRunner)(seed);
     final setup = _requireCompleted(
@@ -233,6 +235,26 @@ class PluginInteractiveScaffoldWorkflow {
         'committed --agent names or choose a target that supports Agents.',
         exitCode: 4,
       );
+    }
+
+    final List<PluginImportedSkill> importedSkills;
+    try {
+      importedSkills = <PluginImportedSkill>[
+        for (final locator in importSkillLocators)
+          loadLocalExactSkill(locator, fileSystem: fileSystem),
+      ];
+      throwIfPluginSkillCollisions(
+        checkPluginSkillCollisions(
+          imported: importedSkills,
+          freshNames: <String>[
+            for (final resource in setup.resourcesInAuthoringOrder)
+              if (resource.type == PluginCreationResourceType.skill)
+                resource.name,
+          ],
+        ),
+      );
+    } on PluginSkillImportException catch (error) {
+      throw MambaException(error.message, exitCode: error.exitCode);
     }
 
     final skills = <PluginAuthoredSkill>[];
@@ -278,6 +300,9 @@ class PluginInteractiveScaffoldWorkflow {
 
     final source = PluginPackageSource(
       metadata: metadataPresentation.metadata,
+      skills: <PluginSkill>[
+        for (final imported in importedSkills) imported.skill,
+      ],
       authoredSkills: skills,
       agents: agents,
       mcpServers: mcps,
