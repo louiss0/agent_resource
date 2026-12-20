@@ -207,7 +207,7 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
   final PluginScaffoldInteractiveLane? _interactiveLane;
   final fslib.FileSystem _fileSystem;
 
-  PluginImportResolver get _imports =>
+  late final PluginImportResolver _imports =
       PluginImportResolver(fileSystem: _fileSystem);
 
   @override
@@ -503,6 +503,9 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
     for (final file in package.files) {
       buffer.writeln('  ${file.path}');
     }
+    for (final line in _imports.evidence) {
+      buffer.writeln('Import evidence: $line');
+    }
     buffer.writeln(
       'Warning: placeholders are incomplete author-only skeletons; they '
       'carry no real instructions, name no real executable or endpoint, and '
@@ -682,6 +685,9 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
       ..writeln('Files:');
     for (final file in package.files) {
       buffer.writeln('  ${file.path}');
+    }
+    for (final line in _imports.evidence) {
+      buffer.writeln('Import evidence: $line');
     }
     return buffer.toString();
   }

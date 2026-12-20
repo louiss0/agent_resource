@@ -437,7 +437,7 @@ class PluginInteractiveScaffoldWorkflow {
       );
     }
 
-    return _successOutput(setup: setup);
+    return _successOutput(setup: setup, evidence: resolver.evidence);
   }
 
   bool _isContainerLocator(String locator) {
@@ -925,6 +925,7 @@ class PluginInteractiveScaffoldWorkflow {
 
   static String _successOutput({
     required PluginCreationSetup setup,
+    List<String> evidence = const <String>[],
   }) {
     final buffer = StringBuffer()
       ..writeln(
@@ -941,6 +942,9 @@ class PluginInteractiveScaffoldWorkflow {
         '  3. Follow the target harness documentation to install or enable '
         'it; this command does not perform runtime activation.',
       );
+    for (final line in evidence) {
+      buffer.writeln('Import evidence: $line');
+    }
     return buffer.toString();
   }
 }
