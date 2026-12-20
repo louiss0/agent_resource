@@ -14,6 +14,8 @@ import '../plugin_interactive_review.dart';
 import '../plugin_package_emitter.dart';
 import '../plugin_package_report.dart';
 import '../plugin_package_source.dart';
+import '../plugin_agent_import.dart';
+import '../plugin_mcp_import.dart';
 import '../plugin_package_validator.dart';
 import '../plugin_resource_authoring.dart';
 import '../plugin_skill_import.dart';
@@ -218,6 +220,8 @@ class PluginInteractiveScaffoldWorkflow {
     required PluginScaffoldSetupSeed seed,
     String? description,
     List<String> importSkillLocators = const <String>[],
+    List<String> importAgentLocators = const <String>[],
+    List<String> importMcpLocators = const <String>[],
   }) async {
     final setupResult = await (_setupRunner ?? _defaultSetupRunner)(seed);
     final setup = _requireCompleted(
@@ -238,6 +242,8 @@ class PluginInteractiveScaffoldWorkflow {
     }
 
     final List<PluginImportedSkill> importedSkills;
+    final List<PluginImportedAgent> importedAgents;
+    final List<PluginImportedMcpServer> importedMcps;
     try {
       importedSkills = <PluginImportedSkill>[
         for (final locator in importSkillLocators)
@@ -253,7 +259,39 @@ class PluginInteractiveScaffoldWorkflow {
           ],
         ),
       );
+      importedAgents = <PluginImportedAgent>[
+        for (final locator in importAgentLocators)
+          loadLocalExactAgent(
+            locator,
+            target: setup.target,
+            fileSystem: fileSystem,
+          ),
+      ];
+      throwIfPluginAgentCollisions(
+        imported: importedAgents,
+        freshNames: <String>[
+          for (final resource in setup.resourcesInAuthoringOrder)
+            if (resource.type == PluginCreationResourceType.agent)
+              resource.name,
+        ],
+      );
+      importedMcps = <PluginImportedMcpServer>[
+        for (final locator in importMcpLocators)
+          loadLocalMcpServer(locator, fileSystem: fileSystem),
+      ];
+      throwIfPluginMcpCollisions(
+        imported: importedMcps,
+        freshNames: <String>[
+          for (final resource in setup.resourcesInAuthoringOrder)
+            if (resource.type == PluginCreationResourceType.mcpServer)
+              resource.name,
+        ],
+      );
     } on PluginSkillImportException catch (error) {
+      throw MambaException(error.message, exitCode: error.exitCode);
+    } on PluginAgentImportException catch (error) {
+      throw MambaException(error.message, exitCode: error.exitCode);
+    } on PluginMcpImportException catch (error) {
       throw MambaException(error.message, exitCode: error.exitCode);
     }
 
@@ -304,8 +342,14 @@ class PluginInteractiveScaffoldWorkflow {
         for (final imported in importedSkills) imported.skill,
       ],
       authoredSkills: skills,
-      agents: agents,
-      mcpServers: mcps,
+      agents: <PluginAuthoredAgent>[
+        ...agents,
+        for (final imported in importedAgents) imported.agent,
+      ],
+      mcpServers: <PluginMcpServer>[
+        ...mcps,
+        for (final imported in importedMcps) imported.server,
+      ],
       presentation: metadataPresentation.presentation,
     );
     final package = _emitter.emit(source, setup.target);

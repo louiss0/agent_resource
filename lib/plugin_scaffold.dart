@@ -98,6 +98,9 @@ final class PluginScaffoldInteractiveInvocation {
     required this.seed,
     this.description,
     this.importSkillLocators = const <String>[],
+    this.importAgentLocators = const <String>[],
+    this.importMcpLocators = const <String>[],
+    this.approvedImportNames = const <String>[],
   });
 
   /// The validated positional and committed flag pre-answers.
@@ -108,6 +111,15 @@ final class PluginScaffoldInteractiveInvocation {
 
   /// Repeatable `--import-skill` locators passed on the command line.
   final List<String> importSkillLocators;
+
+  /// Repeatable `--import-agent` locators passed on the command line.
+  final List<String> importAgentLocators;
+
+  /// Repeatable `--import-mcp` locators passed on the command line.
+  final List<String> importMcpLocators;
+
+  /// Repeatable `--approve-import` resource names passed on the command line.
+  final List<String> approvedImportNames;
 }
 
 /// The interactive forms lane contract. Implementations own every Noctua
@@ -219,6 +231,7 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
     final importSkills = valueOf(_importSkillOption) ?? const <String>[];
     final importAgents = valueOf(_importAgentOption) ?? const <String>[];
     final importMcps = valueOf(_importMcpOption) ?? const <String>[];
+    final approvedImports = valueOf(_approveImportOption) ?? const <String>[];
     final noInteractive = valueOf(_noInteractiveFlag);
     final schema = valueOf(_schemaFlag);
 
@@ -292,7 +305,14 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
     }
 
     if (!noInteractive) {
-      return _runInteractive(seed, description, importSkills);
+      return _runInteractive(
+        seed,
+        description,
+        importSkills,
+        importAgentLocators: importAgents,
+        importMcpLocators: importMcps,
+        approvedImportNames: approvedImports,
+      );
     }
     return _publishPlaceholders(
       seed: seed,
@@ -315,8 +335,11 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
   Future<String> _runInteractive(
     PluginScaffoldSetupSeed seed,
     String? description,
-    List<String> importSkillLocators,
-  ) async {
+    List<String> importSkillLocators, {
+    List<String> importAgentLocators = const <String>[],
+    List<String> importMcpLocators = const <String>[],
+    List<String> approvedImportNames = const <String>[],
+  }) async {
     final terminal =
         _hasTerminal?.call() ?? (stdin.hasTerminal && stdout.hasTerminal);
     if (!terminal) {
@@ -338,12 +361,17 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
               seed: invocation.seed,
               description: invocation.description,
               importSkillLocators: invocation.importSkillLocators,
+              importAgentLocators: invocation.importAgentLocators,
+              importMcpLocators: invocation.importMcpLocators,
             );
     return lane(
       PluginScaffoldInteractiveInvocation(
         seed: seed,
         description: description,
         importSkillLocators: importSkillLocators,
+        importAgentLocators: importAgentLocators,
+        importMcpLocators: importMcpLocators,
+        approvedImportNames: approvedImportNames,
       ),
     );
   }
