@@ -65,6 +65,8 @@ final class PluginRemoteAcquisitionService {
 
   final PluginGitRunner _runGit;
 
+  Future<ProcessResult> _runGitPublic(List<String> args) => _runGit(args);
+
   /// Resolves [locator] against `git ls-remote` output.
   ///
   /// Container locators are refused with [PluginRemoteFailureCategory.containerUnsupported].
@@ -182,6 +184,48 @@ final class PluginRemoteAcquisitionService {
       target: resolved,
       contentPath: contentPath,
     );
+  }
+}
+
+/// Container acquisition extension on [PluginRemoteAcquisitionService].
+extension PluginContainerAcquisition on PluginRemoteAcquisitionService {
+  /// Shallow-clones a container repository into [workspacePath] and returns
+  /// the workspace path for recursive inventory.
+  Future<String> acquireContainer(
+    PluginRemoteLocator locator, {
+    required String workspacePath,
+    fslib.FileSystem fileSystem = const local.LocalFileSystem(),
+  }) async {
+    if (!locator.isContainer) {
+      throw PluginRemoteLocatorException(
+        'Expected a container locator, got "${locator.raw}".',
+        category: PluginRemoteFailureCategory.invalidLocator,
+      );
+    }
+    final result = await _runGitPublic(
+      <String>[
+        'clone',
+        '--depth=1',
+        '--quiet',
+        locator.repoUrl,
+        workspacePath,
+      ],
+    );
+    if (result.exitCode != 0) {
+      final stderr = '${result.stderr}'.toLowerCase();
+      if (stderr.contains('authentication') ||
+          stderr.contains('permission denied')) {
+        throw PluginRemoteLocatorException(
+          'Authentication failed for "${locator.repoUrl}".',
+          category: PluginRemoteFailureCategory.authenticationFailed,
+        );
+      }
+      throw PluginRemoteLocatorException(
+        'Could not clone "${locator.repoUrl}": ${result.stderr}',
+        category: PluginRemoteFailureCategory.unreachableHost,
+      );
+    }
+    return workspacePath;
   }
 }
 
