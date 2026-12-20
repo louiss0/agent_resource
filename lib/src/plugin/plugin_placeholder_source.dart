@@ -32,9 +32,7 @@ final class const PluginPlaceholderSourceBuilder() {
     List<String> mcpNames = const <String>[],
   }) {
     if (agentNames.isNotEmpty && !target.supportsAgents) {
-      throw ArgumentError(
-        'The generic target cannot express native Agents.',
-      );
+      throw ArgumentError('The generic target cannot express native Agents.');
     }
     return PluginPackageSource(
       metadata: PluginMetadata(
@@ -47,7 +45,8 @@ final class const PluginPlaceholderSourceBuilder() {
         for (final skill in skillNames)
           PluginAuthoredSkill(
             name: skill,
-            description: 'Placeholder for the "$skill" skill; replace '
+            description:
+                'Placeholder for the "$skill" skill; replace '
                 'this description before use.',
             bodyBytes: utf8.encode(_skillPlaceholderBody(skill)),
           ),
@@ -56,7 +55,8 @@ final class const PluginPlaceholderSourceBuilder() {
         for (final agent in agentNames)
           PluginAuthoredAgent(
             name: agent,
-            description: 'Placeholder for the "$agent" agent; replace '
+            description:
+                'Placeholder for the "$agent" agent; replace '
                 'this description before use.',
             bodyBytes: utf8.encode(_agentPlaceholderBody(agent)),
           ),

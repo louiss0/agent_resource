@@ -243,10 +243,7 @@ class PluginInteractiveScaffoldWorkflow {
   }) async {
     final approvedNames = approvedImportNames.toSet();
     final setupResult = await (_setupRunner ?? _defaultSetupRunner)(seed);
-    final setup = _requireCompleted(
-      setupResult,
-      phase: 'the setup form',
-    );
+    final setup = _requireCompleted(setupResult, phase: 'the setup form');
     if (!pluginCreationTargetSupportsAgents(setup.target) &&
         setup.committedAgentCount > 0) {
       // A command-line commitment cannot be edited inside the setup form. When
@@ -285,10 +282,7 @@ class PluginInteractiveScaffoldWorkflow {
         label: 'Skill collision repair',
         check: () => checkPluginSkillCollisions(
           imported: importedSkills,
-          freshNames: _freshNames(
-            setup,
-            PluginCreationResourceType.skill,
-          ),
+          freshNames: _freshNames(setup, PluginCreationResourceType.skill),
         ),
         dropImported: (names) =>
             importedSkills.removeWhere((i) => names.contains(i.name)),
@@ -296,10 +290,7 @@ class PluginInteractiveScaffoldWorkflow {
       throwIfPluginSkillCollisions(
         checkPluginSkillCollisions(
           imported: importedSkills,
-          freshNames: _freshNames(
-            setup,
-            PluginCreationResourceType.skill,
-          ),
+          freshNames: _freshNames(setup, PluginCreationResourceType.skill),
         ),
       );
       for (final locator in importAgentLocators) {
@@ -341,10 +332,7 @@ class PluginInteractiveScaffoldWorkflow {
         label: 'MCP collision repair',
         check: () => findPluginImportCollisions(
           importedNames: <String>[for (final i in importedMcps) i.name],
-          freshNames: _freshNames(
-            setup,
-            PluginCreationResourceType.mcpServer,
-          ),
+          freshNames: _freshNames(setup, PluginCreationResourceType.mcpServer),
           noun: 'MCP server',
           flag: '--import-mcp',
           caseInsensitive: false,
@@ -354,10 +342,7 @@ class PluginInteractiveScaffoldWorkflow {
       );
       throwIfPluginMcpCollisions(
         imported: importedMcps,
-        freshNames: _freshNames(
-          setup,
-          PluginCreationResourceType.mcpServer,
-        ),
+        freshNames: _freshNames(setup, PluginCreationResourceType.mcpServer),
       );
       for (final approved in approvedNames) {
         final bound = <String>{
@@ -460,10 +445,7 @@ class PluginInteractiveScaffoldWorkflow {
       ),
     );
     final reviewResult = await (_reviewRunner ?? _defaultReviewRunner)(review);
-    final decision = _requireCompleted(
-      reviewResult,
-      phase: 'the final review',
-    );
+    final decision = _requireCompleted(reviewResult, phase: 'the final review');
     if (!decision) {
       throw MambaException(
         'Publication declined; nothing was published.',
@@ -561,9 +543,9 @@ class PluginInteractiveScaffoldWorkflow {
     if (!file.existsSync()) return false;
     try {
       return parsePluginMcpDocument(
-        file.readAsStringSync(),
-        sourceLabel: locator,
-      ).length >
+            file.readAsStringSync(),
+            sourceLabel: locator,
+          ).length >
           1;
     } on PluginMcpImportException {
       return false;
@@ -645,11 +627,7 @@ class PluginInteractiveScaffoldWorkflow {
             entryKey: key,
           ),
       ];
-      final selection = await _runSelection(
-        locator,
-        items,
-        truncated: false,
-      );
+      final selection = await _runSelection(locator, items, truncated: false);
       for (final selected in selection) {
         final item = items.firstWhere((i) => i.qualifiedId == selected);
         importedMcps.add(
@@ -699,9 +677,7 @@ class PluginInteractiveScaffoldWorkflow {
     ]);
     switch (item.kind) {
       case PluginInventoryKind.skill:
-        importedSkills.add(
-          loadLocalExactSkill(path, fileSystem: fileSystem),
-        );
+        importedSkills.add(loadLocalExactSkill(path, fileSystem: fileSystem));
       case PluginInventoryKind.agent:
         importedAgents.add(
           loadLocalExactAgent(
@@ -875,19 +851,13 @@ class PluginInteractiveScaffoldWorkflow {
   /// still confirmed explicitly.
   bool _directoryContainsEntries(String path) {
     try {
-      return fileSystem
-          .directory(path)
-          .listSync(followLinks: false)
-          .isNotEmpty;
+      return fileSystem.directory(path).listSync(followLinks: false).isNotEmpty;
     } on Object {
       return true;
     }
   }
 
-  T _requireCompleted<T>(
-    FormSessionResult<T> result, {
-    required String phase,
-  }) {
+  T _requireCompleted<T>(FormSessionResult<T> result, {required String phase}) {
     if (result.isComplete) return result.value as T;
     if (result.isCancelled) {
       throw MambaException(

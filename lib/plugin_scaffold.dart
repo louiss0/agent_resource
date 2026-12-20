@@ -68,8 +68,7 @@ final _importMcpOption = RepeatableStringOption(
 );
 final _approveImportOption = RepeatableStringOption(
   'approve-import',
-  description:
-      'Approve non-safety conversion omissions for one named imported resource.',
+  description: 'Approve non-safety conversion omissions for one named imported resource.',
 );
 
 const _cwdFlag = BooleanFlag(
@@ -80,13 +79,11 @@ const _cwdFlag = BooleanFlag(
 );
 const _noInteractiveFlag = BooleanFlag(
   'no-interactive',
-  description:
-      'Create resources without any terminal interaction (placeholders by default, or authored JSON with --schema).',
+  description: 'Create resources without any terminal interaction (placeholders by default, or authored JSON with --schema).',
 );
 const _schemaFlag = BooleanFlag(
   'schema',
-  description:
-      'With --no-interactive, accept one JSON object per --skill, --agent, or --mcp.',
+  description: 'With --no-interactive, accept one JSON object per --skill, --agent, or --mcp.',
 );
 
 /// The fixed invocation handed to the interactive forms lane.
@@ -172,10 +169,10 @@ final class PluginScaffoldCommand extends AppCommand {
            _skillOption,
            _agentOption,
            _mcpOption,
-          _importSkillOption,
-          _importAgentOption,
-          _importMcpOption,
-          _approveImportOption,
+           _importSkillOption,
+           _importAgentOption,
+           _importMcpOption,
+           _approveImportOption,
          ],
          flags: [_cwdFlag, _noInteractiveFlag, _schemaFlag],
          longDescription: '''Author one plugin package for one target.
@@ -207,8 +204,9 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
   final PluginScaffoldInteractiveLane? _interactiveLane;
   final fslib.FileSystem _fileSystem;
 
-  late final PluginImportResolver _imports =
-      PluginImportResolver(fileSystem: _fileSystem);
+  late final PluginImportResolver _imports = PluginImportResolver(
+    fileSystem: _fileSystem,
+  );
 
   @override
   String get name => 'scaffold';
@@ -249,10 +247,7 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
     }
 
     if (schema && !noInteractive) {
-      throw MambaException(
-        '--schema requires --no-interactive.',
-        exitCode: 4,
-      );
+      throw MambaException('--schema requires --no-interactive.', exitCode: 4);
     }
 
     if (noInteractive) {
@@ -446,14 +441,11 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
     } on PluginRemoteLocatorException catch (error) {
       throw MambaException(error.message, exitCode: error.exitCode);
     }
-    _ensureApprovalsBound(
-      approvedNames,
-      <String>{
-        for (final i in importedSkills) i.name,
-        for (final i in importedAgents) i.name,
-        for (final i in importedMcps) i.name,
-      },
-    );
+    _ensureApprovalsBound(approvedNames, <String>{
+      for (final i in importedSkills) i.name,
+      for (final i in importedAgents) i.name,
+      for (final i in importedMcps) i.name,
+    });
     final destination = _resolveDestination(parent, cwd, seed.packageName);
     final placeholderSource = const PluginPlaceholderSourceBuilder().build(
       name: seed.packageName,
@@ -463,7 +455,8 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
       agentNames: seed.committedAgentNames,
       mcpNames: seed.committedMcpServerNames,
     );
-    final hasImports = importedSkills.isNotEmpty ||
+    final hasImports =
+        importedSkills.isNotEmpty ||
         importedAgents.isNotEmpty ||
         importedMcps.isNotEmpty;
     final source = !hasImports
@@ -565,9 +558,7 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
       throwIfPluginSkillCollisions(
         checkPluginSkillCollisions(
           imported: importedSkills,
-          freshNames: <String>[
-            for (final skill in parsed.skills) skill.name,
-          ],
+          freshNames: <String>[for (final skill in parsed.skills) skill.name],
         ),
       );
       importedAgents = <PluginImportedAgent>[
@@ -580,9 +571,7 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
       ];
       throwIfPluginAgentCollisions(
         imported: importedAgents,
-        freshNames: <String>[
-          for (final agent in parsed.agents) agent.name,
-        ],
+        freshNames: <String>[for (final agent in parsed.agents) agent.name],
       );
       importedMcps = <PluginImportedMcpServer>[
         for (final locator in importMcpLocators)
@@ -625,14 +614,11 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
     } on PluginRemoteLocatorException catch (error) {
       throw MambaException(error.message, exitCode: error.exitCode);
     }
-    _ensureApprovalsBound(
-      approvedNames,
-      <String>{
-        for (final i in importedSkills) i.name,
-        for (final i in importedAgents) i.name,
-        for (final i in importedMcps) i.name,
-      },
-    );
+    _ensureApprovalsBound(approvedNames, <String>{
+      for (final i in importedSkills) i.name,
+      for (final i in importedAgents) i.name,
+      for (final i in importedMcps) i.name,
+    });
 
     final destination = _resolveDestination(parent, cwd, packageName);
 
@@ -671,9 +657,8 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
         destination: destination,
         package: package,
         validateStaged: (stagedRoot) async {
-          final report = PluginPackageValidator(
-            fileSystem: _fileSystem,
-          ).validate(stagedRoot, target);
+          final report = PluginPackageValidator(fileSystem: _fileSystem)
+              .validate(stagedRoot, target);
           if (!report.valid) {
             throw MambaException(
               'The staged package no longer passes static validation; '

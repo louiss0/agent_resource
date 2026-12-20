@@ -18,9 +18,7 @@ void main() {
     fileSystem = MemoryFileSystem(style: FileSystemStyle.posix);
     fileSystem.directory('/workspace').createSync(recursive: true);
     fileSystem.currentDirectory = fileSystem.directory('/workspace');
-    service = PluginResourceAuthoring(
-      fileSystem: fileSystem,
-    );
+    service = PluginResourceAuthoring(fileSystem: fileSystem);
   });
 
   PluginCreationSetup setupFor(
@@ -110,10 +108,14 @@ void main() {
           pluginSkillModelInvocableLabel('flag-skill'),
         ],
       );
-      expect(children.whereType<TextInput>().single.label,
-          pluginSkillDescriptionLabel('flag-skill'));
-      expect(children.whereType<MultilineTextInput>().single.label,
-          pluginSkillBodyLabel('flag-skill'));
+      expect(
+        children.whereType<TextInput>().single.label,
+        pluginSkillDescriptionLabel('flag-skill'),
+      );
+      expect(
+        children.whereType<MultilineTextInput>().single.label,
+        pluginSkillBodyLabel('flag-skill'),
+      );
       final pickers = children.whereType<MultiFilePickerField>().toList();
       expect(
         pickers.every(
@@ -399,7 +401,9 @@ void main() {
         size: const Size(100, 40),
         (tester) async {
           Map<String, Object?>? submitted;
-          final step = formsFor(setupFor(PluginTarget.claude)).buildSteps().first;
+          final step = formsFor(setupFor(PluginTarget.claude))
+              .buildSteps()
+              .first;
           await tester.pumpComponent(
             step.buildForm(const <Object?>[], (values) {
               submitted = Map<String, Object?>.of(values);
@@ -432,11 +436,12 @@ void main() {
       );
     });
 
-    test('blank and oversized body validation focuses the body input', () async {
-      await testNocterm(
-        'body validation focus',
-        size: const Size(100, 40),
-        (tester) async {
+    test(
+      'blank and oversized body validation focuses the body input',
+      () async {
+        await testNocterm('body validation focus', size: const Size(100, 40), (
+          tester,
+        ) async {
           final smallService = PluginResourceAuthoring(
             fileSystem: fileSystem,
             maxInstructionBodyBytes: 5,
@@ -468,8 +473,8 @@ void main() {
             isTrue,
             reason: tester.terminalState.getText(),
           );
-        },
-      );
-    });
+        });
+      },
+    );
   });
 }

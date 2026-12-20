@@ -145,9 +145,7 @@ void main() {
           ? null
           : resourceRunner ??
                 (setup, resource) async {
-                  events.add(
-                    'resource:${resource.type.name}:${resource.name}',
-                  );
+                  events.add('resource:${resource.type.name}:${resource.name}');
                   final result = await authoredResource(resource);
                   return FormSessionResult.completed(result);
                 },
@@ -403,7 +401,6 @@ void main() {
         }
       },
     );
-
   });
 
   group('fixed commitment usage errors', () {
@@ -508,34 +505,37 @@ void main() {
   });
 
   group('decline and controlled cancellation', () {
-    test('declining publication exits 7, publishes nothing, and creates no drafts', () async {
-      publishDecision = false;
+    test(
+      'declining publication exits 7, publishes nothing, and creates no drafts',
+      () async {
+        publishDecision = false;
 
-      await expectLater(
-        runWorkflow(
-          buildWorkflow(target: PluginTarget.claude),
-          PluginTarget.claude,
-        ),
-        throwsA(
-          isA<MambaException>()
-              .having((error) => error.exitCode, 'exitCode', 7)
-              .having(
-                (error) => error.message,
-                'message',
-                contains('Publication declined'),
-              ),
-        ),
-      );
-      expect(publication.calls, 0);
-      expect(
-        fs.typeSync('/workspace/demo-plugin', followLinks: false).toString(),
-        contains('notFound'),
-      );
-      expect(
-        fs.typeSync('/state', followLinks: false).toString(),
-        contains('notFound'),
-      );
-    });
+        await expectLater(
+          runWorkflow(
+            buildWorkflow(target: PluginTarget.claude),
+            PluginTarget.claude,
+          ),
+          throwsA(
+            isA<MambaException>()
+                .having((error) => error.exitCode, 'exitCode', 7)
+                .having(
+                  (error) => error.message,
+                  'message',
+                  contains('Publication declined'),
+                ),
+          ),
+        );
+        expect(publication.calls, 0);
+        expect(
+          fs.typeSync('/workspace/demo-plugin', followLinks: false).toString(),
+          contains('notFound'),
+        );
+        expect(
+          fs.typeSync('/state', followLinks: false).toString(),
+          contains('notFound'),
+        );
+      },
+    );
 
     test('setup cancellation exits 7 before bodies, resources, or destination writes', () async {
       await expectLater(
@@ -562,40 +562,40 @@ void main() {
       );
     });
 
-    test('resource-form cancellation exits 7 without creating drafts', () async {
-      await expectLater(
-        runWorkflow(
-          buildWorkflow(
-            target: PluginTarget.claude,
-            resourceRunner: (setup, resource) async {
-              events.add('resource:${resource.type.name}:${resource.name}');
-              return FormSessionResult.cancelled();
-            },
+    test(
+      'resource-form cancellation exits 7 without creating drafts',
+      () async {
+        await expectLater(
+          runWorkflow(
+            buildWorkflow(
+              target: PluginTarget.claude,
+              resourceRunner: (setup, resource) async {
+                events.add('resource:${resource.type.name}:${resource.name}');
+                return FormSessionResult.cancelled();
+              },
+            ),
+            PluginTarget.claude,
           ),
-          PluginTarget.claude,
-        ),
-        throwsA(
-          isA<MambaException>().having(
-            (error) => error.exitCode,
-            'exitCode',
-            7,
+          throwsA(
+            isA<MambaException>().having(
+              (error) => error.exitCode,
+              'exitCode',
+              7,
+            ),
           ),
-        ),
-      );
-      expect(events, <String>[
-        'setup',
-        'resource:skill:alpha',
-      ]);
-      expect(publication.calls, 0);
-      expect(
-        fs.typeSync('/state', followLinks: false).toString(),
-        contains('notFound'),
-      );
-      expect(
-        fs.typeSync('/workspace/demo-plugin', followLinks: false).toString(),
-        contains('notFound'),
-      );
-    });
+        );
+        expect(events, <String>['setup', 'resource:skill:alpha']);
+        expect(publication.calls, 0);
+        expect(
+          fs.typeSync('/state', followLinks: false).toString(),
+          contains('notFound'),
+        );
+        expect(
+          fs.typeSync('/workspace/demo-plugin', followLinks: false).toString(),
+          contains('notFound'),
+        );
+      },
+    );
 
     test(
       'metadata cancellation exits 7 before emission, review, or publication',
@@ -970,51 +970,45 @@ void main() {
       },
     );
 
-    test(
-      'a real merge publication overwrites same-path files and preserves unrelated entries',
-      () async {
-        fs.directory('/plugin-dir/old-notes').createSync(recursive: true);
-        fs.file('/plugin-dir/keep.txt').writeAsStringSync('keep');
-        fs.file('/plugin-dir/old-notes/note.md').writeAsStringSync('old');
-        fs.file('/plugin-dir/plugin.json').writeAsStringSync('stale');
-        publication = _RecordingPublication(
-          onPublish: () => events.add('publish'),
-          delegate: PluginPublicationService(
-            fileSystem: fs,
-            io: LifecycleIO(fs: fs),
-          ),
-        );
+    test('a real merge publication overwrites same-path files and preserves unrelated entries', () async {
+      fs.directory('/plugin-dir/old-notes').createSync(recursive: true);
+      fs.file('/plugin-dir/keep.txt').writeAsStringSync('keep');
+      fs.file('/plugin-dir/old-notes/note.md').writeAsStringSync('old');
+      fs.file('/plugin-dir/plugin.json').writeAsStringSync('stale');
+      publication = _RecordingPublication(
+        onPublish: () => events.add('publish'),
+        delegate: PluginPublicationService(
+          fileSystem: fs,
+          io: LifecycleIO(fs: fs),
+        ),
+      );
 
-        await runWorkflow(
-          buildWorkflow(
-            target: PluginTarget.claude,
-            setupRunner: (_) async => FormSessionResult.completed(
-              pluginDirectorySetup(
-                PluginTarget.claude,
-                pluginDirectory: '/plugin-dir',
-              ),
+      await runWorkflow(
+        buildWorkflow(
+          target: PluginTarget.claude,
+          setupRunner: (_) async => FormSessionResult.completed(
+            pluginDirectorySetup(
+              PluginTarget.claude,
+              pluginDirectory: '/plugin-dir',
             ),
           ),
-          PluginTarget.claude,
-        );
+        ),
+        PluginTarget.claude,
+      );
 
-        // Same-path plugin files are written directly at the root.
-        final manifest = jsonDecode(
-          fs.file('/plugin-dir/.claude-plugin/plugin.json').readAsStringSync(),
-        ) as Map<String, Object?>;
-        expect(manifest['name'], 'demo-plugin');
-        expect(
-          fs.file('/plugin-dir/agents/reviewer.md').existsSync(),
-          isTrue,
-        );
-        // Unrelated entries survive untouched; nothing is deleted.
-        expect(fs.file('/plugin-dir/keep.txt').readAsStringSync(), 'keep');
-        expect(
-          fs.file('/plugin-dir/old-notes/note.md').readAsStringSync(),
-          'old',
-        );
-      },
-    );
+      // Same-path plugin files are written directly at the root.
+      final manifest = jsonDecode(
+        fs.file('/plugin-dir/.claude-plugin/plugin.json').readAsStringSync(),
+      ) as Map<String, Object?>;
+      expect(manifest['name'], 'demo-plugin');
+      expect(fs.file('/plugin-dir/agents/reviewer.md').existsSync(), isTrue);
+      // Unrelated entries survive untouched; nothing is deleted.
+      expect(fs.file('/plugin-dir/keep.txt').readAsStringSync(), 'keep');
+      expect(
+        fs.file('/plugin-dir/old-notes/note.md').readAsStringSync(),
+        'old',
+      );
+    });
   });
 }
 

@@ -554,41 +554,31 @@ void main() {
       );
     }
 
-    test(
-      'merges the package into an existing directory and preserves unrelated entries',
-      () async {
-        fs.directory('/sandbox/plugin/old-notes').createSync(recursive: true);
-        fs.file('/sandbox/plugin/keep.txt').writeAsStringSync('keep');
-        fs.file('/sandbox/plugin/old-notes/note.md').writeAsStringSync('old');
+    test('merges the package into an existing directory and preserves unrelated entries', () async {
+      fs.directory('/sandbox/plugin/old-notes').createSync(recursive: true);
+      fs.file('/sandbox/plugin/keep.txt').writeAsStringSync('keep');
+      fs.file('/sandbox/plugin/old-notes/note.md').writeAsStringSync('old');
 
-        final result = await service.publishIntoDirectory(mergeRequest());
+      final result = await service.publishIntoDirectory(mergeRequest());
 
-        expect(result.status, PluginPublicationStatus.published);
-        expect(
-          fs.file('/sandbox/plugin/plugin.json').readAsStringSync(),
-          '{}\n',
-        );
-        expect(
-          fs
-              .file('/sandbox/plugin/skills/reviewer/SKILL.md')
-              .readAsStringSync(),
-          '# Reviewer\n',
-        );
-        expect(fs.file('/sandbox/plugin/keep.txt').readAsStringSync(), 'keep');
-        expect(
-          fs.file('/sandbox/plugin/old-notes/note.md').readAsStringSync(),
-          'old',
-        );
-        // The merge never invokes the no-replace move and leaves no staging.
-        expect(move.calls, 0);
-        expect(
-          children('/sandbox').where(
-            (name) => name.contains('plugin-scaffold-'),
-          ),
-          isEmpty,
-        );
-      },
-    );
+      expect(result.status, PluginPublicationStatus.published);
+      expect(fs.file('/sandbox/plugin/plugin.json').readAsStringSync(), '{}\n');
+      expect(
+        fs.file('/sandbox/plugin/skills/reviewer/SKILL.md').readAsStringSync(),
+        '# Reviewer\n',
+      );
+      expect(fs.file('/sandbox/plugin/keep.txt').readAsStringSync(), 'keep');
+      expect(
+        fs.file('/sandbox/plugin/old-notes/note.md').readAsStringSync(),
+        'old',
+      );
+      // The merge never invokes the no-replace move and leaves no staging.
+      expect(move.calls, 0);
+      expect(
+        children('/sandbox').where((name) => name.contains('plugin-scaffold-')),
+        isEmpty,
+      );
+    });
 
     test('overwrites same-path files during the merge', () async {
       fs.directory('/sandbox/plugin').createSync();
@@ -597,30 +587,36 @@ void main() {
       final result = await service.publishIntoDirectory(mergeRequest());
 
       expect(result.status, PluginPublicationStatus.published);
-      expect(
-        fs.file('/sandbox/plugin/plugin.json').readAsStringSync(),
-        '{}\n',
-      );
+      expect(fs.file('/sandbox/plugin/plugin.json').readAsStringSync(), '{}\n');
     });
 
-    test('refuses when a file blocks a needed directory before writing', () async {
-      fs.directory('/sandbox/plugin').createSync();
-      fs.file('/sandbox/plugin/skills').writeAsStringSync('occupant');
-      fs.file('/sandbox/plugin/plugin.json').writeAsStringSync('stale');
+    test(
+      'refuses when a file blocks a needed directory before writing',
+      () async {
+        fs.directory('/sandbox/plugin').createSync();
+        fs.file('/sandbox/plugin/skills').writeAsStringSync('occupant');
+        fs.file('/sandbox/plugin/plugin.json').writeAsStringSync('stale');
 
-      await expectLater(
-        service.publishIntoDirectory(mergeRequest()),
-        throwsA(
-          isA<MambaException>()
-              .having((e) => e.exitCode, 'exit code', 4)
-              .having((e) => e.message, 'message', contains('skills')),
-        ),
-      );
-      // The conflict scan runs before staging: nothing was merged or staged.
-      expect(fs.file('/sandbox/plugin/plugin.json').readAsStringSync(), 'stale');
-      expect(fs.file('/sandbox/plugin/skills').readAsStringSync(), 'occupant');
-      expect(children('/sandbox'), <String>['plugin', 'project']);
-    });
+        await expectLater(
+          service.publishIntoDirectory(mergeRequest()),
+          throwsA(
+            isA<MambaException>()
+                .having((e) => e.exitCode, 'exit code', 4)
+                .having((e) => e.message, 'message', contains('skills')),
+          ),
+        );
+        // The conflict scan runs before staging: nothing was merged or staged.
+        expect(
+          fs.file('/sandbox/plugin/plugin.json').readAsStringSync(),
+          'stale',
+        );
+        expect(
+          fs.file('/sandbox/plugin/skills').readAsStringSync(),
+          'occupant',
+        );
+        expect(children('/sandbox'), <String>['plugin', 'project']);
+      },
+    );
 
     test('refuses when a directory occupies a needed file path', () async {
       fs.directory('/sandbox/plugin/plugin.json').createSync(recursive: true);
@@ -633,32 +629,40 @@ void main() {
               .having((e) => e.message, 'message', contains('plugin.json')),
         ),
       );
-      expect(fs.typeSync('/sandbox/plugin/plugin.json', followLinks: false),
-          FileSystemEntityType.directory);
+      expect(
+        fs.typeSync('/sandbox/plugin/plugin.json', followLinks: false),
+        FileSystemEntityType.directory,
+      );
       expect(children('/sandbox'), <String>['plugin', 'project']);
     });
 
-    test('refuses a link occupying a needed path and leaves it untouched', () async {
-      fs.directory('/sandbox/plugin').createSync();
-      fs.directory('/sandbox/elsewhere').createSync();
-      fs.file('/sandbox/elsewhere/keep.txt').writeAsStringSync('keep');
-      fs.link('/sandbox/plugin/skills').createSync('/sandbox/elsewhere');
+    test(
+      'refuses a link occupying a needed path and leaves it untouched',
+      () async {
+        fs.directory('/sandbox/plugin').createSync();
+        fs.directory('/sandbox/elsewhere').createSync();
+        fs.file('/sandbox/elsewhere/keep.txt').writeAsStringSync('keep');
+        fs.link('/sandbox/plugin/skills').createSync('/sandbox/elsewhere');
 
-      await expectLater(
-        service.publishIntoDirectory(mergeRequest()),
-        throwsA(
-          isA<MambaException>()
-              .having((e) => e.exitCode, 'exit code', 4)
-              .having((e) => e.message, 'message', contains('skills')),
-        ),
-      );
-      expect(
-        fs.typeSync('/sandbox/plugin/skills', followLinks: false),
-        FileSystemEntityType.link,
-      );
-      expect(fs.file('/sandbox/elsewhere/keep.txt').readAsStringSync(), 'keep');
-      expect(children('/sandbox/plugin'), <String>['skills']);
-    });
+        await expectLater(
+          service.publishIntoDirectory(mergeRequest()),
+          throwsA(
+            isA<MambaException>()
+                .having((e) => e.exitCode, 'exit code', 4)
+                .having((e) => e.message, 'message', contains('skills')),
+          ),
+        );
+        expect(
+          fs.typeSync('/sandbox/plugin/skills', followLinks: false),
+          FileSystemEntityType.link,
+        );
+        expect(
+          fs.file('/sandbox/elsewhere/keep.txt').readAsStringSync(),
+          'keep',
+        );
+        expect(children('/sandbox/plugin'), <String>['skills']);
+      },
+    );
 
     test('refuses a missing, file, or linked destination', () async {
       fs.file('/sandbox/file-target').writeAsStringSync('file');
@@ -719,8 +723,11 @@ void main() {
           ),
         ),
         throwsA(
-          isA<MambaException>().having((e) => e.message, 'message',
-              contains('staged refusal')),
+          isA<MambaException>().having(
+            (e) => e.message,
+            'message',
+            contains('staged refusal'),
+          ),
         ),
       );
       expect(stagedCalls, 1);
@@ -741,9 +748,7 @@ void main() {
           io: failingIo,
           move: move,
         );
-        fs.directory('/sandbox/plugin/preexisting').createSync(
-          recursive: true,
-        );
+        fs.directory('/sandbox/plugin/preexisting').createSync(recursive: true);
 
         await expectLater(
           failing.publishIntoDirectory(mergeRequest()),
@@ -792,10 +797,7 @@ void main() {
         ),
       );
       // Written files remain for review; nothing claims success.
-      expect(
-        fs.file('/sandbox/plugin/plugin.json').readAsStringSync(),
-        '{}\n',
-      );
+      expect(fs.file('/sandbox/plugin/plugin.json').readAsStringSync(), '{}\n');
     });
   });
 }

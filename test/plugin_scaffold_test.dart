@@ -860,20 +860,17 @@ void main() {
       expect(success.output, isNot(contains(headerSecret)));
 
       const root = '/sandbox/project/demo';
-      expect(
-        filePathsUnder(root),
-        <String>[
-          'agents/plain-agent.md',
-          'agents/sec.md',
-          'mcp_config.json',
-          'plugin.json',
-          'skills/reviewer/SKILL.md',
-          'skills/reviewer/assets/img.png',
-          'skills/reviewer/references/ref.md',
-          'skills/reviewer/scripts/run.sh',
-          'skills/second/SKILL.md',
-        ],
-      );
+      expect(filePathsUnder(root), <String>[
+        'agents/plain-agent.md',
+        'agents/sec.md',
+        'mcp_config.json',
+        'plugin.json',
+        'skills/reviewer/SKILL.md',
+        'skills/reviewer/assets/img.png',
+        'skills/reviewer/references/ref.md',
+        'skills/reviewer/scripts/run.sh',
+        'skills/second/SKILL.md',
+      ]);
       final reviewerMd = textAt('$root/skills/reviewer/SKILL.md');
       expect(reviewerMd, endsWith(skillBody));
       expect(reviewerMd, isNot(contains('disable-model-invocation')));
@@ -888,52 +885,56 @@ void main() {
       final plainAgentMd = textAt('$root/agents/plain-agent.md');
       expect(plainAgentMd, isNot(contains('tools:')));
 
-      expect(fs.file('$root/skills/reviewer/scripts/run.sh').readAsBytesSync(), <int>[1, 2, 3]);
+      expect(
+        fs.file('$root/skills/reviewer/scripts/run.sh').readAsBytesSync(),
+        <int>[1, 2, 3],
+      );
     });
 
-    test('publishes authored packages for the generic and claude targets', () async {
-      final generic = await executor.execute([
-        'plugin',
-        'scaffold',
-        'gen-demo',
-        '--target',
-        'generic',
-        '--no-interactive',
-        '--schema',
-        '--skill',
-        '{"name":"alpha","description":"Desc","body":"Body."}',
-        '--mcp',
-        '{"name":"omega","transport":"http","url":"https://example.com/mcp"}',
-      ]);
-      expectSuccess(generic);
-      expect(
-        filePathsUnder('/sandbox/project/gen-demo'),
-        <String>['mcp.json', 'plugin.json', 'skills/alpha/SKILL.md'],
-      );
+    test(
+      'publishes authored packages for the generic and claude targets',
+      () async {
+        final generic = await executor.execute([
+          'plugin',
+          'scaffold',
+          'gen-demo',
+          '--target',
+          'generic',
+          '--no-interactive',
+          '--schema',
+          '--skill',
+          '{"name":"alpha","description":"Desc","body":"Body."}',
+          '--mcp',
+          '{"name":"omega","transport":"http","url":"https://example.com/mcp"}',
+        ]);
+        expectSuccess(generic);
+        expect(filePathsUnder('/sandbox/project/gen-demo'), <String>[
+          'mcp.json',
+          'plugin.json',
+          'skills/alpha/SKILL.md',
+        ]);
 
-      final claude = await executor.execute([
-        'plugin',
-        'scaffold',
-        'claude-demo',
-        '--target',
-        'claude',
-        '--no-interactive',
-        '--schema',
-        '--agent',
-        '{"name":"reviewer","description":"Reviews.","body":"Body.","tools":["read_file"]}',
-        '--mcp',
-        '{"name":"local","transport":"stdio","command":"node"}',
-      ]);
-      expectSuccess(claude);
-      expect(
-        filePathsUnder('/sandbox/project/claude-demo'),
-        <String>[
+        final claude = await executor.execute([
+          'plugin',
+          'scaffold',
+          'claude-demo',
+          '--target',
+          'claude',
+          '--no-interactive',
+          '--schema',
+          '--agent',
+          '{"name":"reviewer","description":"Reviews.","body":"Body.","tools":["read_file"]}',
+          '--mcp',
+          '{"name":"local","transport":"stdio","command":"node"}',
+        ]);
+        expectSuccess(claude);
+        expect(filePathsUnder('/sandbox/project/claude-demo'), <String>[
           '.claude-plugin/plugin.json',
           '.mcp.json',
           'agents/reviewer.md',
-        ],
-      );
-    });
+        ]);
+      },
+    );
 
     test('rejects blank bodies, blank descriptions, duplicate/case-colliding names, and generic Agents', () async {
       final blankBody = await executor.execute([
@@ -1076,28 +1077,35 @@ void main() {
           'headers': <String, String>{'Authorization': secretVal},
         }),
       ]);
-      final failure = expectFailure(credKey, exitCode: 4, message: 'Authorization');
+      final failure = expectFailure(
+        credKey,
+        exitCode: 4,
+        message: 'Authorization',
+      );
       expect(failure.message, isNot(contains(secretVal)));
     });
 
-    test('refuses occupied destination and preserves existing content', () async {
-      fs.directory('/sandbox/project/demo').createSync(recursive: true);
-      fs.file('/sandbox/project/demo/keep.txt').writeAsStringSync('keep');
+    test(
+      'refuses occupied destination and preserves existing content',
+      () async {
+        fs.directory('/sandbox/project/demo').createSync(recursive: true);
+        fs.file('/sandbox/project/demo/keep.txt').writeAsStringSync('keep');
 
-      final result = await executor.execute([
-        'plugin',
-        'scaffold',
-        'demo',
-        '--target',
-        'generic',
-        '--no-interactive',
-        '--schema',
-        '--skill',
-        '{"name":"alpha","description":"Desc","body":"Body"}',
-      ]);
-      expectFailure(result, exitCode: 4, message: 'already exists');
-      expect(textAt('/sandbox/project/demo/keep.txt'), 'keep');
-    });
+        final result = await executor.execute([
+          'plugin',
+          'scaffold',
+          'demo',
+          '--target',
+          'generic',
+          '--no-interactive',
+          '--schema',
+          '--skill',
+          '{"name":"alpha","description":"Desc","body":"Body"}',
+        ]);
+        expectFailure(result, exitCode: 4, message: 'already exists');
+        expect(textAt('/sandbox/project/demo/keep.txt'), 'keep');
+      },
+    );
   });
 
   group('plugin scaffold --cwd directory mode', () {
@@ -1123,48 +1131,41 @@ void main() {
           '/sandbox/elsewhere',
           ...extra,
         ]);
-        expectFailure(
-          result,
-          exitCode: 4,
-          message: 'cannot be used together',
-        );
+        expectFailure(result, exitCode: 4, message: 'cannot be used together');
       }
       expect(laneInvocations, isEmpty);
       expect(snapshot(), isNot(contains('/sandbox/project/plugin.json')));
     });
 
-    test('publishes placeholders directly into the current directory', () async {
-      final result = await executor.execute([
-        'plugin',
-        'scaffold',
-        'demo',
-        '--target',
-        'generic',
-        '--no-interactive',
-        '--skill',
-        'alpha',
-        '--mcp',
-        'omega',
-        '--cwd',
-      ]);
-      expectSuccess(result);
+    test(
+      'publishes placeholders directly into the current directory',
+      () async {
+        final result = await executor.execute([
+          'plugin',
+          'scaffold',
+          'demo',
+          '--target',
+          'generic',
+          '--no-interactive',
+          '--skill',
+          'alpha',
+          '--mcp',
+          'omega',
+          '--cwd',
+        ]);
+        expectSuccess(result);
 
-      // The working directory itself is the plugin root: no <name>/ child.
-      expect(
-        filePathsUnder('/sandbox/project'),
-        equals(<String>[
-          'mcp.json',
-          'plugin.json',
-          'skills/alpha/SKILL.md',
-        ]),
-      );
-      expect(
-        fs
-            .typeSync('/sandbox/project/demo', followLinks: false)
-            .toString(),
-        isNot(contains('directory')),
-      );
-    });
+        // The working directory itself is the plugin root: no <name>/ child.
+        expect(
+          filePathsUnder('/sandbox/project'),
+          equals(<String>['mcp.json', 'plugin.json', 'skills/alpha/SKILL.md']),
+        );
+        expect(
+          fs.typeSync('/sandbox/project/demo', followLinks: false).toString(),
+          isNot(contains('directory')),
+        );
+      },
+    );
 
     test('merges into a non-empty current directory without asking', () async {
       fs.directory('/sandbox/project/old-notes').createSync(recursive: true);
@@ -1194,42 +1195,48 @@ void main() {
       expect(textAt('/sandbox/project/old-notes/note.md'), 'old');
     });
 
-    test('publishes an authored --schema package into the current directory', () async {
-      final result = await executor.execute([
-        'plugin',
-        'scaffold',
-        'demo',
-        '--target',
-        'generic',
-        '--no-interactive',
-        '--schema',
-        '--skill',
-        '{"name":"alpha","description":"Desc","body":"Exact body."}',
-        '--cwd',
-      ]);
-      expectSuccess(result);
-      expect(
-        textAt('/sandbox/project/skills/alpha/SKILL.md'),
-        contains('Exact body.'),
-      );
-    });
+    test(
+      'publishes an authored --schema package into the current directory',
+      () async {
+        final result = await executor.execute([
+          'plugin',
+          'scaffold',
+          'demo',
+          '--target',
+          'generic',
+          '--no-interactive',
+          '--schema',
+          '--skill',
+          '{"name":"alpha","description":"Desc","body":"Exact body."}',
+          '--cwd',
+        ]);
+        expectSuccess(result);
+        expect(
+          textAt('/sandbox/project/skills/alpha/SKILL.md'),
+          contains('Exact body.'),
+        );
+      },
+    );
 
-    test('passes --cwd to the interactive lane as a fixed pre-answer', () async {
-      final result = await executor.execute([
-        'plugin',
-        'scaffold',
-        'demo',
-        '--target',
-        'claude',
-        '--cwd',
-        '--skill',
-        'alpha',
-      ]);
-      expectSuccess(result);
-      expect(laneInvocations, hasLength(1));
-      expect(laneInvocations.single.seed.cwd, isTrue);
-      expect(laneInvocations.single.seed.parent, isNull);
-    });
+    test(
+      'passes --cwd to the interactive lane as a fixed pre-answer',
+      () async {
+        final result = await executor.execute([
+          'plugin',
+          'scaffold',
+          'demo',
+          '--target',
+          'claude',
+          '--cwd',
+          '--skill',
+          'alpha',
+        ]);
+        expectSuccess(result);
+        expect(laneInvocations, hasLength(1));
+        expect(laneInvocations.single.seed.cwd, isTrue);
+        expect(laneInvocations.single.seed.parent, isNull);
+      },
+    );
   });
 }
 

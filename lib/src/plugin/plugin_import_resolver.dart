@@ -22,8 +22,7 @@ final class PluginImportResolver {
     this.fileSystem = const local.LocalFileSystem(),
     this.workspaceRoot,
     PluginRemoteAcquisitionService? acquisition,
-  }) : _acquisition =
-           acquisition ?? const PluginRemoteAcquisitionService();
+  }) : _acquisition = acquisition ?? const PluginRemoteAcquisitionService();
 
   final fslib.FileSystem fileSystem;
 
@@ -43,7 +42,8 @@ final class PluginImportResolver {
   final List<String> evidence = <String>[];
 
   String _nextWorkspace() {
-    final root = workspaceRoot ??
+    final root =
+        workspaceRoot ??
         (_tempWorkspaceRoot ??= fileSystem.systemTempDirectory
             .createTempSync('plugin-import-')
             .path);
@@ -207,7 +207,7 @@ final class PluginImportResolver {
         evidence.add(
           'conversion ${review.resourceName}: ${field.field} '
           '(${field.status.name}${field.reason == null ? '' : ' — '
-          '${field.reason}'})',
+                    '${field.reason}'})',
         );
       }
     }

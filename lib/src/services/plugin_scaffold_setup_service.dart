@@ -245,9 +245,7 @@ final class PluginScaffoldSetupService {
     } else {
       final rawParent = seed.parent ?? answers.parent;
       final trimmedParent = rawParent.trim();
-      parent = _absolute(
-        trimmedParent.isEmpty ? defaultParent : trimmedParent,
-      );
+      parent = _absolute(trimmedParent.isEmpty ? defaultParent : trimmedParent);
       var parentValid = true;
       if (!_isDirectory(parent)) {
         parentValid = false;

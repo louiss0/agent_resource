@@ -125,62 +125,64 @@ Future<void> main() async {
       expect(genericAgent.stderr, contains('Agent'));
     });
 
-    test('publishes deterministic placeholder trees without a terminal',
-        () async {
-      // The process stdin is piped, so no terminal exists: this run proves
-      // --no-interactive never needs one.
-      final result = await invoke([
-        'demo',
-        'A demo package.',
-        '--target',
-        'generic',
-        '--no-interactive',
-        '--skill',
-        'alpha',
-        '--mcp',
-        'omega',
-      ]);
-      expect(result.exitCode, 0, reason: result.stderr);
-      expect(result.stdout, contains('placeholder'));
-      expect(result.stdout, contains('may fail `plugin validate`'));
+    test(
+      'publishes deterministic placeholder trees without a terminal',
+      () async {
+        // The process stdin is piped, so no terminal exists: this run proves
+        // --no-interactive never needs one.
+        final result = await invoke([
+          'demo',
+          'A demo package.',
+          '--target',
+          'generic',
+          '--no-interactive',
+          '--skill',
+          'alpha',
+          '--mcp',
+          'omega',
+        ]);
+        expect(result.exitCode, 0, reason: result.stderr);
+        expect(result.stdout, contains('placeholder'));
+        expect(result.stdout, contains('may fail `plugin validate`'));
 
-      final root = p.join(sandbox.path, 'demo');
-      expect(File(p.join(root, 'plugin.json')).existsSync(), isTrue);
-      expect(
-        File(p.join(root, 'skills', 'alpha', 'SKILL.md')).existsSync(),
-        isTrue,
-      );
-      expect(File(p.join(root, 'mcp.json')).existsSync(), isTrue);
+        final root = p.join(sandbox.path, 'demo');
+        expect(File(p.join(root, 'plugin.json')).existsSync(), isTrue);
+        expect(
+          File(p.join(root, 'skills', 'alpha', 'SKILL.md')).existsSync(),
+          isTrue,
+        );
+        expect(File(p.join(root, 'mcp.json')).existsSync(), isTrue);
 
-      final manifest =
-          jsonDecode(File(p.join(root, 'plugin.json')).readAsStringSync())
-              as Map<String, Object?>;
-      expect(manifest['name'], 'demo');
-      expect(manifest['description'], 'A demo package.');
+        final manifest = jsonDecode(
+          File(p.join(root, 'plugin.json')).readAsStringSync(),
+        ) as Map<String, Object?>;
+        expect(manifest['name'], 'demo');
+        expect(manifest['description'], 'A demo package.');
 
-      final skill =
-          File(p.join(root, 'skills', 'alpha', 'SKILL.md')).readAsStringSync();
-      expect(skill, contains('PLACEHOLDER SKILL'));
-      final mcp = File(p.join(root, 'mcp.json')).readAsStringSync();
-      expect(mcp, contains('placeholder-omega-do-not-run'));
+        final skill = File(p.join(root, 'skills', 'alpha', 'SKILL.md'))
+            .readAsStringSync();
+        expect(skill, contains('PLACEHOLDER SKILL'));
+        final mcp = File(p.join(root, 'mcp.json')).readAsStringSync();
+        expect(mcp, contains('placeholder-omega-do-not-run'));
 
-      // A second run into the occupied destination is refused and the
-      // tree is never replaced.
-      final occupied = await invoke([
-        'demo',
-        '--target',
-        'generic',
-        '--no-interactive',
-        '--skill',
-        'alpha',
-      ]);
-      expect(occupied.exitCode, 4);
-      expect(occupied.stderr, contains('already exists'));
-      expect(
-        File(p.join(root, 'skills', 'alpha', 'SKILL.md')).readAsStringSync(),
-        skill,
-      );
-    });
+        // A second run into the occupied destination is refused and the
+        // tree is never replaced.
+        final occupied = await invoke([
+          'demo',
+          '--target',
+          'generic',
+          '--no-interactive',
+          '--skill',
+          'alpha',
+        ]);
+        expect(occupied.exitCode, 4);
+        expect(occupied.stderr, contains('already exists'));
+        expect(
+          File(p.join(root, 'skills', 'alpha', 'SKILL.md')).readAsStringSync(),
+          skill,
+        );
+      },
+    );
 
     test('publishes claude and antigravity placeholder trees', () async {
       for (final target in ['claude', 'antigravity']) {
@@ -203,19 +205,13 @@ Future<void> main() async {
       }
       expect(
         File(
-          p.join(
-            sandbox.path,
-            'demo-claude',
-            '.claude-plugin',
-            'plugin.json',
-          ),
+          p.join(sandbox.path, 'demo-claude', '.claude-plugin', 'plugin.json'),
         ).existsSync(),
         isTrue,
       );
       expect(
-        File(
-          p.join(sandbox.path, 'demo-antigravity', 'mcp_config.json'),
-        ).existsSync(),
+        File(p.join(sandbox.path, 'demo-antigravity', 'mcp_config.json'))
+            .existsSync(),
         isFalse,
         reason: 'no MCP entry was committed, so no MCP file is emitted',
       );
@@ -283,8 +279,7 @@ Future<void> main() async {
       expect(skill.readAsStringSync(), endsWith(body));
     });
 
-    test('publishes a schema package into the current directory without a terminal',
-        () async {
+    test('publishes a schema package into the current directory without a terminal', () async {
       // The process stdin is piped, so no terminal exists: --cwd must merge
       // into the working directory without asking.
       File(p.join(sandbox.path, 'keep.txt')).writeAsStringSync('keep');
@@ -308,11 +303,9 @@ Future<void> main() async {
         isTrue,
       );
       expect(Directory(p.join(sandbox.path, 'demo')).existsSync(), isFalse);
-      final manifest =
-          jsonDecode(
-                File(p.join(sandbox.path, 'plugin.json')).readAsStringSync(),
-              )
-              as Map<String, Object?>;
+      final manifest = jsonDecode(
+        File(p.join(sandbox.path, 'plugin.json')).readAsStringSync(),
+      ) as Map<String, Object?>;
       expect(manifest['name'], 'demo');
       // Unrelated entries are preserved; nothing is deleted.
       expect(File(p.join(sandbox.path, 'keep.txt')).readAsStringSync(), 'keep');

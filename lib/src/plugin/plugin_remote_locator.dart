@@ -140,15 +140,15 @@ PluginRemoteLocator parsePluginRemoteLocator(String rawLocator) {
   if (uri != null && (uri.scheme == 'https' || uri.scheme == 'http')) {
     final host = uri.host.toLowerCase();
     final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
-    final decodedKey =
-        fragment != null && fragment.isNotEmpty
-            ? Uri.decodeComponent(fragment)
-            : null;
+    final decodedKey = fragment != null && fragment.isNotEmpty
+        ? Uri.decodeComponent(fragment)
+        : null;
 
     if (host == 'github.com' && segments.length >= 4) {
       final mode = segments[2];
       if (mode == 'tree' || mode == 'blob') {
-        final repoUrl = '${uri.scheme}://${uri.host}/${segments[0]}/${segments[1]}.git';
+        final repoUrl =
+            '${uri.scheme}://${uri.host}/${segments[0]}/${segments[1]}.git';
         final rest = segments.sublist(3);
         return PluginRemoteLocator(
           raw: rawLocator,
@@ -187,8 +187,11 @@ PluginRemoteLocator parsePluginRemoteLocator(String rawLocator) {
       }
     }
 
-    if (host == 'bitbucket.org' && segments.length >= 4 && segments[2] == 'src') {
-      final repoUrl = '${uri.scheme}://${uri.host}/${segments[0]}/${segments[1]}.git';
+    if (host == 'bitbucket.org' &&
+        segments.length >= 4 &&
+        segments[2] == 'src') {
+      final repoUrl =
+          '${uri.scheme}://${uri.host}/${segments[0]}/${segments[1]}.git';
       final rest = segments.sublist(3);
       return PluginRemoteLocator(
         raw: rawLocator,

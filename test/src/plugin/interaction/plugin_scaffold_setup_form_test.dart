@@ -125,9 +125,8 @@ void main() {
     test(
       'renders a fixed --cwd plugin directory as text with no parent field',
       () {
-        final form = formFor(
-          seed(target: PluginTarget.claude, cwd: true),
-        ).build(onSuccess: (_) => null);
+        final form = formFor(seed(target: PluginTarget.claude, cwd: true))
+            .build(onSuccess: (_) => null);
         final packageChildren = form.fieldSets[0].children;
         final notes = packageChildren.whereType<FormNote>().toList();
 
@@ -300,9 +299,7 @@ void main() {
     });
 
     test('a fixed --cwd submission resolves the plugin directory itself', () {
-      final setupForm = formFor(
-        seed(target: PluginTarget.claude, cwd: true),
-      );
+      final setupForm = formFor(seed(target: PluginTarget.claude, cwd: true));
 
       final setup = setupForm.interpretSubmission(<String, Object?>{
         setupAdditionalSkillNamesLabel: '',

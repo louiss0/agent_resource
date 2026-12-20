@@ -167,9 +167,8 @@ PluginImportedAgent _loadFrontmatterAgent(
   String content, {
   required Set<String> approvedNames,
 }) {
-  final match = RegExp(
-    r'^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$',
-  ).firstMatch(content);
+  final match = RegExp(r'^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$')
+      .firstMatch(content);
   if (match == null) {
     throw PluginAgentImportException(
       '--import-agent "$filePath" is missing YAML frontmatter.',
@@ -245,7 +244,12 @@ bool _isSafetySignificantField(String field) =>
     _credentialFieldPattern.hasMatch(field);
 
 PluginConversionReview _agentReview(String name, List<String> omittedFields) {
-  const represented = <String>{'name', 'description', 'tools', 'developer_instructions'};
+  const represented = <String>{
+    'name',
+    'description',
+    'tools',
+    'developer_instructions',
+  };
   return PluginConversionReview(
     resourceName: name,
     fields: <PluginFieldAccount>[

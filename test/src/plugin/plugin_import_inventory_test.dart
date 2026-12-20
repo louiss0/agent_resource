@@ -9,22 +9,29 @@ void main() {
       fs.directory('/repo/skills/reviewer').createSync(recursive: true);
       fs.file('/repo/skills/reviewer/SKILL.md').writeAsStringSync('# skill');
       fs.directory('/repo/agents').createSync(recursive: true);
-      fs.file('/repo/agents/sec.md').writeAsStringSync(
-        '---\nname: sec\ndescription: Security\n---\nBody\n',
-      );
-      fs.file('/repo/mcp.json').writeAsStringSync(
-        '{"mcpServers":{"alpha":{"url":"https://example.com"}}}',
-      );
+      fs
+          .file('/repo/agents/sec.md')
+          .writeAsStringSync(
+            '---\nname: sec\ndescription: Security\n---\nBody\n',
+          );
+      fs
+          .file('/repo/mcp.json')
+          .writeAsStringSync(
+            '{"mcpServers":{"alpha":{"url":"https://example.com"}}}',
+          );
 
       final result = scanPluginImportContainer('/repo', fileSystem: fs);
       final ids = result.items.map((item) => item.qualifiedId).toSet();
 
       expect(result.truncated, isFalse);
-      expect(ids, containsAll(<String>[
-        'skill:skills/reviewer',
-        'agent:agents/sec.md',
-        'mcp:mcp.json#alpha',
-      ]));
+      expect(
+        ids,
+        containsAll(<String>[
+          'skill:skills/reviewer',
+          'agent:agents/sec.md',
+          'mcp:mcp.json#alpha',
+        ]),
+      );
     });
 
     test('reports budget exhaustion honestly when maxEntries is exceeded', () {

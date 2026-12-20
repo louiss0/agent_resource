@@ -142,7 +142,10 @@ final class PluginScaffoldSetupForm {
         if (fixedParent != null)
           FormNote('Parent directory: ${fixedParent.trim()}')
         else
-          TextInput(label: setupParentLabel, initialValue: service.defaultParent),
+          TextInput(
+            label: setupParentLabel,
+            initialValue: service.defaultParent,
+          ),
         if (fixedParent != null)
           FormNote(
             'Destination: '

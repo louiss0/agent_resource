@@ -82,7 +82,9 @@ PluginInventoryResult scanPluginImportContainer(
           .join('/');
 
       if (entity is fslib.Directory) {
-        final skillMd = fileSystem.file(pathContext.join(entity.path, 'SKILL.md'));
+        final skillMd = fileSystem.file(
+          pathContext.join(entity.path, 'SKILL.md'),
+        );
         if (skillMd.existsSync()) {
           items.add(
             PluginInventoryItem(

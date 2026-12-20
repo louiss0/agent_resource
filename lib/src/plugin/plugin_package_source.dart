@@ -215,7 +215,10 @@ final class PluginAuthoredAgent {
 /// The emitted file lands at the same path normalized without a leading
 /// `./`; the path must remain safely under `assets/`.
 final class PluginPresentationAsset {
-  const PluginPresentationAsset({required this.packagePath, required this.bytes});
+  const PluginPresentationAsset({
+    required this.packagePath,
+    required this.bytes,
+  });
 
   /// The authored package path, as spelled in the manifest reference.
   final String packagePath;

@@ -52,10 +52,7 @@ void main() {
       expect(
         () => convertPluginMcpEntry(
           key: 'bad',
-          raw: <String, Object?>{
-            'command': 'node',
-            'customFlag': true,
-          },
+          raw: <String, Object?>{'command': 'node', 'customFlag': true},
           sourceLabel: 'mcp.json#bad',
         ),
         throwsA(

@@ -59,9 +59,7 @@ final class PluginResolvedRemoteTarget {
 
 /// Resolves exact remote locators exclusively via the git protocol.
 final class PluginRemoteAcquisitionService {
-  const PluginRemoteAcquisitionService({
-    this._runGit = defaultPluginGitRunner,
-  });
+  const PluginRemoteAcquisitionService({this._runGit = defaultPluginGitRunner});
 
   final PluginGitRunner _runGit;
 
@@ -79,9 +77,12 @@ final class PluginRemoteAcquisitionService {
       );
     }
 
-    final result = await _runGit(
-      <String>['ls-remote', '--heads', '--tags', locator.repoUrl],
-    );
+    final result = await _runGit(<String>[
+      'ls-remote',
+      '--heads',
+      '--tags',
+      locator.repoUrl,
+    ]);
     if (result.exitCode != 0) {
       final stderr = '${result.stderr}'.toLowerCase();
       if (stderr.contains('authentication') ||
@@ -116,8 +117,8 @@ final class PluginRemoteAcquisitionService {
     final sha = refs[split.ref];
     final effectiveRef =
         locator.isBitbucket && split.ref.contains('/') && sha != null
-            ? sha
-            : split.ref;
+        ? sha
+        : split.ref;
     return PluginResolvedRemoteTarget(
       locator: locator,
       ref: effectiveRef,
@@ -155,20 +156,25 @@ final class PluginRemoteAcquisitionService {
     }
 
     await run(<String>['init', '--quiet'], 'init');
-    await run(<String>['remote', 'add', 'origin', locator.repoUrl], 'remote add');
-    await run(
-      <String>[
-        'fetch',
-        '--depth=1',
-        'origin',
-        resolved.pinnedCommitSha ?? resolved.ref,
-      ],
+    await run(<String>[
+      'remote',
+      'add',
+      'origin',
+      locator.repoUrl,
+    ], 'remote add');
+    await run(<String>[
       'fetch',
-    );
-    await run(
-      <String>['checkout', '--quiet', 'FETCH_HEAD', '--', resolved.path],
+      '--depth=1',
+      'origin',
+      resolved.pinnedCommitSha ?? resolved.ref,
+    ], 'fetch');
+    await run(<String>[
       'checkout',
-    );
+      '--quiet',
+      'FETCH_HEAD',
+      '--',
+      resolved.path,
+    ], 'checkout');
     final contentPath = fileSystem.path.join(workspace.path, resolved.path);
     if (fileSystem.typeSync(contentPath, followLinks: true) ==
         fslib.FileSystemEntityType.notFound) {
@@ -178,10 +184,7 @@ final class PluginRemoteAcquisitionService {
         category: PluginRemoteFailureCategory.refResolutionFailed,
       );
     }
-    return PluginAcquiredContent(
-      target: resolved,
-      contentPath: contentPath,
-    );
+    return PluginAcquiredContent(target: resolved, contentPath: contentPath);
   }
 }
 
@@ -200,15 +203,13 @@ extension PluginContainerAcquisition on PluginRemoteAcquisitionService {
         category: PluginRemoteFailureCategory.invalidLocator,
       );
     }
-    final result = await _runGit(
-      <String>[
-        'clone',
-        '--depth=1',
-        '--quiet',
-        locator.repoUrl,
-        workspacePath,
-      ],
-    );
+    final result = await _runGit(<String>[
+      'clone',
+      '--depth=1',
+      '--quiet',
+      locator.repoUrl,
+      workspacePath,
+    ]);
     if (result.exitCode != 0) {
       final stderr = '${result.stderr}'.toLowerCase();
       if (stderr.contains('authentication') ||

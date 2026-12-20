@@ -732,8 +732,7 @@ final class PluginResourceAuthoring {
         PluginResourceValidationIssue(
           label: label,
           code: 'invalid-command',
-          message:
-              'The stdio command must be a bare executable name or a safe ./ package-relative path.',
+          message: 'The stdio command must be a bare executable name or a safe ./ package-relative path.',
         ),
       );
     }
@@ -777,8 +776,7 @@ final class PluginResourceAuthoring {
               'The claude target cannot express a stdio working directory.',
         ),
       );
-    } else if (target == PluginTarget.portable &&
-        !_isValidPortableCwd(cwd)) {
+    } else if (target == PluginTarget.portable && !_isValidPortableCwd(cwd)) {
       issues.add(
         PluginResourceValidationIssue(
           label: label,

@@ -115,9 +115,7 @@ void main() {
       expectParseError(
         parser,
         target: PluginTarget.portable,
-        skills: <String>[
-          '{"name":"a","description":"d","body":"\\uD800"}',
-        ],
+        skills: <String>['{"name":"a","description":"d","body":"\\uD800"}'],
         containing: 'valid Unicode',
       );
       // A valid surrogate pair is fine.
@@ -184,9 +182,7 @@ void main() {
       expectParseError(
         buildParser(),
         target: PluginTarget.portable,
-        agents: <String>[
-          '{"name":"a","description":"d","body":"b"}',
-        ],
+        agents: <String>['{"name":"a","description":"d","body":"b"}'],
         containing: 'Agent',
       );
     });
@@ -232,9 +228,7 @@ void main() {
       expectParseError(
         buildParser(),
         target: PluginTarget.antigravity,
-        mcps: <String>[
-          '{"name":"m","transport":"grpc","command":"node"}',
-        ],
+        mcps: <String>['{"name":"m","transport":"grpc","command":"node"}'],
         containing: 'transport',
       );
     });

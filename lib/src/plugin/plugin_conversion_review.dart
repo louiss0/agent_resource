@@ -37,13 +37,11 @@ final class PluginConversionReview {
   final String resourceName;
   final List<PluginFieldAccount> fields;
 
-  List<PluginFieldAccount> get safetyRefusals => fields
-      .where((f) => f.requiresApproval && f.safetySignificant)
-      .toList();
+  List<PluginFieldAccount> get safetyRefusals =>
+      fields.where((f) => f.requiresApproval && f.safetySignificant).toList();
 
-  List<PluginFieldAccount> get approvableOmissions => fields
-      .where((f) => f.requiresApproval && !f.safetySignificant)
-      .toList();
+  List<PluginFieldAccount> get approvableOmissions =>
+      fields.where((f) => f.requiresApproval && !f.safetySignificant).toList();
 }
 
 /// Exception thrown when a conversion review refuses or lacks approval.

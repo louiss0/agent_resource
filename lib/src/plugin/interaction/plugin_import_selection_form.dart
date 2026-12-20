@@ -30,9 +30,7 @@ final class PluginImportSelectionForm {
   /// Optional replacement explanatory note (e.g. collision repair).
   final String? note;
 
-  Future<FormSessionResult<List<String>>> run(
-    NoctuaFormSessionAdapter forms,
-  ) {
+  Future<FormSessionResult<List<String>>> run(NoctuaFormSessionAdapter forms) {
     return forms.runPaginatedForm<List<String>>(
       buildForm: (onSuccess) => PaginatedForm(
         onSuccess: onSuccess,
@@ -47,10 +45,9 @@ final class PluginImportSelectionForm {
                         'source- and kind-qualified; everything is '
                         'deselected by default.'
                         '${truncated ? ' The scan hit its budget; not '
-                            'everything may have been inventoried.' : ''}',
+                                  'everything may have been inventoried.' : ''}',
               ),
-              for (final item in items)
-                CheckboxField(label: item.qualifiedId),
+              for (final item in items) CheckboxField(label: item.qualifiedId),
             ],
           ),
         ],

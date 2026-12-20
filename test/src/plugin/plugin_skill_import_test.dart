@@ -72,25 +72,28 @@ void main() {
   });
 
   group('checkPluginSkillCollisions', () {
-    test('detects import-to-import and fresh-to-import case-variant collisions', () {
-      final fs = MemoryFileSystem(style: FileSystemStyle.posix);
-      fs.directory('/a/Reviewer').createSync(recursive: true);
-      fs.file('/a/Reviewer/SKILL.md').writeAsStringSync('# a');
-      fs.directory('/b/reviewer').createSync(recursive: true);
-      fs.file('/b/reviewer/SKILL.md').writeAsStringSync('# b');
+    test(
+      'detects import-to-import and fresh-to-import case-variant collisions',
+      () {
+        final fs = MemoryFileSystem(style: FileSystemStyle.posix);
+        fs.directory('/a/Reviewer').createSync(recursive: true);
+        fs.file('/a/Reviewer/SKILL.md').writeAsStringSync('# a');
+        fs.directory('/b/reviewer').createSync(recursive: true);
+        fs.file('/b/reviewer/SKILL.md').writeAsStringSync('# b');
 
-      final a = loadLocalExactSkill('/a/Reviewer', fileSystem: fs);
-      final b = loadLocalExactSkill('/b/reviewer', fileSystem: fs);
+        final a = loadLocalExactSkill('/a/Reviewer', fileSystem: fs);
+        final b = loadLocalExactSkill('/b/reviewer', fileSystem: fs);
 
-      final collisions = checkPluginSkillCollisions(
-        imported: <PluginImportedSkill>[a, b],
-        freshNames: <String>['REVIEWER', 'other'],
-      );
+        final collisions = checkPluginSkillCollisions(
+          imported: <PluginImportedSkill>[a, b],
+          freshNames: <String>['REVIEWER', 'other'],
+        );
 
-      expect(collisions, hasLength(2));
-      expect(collisions[0].kind, PluginImportCollisionKind.importToImport);
-      expect(collisions[1].kind, PluginImportCollisionKind.freshToImport);
-    });
+        expect(collisions, hasLength(2));
+        expect(collisions[0].kind, PluginImportCollisionKind.importToImport);
+        expect(collisions[1].kind, PluginImportCollisionKind.freshToImport);
+      },
+    );
   });
 
   group('plugin scaffold --import-skill', () {
@@ -138,31 +141,34 @@ void main() {
       expect(published, skillBytes);
     });
 
-    test('fails with diagnostic on fresh vs import collision non-interactively', () async {
-      final fs = MemoryFileSystem(style: FileSystemStyle.posix);
-      fs.directory('/out').createSync(recursive: true);
-      fs.directory('/imports/reviewer').createSync(recursive: true);
-      fs.file('/imports/reviewer/SKILL.md').writeAsStringSync('# hi\n');
+    test(
+      'fails with diagnostic on fresh vs import collision non-interactively',
+      () async {
+        final fs = MemoryFileSystem(style: FileSystemStyle.posix);
+        fs.directory('/out').createSync(recursive: true);
+        fs.directory('/imports/reviewer').createSync(recursive: true);
+        fs.file('/imports/reviewer/SKILL.md').writeAsStringSync('# hi\n');
 
-      final result = await buildExecutor(fs).execute(<String>[
-        'plugin',
-        'scaffold',
-        'demo-plugin',
-        '--target',
-        'generic',
-        '--parent',
-        '/out',
-        '--no-interactive',
-        '--skill',
-        'reviewer',
-        '--import-skill',
-        '/imports/reviewer',
-      ]);
+        final result = await buildExecutor(fs).execute(<String>[
+          'plugin',
+          'scaffold',
+          'demo-plugin',
+          '--target',
+          'generic',
+          '--parent',
+          '/out',
+          '--no-interactive',
+          '--skill',
+          'reviewer',
+          '--import-skill',
+          '/imports/reviewer',
+        ]);
 
-      expect(result.exitCode, 4);
-      expect(result, isA<MambaFailureResult>());
-      expect((result as MambaFailureResult).message, contains('reviewer'));
-      expect(fs.directory('/out/demo-plugin').existsSync(), isFalse);
-    });
+        expect(result.exitCode, 4);
+        expect(result, isA<MambaFailureResult>());
+        expect((result as MambaFailureResult).message, contains('reviewer'));
+        expect(fs.directory('/out/demo-plugin').existsSync(), isFalse);
+      },
+    );
   });
 }

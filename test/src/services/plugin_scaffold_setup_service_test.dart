@@ -182,19 +182,22 @@ void main() {
       );
     });
 
-    test('resolves --cwd into plugin-directory mode at the current directory', () {
-      fileSystem.file('/workspace/keep.txt').writeAsStringSync('keep');
+    test(
+      'resolves --cwd into plugin-directory mode at the current directory',
+      () {
+        fileSystem.file('/workspace/keep.txt').writeAsStringSync('keep');
 
-      final resolution = service.resolve(
-        seed(cwd: true),
-        answers(parent: ' /elsewhere '),
-      );
+        final resolution = service.resolve(
+          seed(cwd: true),
+          answers(parent: ' /elsewhere '),
+        );
 
-      final accepted = resolution as PluginScaffoldSetupAccepted;
-      expect(accepted.setup.pluginDirectory, '/workspace');
-      expect(accepted.setup.parent, isNull);
-      expect(accepted.setup.destination, '/workspace');
-    });
+        final accepted = resolution as PluginScaffoldSetupAccepted;
+        expect(accepted.setup.pluginDirectory, '/workspace');
+        expect(accepted.setup.parent, isNull);
+        expect(accepted.setup.destination, '/workspace');
+      },
+    );
 
     test('rejects --cwd when the current directory is not a directory', () {
       fileSystem.directory('/workspace').deleteSync(recursive: true);
@@ -417,20 +420,23 @@ void main() {
       expect(() => service.preflightSeed(seed()), returnsNormally);
     });
 
-    test('rejects --cwd combined with an explicit --parent as a usage error', () {
-      expect(
-        () => service.preflightSeed(
-          seed(parent: '/workspace', explicitParent: true, cwd: true),
-        ),
-        throwsA(
-          isA<PluginScaffoldSetupUsageException>().having(
-            (error) => error.code,
-            'code',
-            'conflicting-destination-options',
+    test(
+      'rejects --cwd combined with an explicit --parent as a usage error',
+      () {
+        expect(
+          () => service.preflightSeed(
+            seed(parent: '/workspace', explicitParent: true, cwd: true),
           ),
-        ),
-      );
-    });
+          throwsA(
+            isA<PluginScaffoldSetupUsageException>().having(
+              (error) => error.code,
+              'code',
+              'conflicting-destination-options',
+            ),
+          ),
+        );
+      },
+    );
 
     test('rejects --cwd when the current directory is not a directory', () {
       fileSystem.directory('/workspace').deleteSync(recursive: true);
@@ -450,10 +456,7 @@ void main() {
     test('accepts a non-empty current directory under --cwd', () {
       fileSystem.file('/workspace/keep.txt').writeAsStringSync('keep');
 
-      expect(
-        () => service.preflightSeed(seed(cwd: true)),
-        returnsNormally,
-      );
+      expect(() => service.preflightSeed(seed(cwd: true)), returnsNormally);
     });
   });
 

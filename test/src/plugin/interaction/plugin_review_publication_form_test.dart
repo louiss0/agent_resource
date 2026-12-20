@@ -150,9 +150,8 @@ void main() {
       test(
         'adds a default-no merge confirmation before the publish decision',
         () {
-          final confirmation = PluginReviewPublicationForm(
-            review: mergeReview,
-          ).buildConfirmationForm(onSuccess: (_) => null);
+          final confirmation = PluginReviewPublicationForm(review: mergeReview)
+              .buildConfirmationForm(onSuccess: (_) => null);
 
           final confirms = confirmation.children
               .whereType<ConfirmField>()
@@ -167,30 +166,30 @@ void main() {
 
       test('requires both the merge and publish answers to be yes', () {
         expect(
-          PluginReviewPublicationForm.interpretSubmission(const <
-              String,
-              Object?>{
-            pluginMergeConfirmLabel: 'yes',
-            pluginPublishConfirmLabel: 'yes',
-          }),
+          PluginReviewPublicationForm.interpretSubmission(
+            const <String, Object?>{
+              pluginMergeConfirmLabel: 'yes',
+              pluginPublishConfirmLabel: 'yes',
+            },
+          ),
           isTrue,
         );
         expect(
-          PluginReviewPublicationForm.interpretSubmission(const <
-              String,
-              Object?>{
-            pluginMergeConfirmLabel: 'no',
-            pluginPublishConfirmLabel: 'yes',
-          }),
+          PluginReviewPublicationForm.interpretSubmission(
+            const <String, Object?>{
+              pluginMergeConfirmLabel: 'no',
+              pluginPublishConfirmLabel: 'yes',
+            },
+          ),
           isFalse,
         );
         expect(
-          PluginReviewPublicationForm.interpretSubmission(const <
-              String,
-              Object?>{
-            pluginMergeConfirmLabel: 'yes',
-            pluginPublishConfirmLabel: 'no',
-          }),
+          PluginReviewPublicationForm.interpretSubmission(
+            const <String, Object?>{
+              pluginMergeConfirmLabel: 'yes',
+              pluginPublishConfirmLabel: 'no',
+            },
+          ),
           isFalse,
         );
       });

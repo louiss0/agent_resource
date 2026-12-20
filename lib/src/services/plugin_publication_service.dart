@@ -168,9 +168,8 @@ interface class PluginPublicationService {
   /// note when the private staging tree could not be removed. Returns a
   /// [PluginPublicationResult] for verified placements and for uncertain
   /// post-attempt states.
-  Future<PluginPublicationResult> publish(
-    PluginPublicationRequest request,
-  ) => _execute(request, 'publish', _publish);
+  Future<PluginPublicationResult> publish(PluginPublicationRequest request) =>
+      _execute(request, 'publish', _publish);
 
   /// Merges [request]'s package into an existing plugin directory or
   /// refuses.
@@ -321,10 +320,7 @@ interface class PluginPublicationService {
     if (note.isNotEmpty) {
       _log.warning(
         'plugin staging cleanup failed after merge',
-        attrs: {
-          'event': 'plugin.publication.merge_cleanup_failed',
-          ...attrs,
-        },
+        attrs: {'event': 'plugin.publication.merge_cleanup_failed', ...attrs},
       );
     }
     return PluginPublicationResult.published();
@@ -556,10 +552,7 @@ interface class PluginPublicationService {
         }
         throw _mergeConflict(current, type);
       }
-      final target = _io.fs.path.joinAll(<String>[
-        destination,
-        ...segments,
-      ]);
+      final target = _io.fs.path.joinAll(<String>[destination, ...segments]);
       final type = _io.type(target, followLinks: false);
       if (type == FileSystemEntityType.notFound ||
           type == FileSystemEntityType.file) {
@@ -576,13 +569,12 @@ interface class PluginPublicationService {
         exitCode: 4,
       );
 
-  static String _entityTypeLabel(FileSystemEntityType type) =>
-      switch (type) {
-        FileSystemEntityType.file => 'file',
-        FileSystemEntityType.directory => 'directory',
-        FileSystemEntityType.link => 'link',
-        _ => 'entry',
-      };
+  static String _entityTypeLabel(FileSystemEntityType type) => switch (type) {
+    FileSystemEntityType.file => 'file',
+    FileSystemEntityType.directory => 'directory',
+    FileSystemEntityType.link => 'link',
+    _ => 'entry',
+  };
 
   /// Writes every planned package file into [request.destination],
   /// creating only the directories the package needs. Same-path files are
@@ -622,8 +614,7 @@ interface class PluginPublicationService {
       _removeCreatedMergeDirectories(createdDirectories);
       final merged = written.isEmpty
           ? 'none'
-          : written.take(5).join(', ') +
-                (written.length > 5 ? ', …' : '');
+          : written.take(5).join(', ') + (written.length > 5 ? ', …' : '');
       throw MambaException(
         'The plugin directory merge partially completed: ${written.length} '
         'of ${request.package.files.length} package files were merged into '

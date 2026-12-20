@@ -57,7 +57,9 @@ void main() {
 
     test('classifies repo root and clone URLs as containers', () {
       final root = parsePluginRemoteLocator('https://github.com/org/repo');
-      final clone = parsePluginRemoteLocator('https://example.com/org/repo.git');
+      final clone = parsePluginRemoteLocator(
+        'https://example.com/org/repo.git',
+      );
       expect(root.isContainer, isTrue);
       expect(clone.isContainer, isTrue);
     });

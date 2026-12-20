@@ -61,12 +61,7 @@ final class PluginSchemaParser {
     'assetFiles',
   };
 
-  static const _agentKeys = <String>{
-    'name',
-    'description',
-    'body',
-    'tools',
-  };
+  static const _agentKeys = <String>{'name', 'description', 'body', 'tools'};
 
   static const _mcpKeys = <String>{
     'name',
@@ -101,7 +96,11 @@ final class PluginSchemaParser {
     final agents = <PluginAuthoredAgent>[];
     for (var index = 0; index < agentJsonList.length; index++) {
       agents.add(
-        _parseAgent(agentJsonList[index], target: target, occurrence: index + 1),
+        _parseAgent(
+          agentJsonList[index],
+          target: target,
+          occurrence: index + 1,
+        ),
       );
     }
 
@@ -308,9 +307,7 @@ final class PluginSchemaParser {
         );
       }
       if (!allowedKeys.contains(key)) {
-        throw PluginSchemaParseException(
-          '$context: unknown field "$key".',
-        );
+        throw PluginSchemaParseException('$context: unknown field "$key".');
       }
       if (entry.value == null) {
         throw PluginSchemaParseException(
@@ -473,9 +470,8 @@ final class PluginSchemaParser {
   /// Whether [value] contains an unpaired UTF-16 surrogate. `String.runes`
   /// yields supplementary code points for valid pairs, so any rune inside
   /// the surrogate range is necessarily lone and cannot encode as UTF-8.
-  static bool _hasLoneSurrogate(String value) => value.runes.any(
-    (rune) => rune >= 0xD800 && rune <= 0xDFFF,
-  );
+  static bool _hasLoneSurrogate(String value) =>
+      value.runes.any((rune) => rune >= 0xD800 && rune <= 0xDFFF);
 
   static void _requireUnicode(String value, String where) {
     if (_hasLoneSurrogate(value)) {
