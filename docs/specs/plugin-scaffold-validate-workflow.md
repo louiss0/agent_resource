@@ -29,9 +29,12 @@ behavior, run any client, or claim runtime activation.
 
 `plugin scaffold` becomes a **creation-focused guided forms workflow**. It
 authors fresh Skills, Agents, and MCP server entries into one target package.
-Migration and import are not part of this rework: they belong to a separately
-specified import or migration surface. There is no Fresh/Import/Both mode and
-no `--mode` flag.
+Import is an additive extension, not a mode: there is no Fresh/Import/Both
+mode and no `--mode` flag. The repeatable `--import-skill`, `--import-agent`,
+and `--import-mcp` locators and their validation posture are specified in
+[plugin-scaffold-import.md](plugin-scaffold-import.md); everything this
+amendment says about fresh authoring applies unchanged alongside them.
+Migration beyond single-resource import remains separately specified work.
 
 Noctua is the interaction foundation. Multi-step input is presented through
 Noctua `PaginatedForm` field sets, with Noctua fields, validation feedback,
@@ -58,6 +61,10 @@ agent_resource plugin scaffold <name> [description]
   --skill <name>         repeatable, name-only
   --agent <name>         repeatable, name-only
   --mcp <name>           repeatable, name-only
+  --import-skill <locator>   repeatable, see plugin-scaffold-import.md
+  --import-agent <locator>   repeatable, see plugin-scaffold-import.md
+  --import-mcp <locator>     repeatable, see plugin-scaffold-import.md
+  --approve-import <name>    repeatable, see plugin-scaffold-import.md
   --editor <command>
   --no-interactive
 
@@ -86,11 +93,21 @@ the generic target is a usage error.
 A name supplied through `--skill`, `--agent`, or `--mcp` is a commitment. In
 interactive operation the corresponding form displays that name as fixed text
 rather than an editable field. In `--no-interactive` operation that exact name
-selects the placeholder file or entry that is created.
+selects the placeholder file or entry that is created. The single exception
+is collision repair under
+[plugin-scaffold-import.md](plugin-scaffold-import.md): when a fresh resource
+collides with a selected import, the interactive repair may rename the fresh
+resource — never the import — because not-yet-authored content carries no
+external identity. Once the resource's authoring form begins, the name is
+fixed without exception.
 
 `--no-interactive` requires an explicit `--target` and at least one resource
-name flag. It conflicts with `--editor`. It never asks questions, opens an
-editor, creates instruction drafts, scans sources, or performs import work.
+name or import flag. It conflicts with `--editor`. It never asks questions,
+opens an editor, creates instruction drafts, or scans sources. Import flags
+remain valid in this mode: import processing follows the non-interactive
+validation posture of
+[plugin-scaffold-import.md](plugin-scaffold-import.md) — decision points are
+failures with precise diagnostics, never prompts, defaults, or skips.
 
 ### 0.3 Noctua interaction contract
 
@@ -152,14 +169,20 @@ The fixed logical order is:
 
 1. package target and destination;
 2. resource commitments and additional resource names;
-3. resources in strict global order **Skills → Agents → MCP**;
-4. shared metadata;
-5. target presentation and referenced icon/logo assets;
-6. emission and static validation;
-7. compact review, final confirmation, and immediate publication.
+3. the import phase of
+   [plugin-scaffold-import.md](plugin-scaffold-import.md) — acquisition,
+   inventory, explicit selection, conversion review, and collision check —
+   when import flags are present, before any fresh authoring so imported
+   identities and collisions are known first;
+4. resources in strict global order **Skills → Agents → MCP**;
+5. shared metadata;
+6. target presentation and referenced icon/logo assets;
+7. emission and static validation;
+8. compact review, final confirmation, and immediate publication.
 
 Generic hides the additional-Agent field and all Agent pages. Committed
-resource names cannot be removed or renamed. Within each type, flag-named
+resource names cannot be removed or renamed, excepting only the fresh-side
+collision repair of section 0.2. Within each type, flag-named
 entries are authored first in flag order; additional entries follow in the
 order declared in the setup form. A type may have only committed entries or
 only additional entries, but the complete plugin must contain at least one
@@ -519,10 +542,13 @@ In this operation:
 - the positional `<name>` and explicit `--target` are required because no
   target picker can run.
 - `--parent` defaults to the current directory.
-- at least one of `--skill`, `--agent`, or `--mcp` is required;
+- at least one of `--skill`, `--agent`, `--mcp`, or an import flag is
+  required;
 - resource names are validated and de-duplicated before anything is written;
-- no forms, prompts, editor launches, draft records, source scanning, import
-  inventory, or review are performed;
+- no forms, prompts, editor launches, draft records, source scanning beyond
+  the import acquisition/validation posture of
+  [plugin-scaffold-import.md](plugin-scaffold-import.md), or review are
+  performed;
 - the destination must be unoccupied and publication uses the same verified
   no-replace boundary as interactive scaffold;
 - output states plainly that placeholders are incomplete and may fail
@@ -620,8 +646,12 @@ plan stores, or package content before accepted publication.
 
 ### 0.13 Out of scope for this rework
 
-- Importing or migrating existing local/remote resources into a plugin. That
-  work requires a separate import/migration spec and command surface.
+- Migrating existing installations into a plugin with cutover or lifecycle
+  adoption. Single-resource import is no longer out of scope as a concept —
+  it is specified in
+  [plugin-scaffold-import.md](plugin-scaffold-import.md) — but it is
+  additional implementation work beyond this creation rework, and migration
+  of managed installations remains separately specified.
 - Unattended complete authoring, structured content flags, request files,
   TOML fragments, stdin bodies, body files, and JSON output for scaffold.
   `--no-interactive` creates placeholders only.

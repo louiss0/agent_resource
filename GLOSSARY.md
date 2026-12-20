@@ -312,3 +312,38 @@ metadata-fidelity guarantee.
 Where one effective value came from: an explicit argument, project
 configuration, user configuration, pack configuration, path detection, or a
 built-in default.
+
+## Plugin import
+
+**Import source**:
+One occurrence of `--import-skill`, `--import-agent`, or `--import-mcp` naming where one resource or resource container comes from: a local path or a remote repository URL. An import source is a locator, never a selection by itself.
+
+**Canonical remote locator**:
+The provider-native URL as the single source of truth for repository, ref, and path within the repository. No parallel ref or subpath fields exist, so nothing can contradict the URL. Recognized hosts are exactly `github.com`, `gitlab.com`, and `bitbucket.org`; enterprise or custom hosts are refused rather than probed or inferred.
+
+**Exact import locator**:
+A locator identifying exactly one resource: a local path ending at the skill folder, a local path ending at the agent file including its extension, a remote tree or blob URL, or a blob URL carrying an MCP server key fragment. Exactness is what makes a decision-free import possible.
+
+**Container locator**:
+A locator identifying a source that must be inventoried before selection: a remote repository root URL, or a local MCP configuration file. Inventory never selects; selection is explicit and interactive, and a non-interactive run that reaches one fails with diagnostics naming the required decision.
+
+**MCP server key fragment**:
+The `#server-key` suffix convention on a blob URL, identifying exactly one server entry inside the addressed configuration file. It is an application-owned addressing convention, not part of what the browser or provider resolves.
+
+**Imported resource identity**:
+The immutable natural identity of an imported resource: the skill folder name, the agent's native name as its harness profile determines it, or the MCP server key. Imported identities are never renamed, aliased, or rewritten; a name that cannot be used is a collision, not a rename opportunity.
+
+**Import conversion**:
+The full native conversion of a source resource into the form the plugin's target requires, across all supported harness profiles. Conversion is reviewed field by field; safety-significant omissions are refused outright, never approved.
+
+**Target fitness**:
+The representability of an imported resource in the plugin target's envelope after conversion and documented-equivalent mapping. Every resource kind is subject to it, not only agents; what the target cannot express is a validation failure detected as early as the target is known. An agent import into a target without agent support is the earliest-detectable instance.
+
+**Import collision**:
+A same-kind namespace collision between selected imports, or between an import and a fresh scaffolded resource. Collisions are never merged, overwritten, or aliased. Interactive repair offers deselection of an import always, and renaming of a fresh resource only — renaming is collision repair for not-yet-authored content, never a mutation of imported identity.
+
+**Import approval**:
+A per-resource blanket approval, bound to one named resource, covering its non-safety conversion omissions. It is explicit and per-resource precisely so that no approval covers unknown or unreviewed resources.
+
+**Import mode orthogonality**:
+The rule that import flags are valid in every scaffold mode — interactive, `--no-interactive`, and `--schema` — and modes never prohibit them. What differs is validation posture: interactive mode asks and repairs, while non-interactive validation fails with precise diagnostics naming each decision it could not make. It never silently defaults and never silently skips.
