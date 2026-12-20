@@ -56,12 +56,15 @@ PluginInventoryResult scanPluginImportContainer(
   final items = <PluginInventoryItem>[];
   var scannedDirs = 0;
   var seenEntries = 0;
-  var truncated = false;
+  var depthTruncated = false;
+  var budgetExhausted = false;
 
   void visit(fslib.Directory dir, int depth) {
-    if (truncated) return;
+    if (budgetExhausted) return;
+    // Depth overflow prunes only this branch; siblings keep scanning so a
+    // resource the operator knows exists elsewhere is still discovered.
     if (depth > maxDepth) {
-      truncated = true;
+      depthTruncated = true;
       return;
     }
     scannedDirs++;
@@ -69,7 +72,7 @@ PluginInventoryResult scanPluginImportContainer(
     for (final entity in entries) {
       seenEntries++;
       if (seenEntries > maxEntries) {
-        truncated = true;
+        budgetExhausted = true;
         return;
       }
       final name = pathContext.basename(entity.path);
@@ -95,6 +98,17 @@ PluginInventoryResult scanPluginImportContainer(
           if (text.startsWith('---') &&
               text.contains('\nname:') &&
               text.contains('\ndescription:')) {
+            items.add(
+              PluginInventoryItem(
+                kind: PluginInventoryKind.agent,
+                relativePath: rel,
+              ),
+            );
+          }
+        } else if (name.endsWith('.toml')) {
+          final text = entity.readAsStringSync();
+          if (text.contains('developer_instructions') ||
+              text.contains('name =')) {
             items.add(
               PluginInventoryItem(
                 kind: PluginInventoryKind.agent,
@@ -132,6 +146,6 @@ PluginInventoryResult scanPluginImportContainer(
   return PluginInventoryResult(
     items: items,
     scannedDirectories: scannedDirs,
-    truncated: truncated,
+    truncated: depthTruncated || budgetExhausted,
   );
 }

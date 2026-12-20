@@ -234,6 +234,16 @@ PluginImportedAgent _loadFrontmatterAgent(
   );
 }
 
+final RegExp _credentialFieldPattern = RegExp(
+  r'(token|secret|password|credential|api[_-]?key|authorization|bearer)',
+  caseSensitive: false,
+);
+
+/// Frontmatter/config keys that may carry credentials; omitting them is
+/// safety-significant and can never be approved away.
+bool _isSafetySignificantField(String field) =>
+    _credentialFieldPattern.hasMatch(field);
+
 PluginConversionReview _agentReview(String name, List<String> omittedFields) {
   const represented = <String>{'name', 'description', 'tools', 'developer_instructions'};
   return PluginConversionReview(
@@ -249,6 +259,7 @@ PluginConversionReview _agentReview(String name, List<String> omittedFields) {
           field: field,
           status: PluginFieldAccountStatus.unrepresentable,
           reason: 'no documented portable equivalent',
+          safetySignificant: _isSafetySignificantField(field),
         ),
     ],
   );
@@ -260,12 +271,18 @@ void _enforceAgentApprovals({
   required List<String> omittedFields,
   required Set<String> approvedNames,
 }) {
-  if (omittedFields.isEmpty || approvedNames.contains(name)) return;
-  throw PluginAgentImportException(
-    '--import-agent "$filePath": conversion of "$name" omits field(s) '
-    '${omittedFields.join(', ')} with no documented equivalent. '
-    'Approve explicitly with --approve-import $name.',
-  );
+  if (omittedFields.isEmpty) return;
+  try {
+    enforcePluginConversionApproval(
+      _agentReview(name, omittedFields),
+      approvedResources: approvedNames,
+    );
+  } on PluginConversionApprovalException catch (error) {
+    throw PluginAgentImportException(
+      '--import-agent "$filePath": ${error.message}',
+      exitCode: error.exitCode,
+    );
+  }
 }
 
 /// Checks case-variant agent collisions across [imported] and [freshNames].

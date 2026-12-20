@@ -20,14 +20,19 @@ import 'plugin_target.dart';
 final class PluginImportResolver {
   PluginImportResolver({
     this.fileSystem = const local.LocalFileSystem(),
-    this.workspaceRoot = 'plugin-import-workspace',
+    this.workspaceRoot,
     PluginRemoteAcquisitionService? acquisition,
   }) : _acquisition =
            acquisition ?? const PluginRemoteAcquisitionService();
 
   final fslib.FileSystem fileSystem;
-  final String workspaceRoot;
+
+  /// Root for materialization workspaces; when omitted, a fresh directory
+  /// under the system temp is created per acquisition so remote checkouts
+  /// stay inert and outside the working tree.
+  final String? workspaceRoot;
   final PluginRemoteAcquisitionService _acquisition;
+  String? _tempWorkspaceRoot;
 
   var _workspaceCounter = 0;
 
@@ -37,8 +42,13 @@ final class PluginImportResolver {
   /// survives into the published package.
   final List<String> evidence = <String>[];
 
-  String _nextWorkspace() =>
-      fileSystem.path.join(workspaceRoot, '${_workspaceCounter++}');
+  String _nextWorkspace() {
+    final root = workspaceRoot ??
+        (_tempWorkspaceRoot ??= fileSystem.systemTempDirectory
+            .createTempSync('plugin-import-')
+            .path);
+    return fileSystem.path.join(root, '${_workspaceCounter++}');
+  }
 
   Future<PluginImportedSkill> resolveSkill(
     String locator, {
@@ -86,22 +96,24 @@ final class PluginImportResolver {
       return imported;
     }
     final parsed = parsePluginRemoteLocator(locator);
-    switch (parsed.kind) {
-      case PluginRemoteLocatorKind.blob:
-      case PluginRemoteLocatorKind.fragment:
-        break;
-      case PluginRemoteLocatorKind.container:
-        throw PluginRemoteLocatorException(
-          '$sourceLabel "$locator": repository containers require inventory '
-          'selection, which is not yet supported.',
-          category: PluginRemoteFailureCategory.containerUnsupported,
-        );
-      default:
-        throw PluginRemoteLocatorException(
-          '$sourceLabel "$locator": expected an agent file locator '
-          '(blob URL or #<ref>:<path> fragment).',
-          category: PluginRemoteFailureCategory.invalidLocator,
-        );
+    if (parsed.kind == PluginRemoteLocatorKind.container) {
+      throw PluginRemoteLocatorException(
+        '$sourceLabel "$locator": repository containers require inventory '
+        'selection, which is not yet supported.',
+        category: PluginRemoteFailureCategory.containerUnsupported,
+      );
+    }
+    // Bitbucket /src/ URLs address files or directories alike.
+    final isExactFile =
+        parsed.kind == PluginRemoteLocatorKind.blob ||
+        parsed.kind == PluginRemoteLocatorKind.fragment ||
+        (parsed.kind == PluginRemoteLocatorKind.tree && parsed.isBitbucket);
+    if (!isExactFile) {
+      throw PluginRemoteLocatorException(
+        '$sourceLabel "$locator": expected an agent file locator '
+        '(blob URL or #<ref>:<path> fragment).',
+        category: PluginRemoteFailureCategory.invalidLocator,
+      );
     }
     final acquired = await _acquire(parsed, locator);
     final imported = loadLocalExactAgent(
@@ -124,31 +136,44 @@ final class PluginImportResolver {
         return loadLocalMcpServer(locator, fileSystem: fileSystem);
       }
       final rawKey = locator.substring(hashIndex + 1);
+      String? entryKey;
+      if (rawKey.isNotEmpty) {
+        try {
+          entryKey = Uri.decodeComponent(rawKey);
+        } on FormatException {
+          throw PluginRemoteLocatorException(
+            '$sourceLabel "$locator": malformed #server-key fragment.',
+            category: PluginRemoteFailureCategory.invalidLocator,
+          );
+        }
+      }
       return loadLocalMcpServer(
         locator.substring(0, hashIndex),
-        entryKey: rawKey.isEmpty ? null : Uri.decodeComponent(rawKey),
+        entryKey: entryKey,
         fileSystem: fileSystem,
       );
     }
     final parsed = parsePluginRemoteLocator(locator);
-    switch (parsed.kind) {
-      case PluginRemoteLocatorKind.blob:
-      case PluginRemoteLocatorKind.fragment:
-      case PluginRemoteLocatorKind.blobWithKey:
-      case PluginRemoteLocatorKind.fragmentWithKey:
-        break;
-      case PluginRemoteLocatorKind.container:
-        throw PluginRemoteLocatorException(
-          '$sourceLabel "$locator": repository containers require inventory '
-          'selection, which is not yet supported.',
-          category: PluginRemoteFailureCategory.containerUnsupported,
-        );
-      default:
-        throw PluginRemoteLocatorException(
-          '$sourceLabel "$locator": expected an MCP document locator '
-          '(blob URL or fragment).',
-          category: PluginRemoteFailureCategory.invalidLocator,
-        );
+    if (parsed.kind == PluginRemoteLocatorKind.container) {
+      throw PluginRemoteLocatorException(
+        '$sourceLabel "$locator": repository containers require inventory '
+        'selection, which is not yet supported.',
+        category: PluginRemoteFailureCategory.containerUnsupported,
+      );
+    }
+    // Bitbucket /src/ URLs address files or directories alike.
+    final isExactFile =
+        parsed.kind == PluginRemoteLocatorKind.blob ||
+        parsed.kind == PluginRemoteLocatorKind.fragment ||
+        parsed.kind == PluginRemoteLocatorKind.blobWithKey ||
+        parsed.kind == PluginRemoteLocatorKind.fragmentWithKey ||
+        (parsed.kind == PluginRemoteLocatorKind.tree && parsed.isBitbucket);
+    if (!isExactFile) {
+      throw PluginRemoteLocatorException(
+        '$sourceLabel "$locator": expected an MCP document locator '
+        '(blob URL or fragment).',
+        category: PluginRemoteFailureCategory.invalidLocator,
+      );
     }
     final acquired = await _acquire(parsed, locator);
     return loadLocalMcpServer(

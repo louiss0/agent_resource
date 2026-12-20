@@ -15,6 +15,7 @@ import '../plugin_package_emitter.dart';
 import '../plugin_package_report.dart';
 import '../plugin_package_source.dart';
 import '../plugin_agent_import.dart';
+import '../plugin_import_collisions.dart';
 import '../plugin_import_inventory.dart';
 import '../plugin_import_resolver.dart';
 import '../plugin_mcp_import.dart';
@@ -62,12 +63,13 @@ typedef PluginInteractivePackageValidation = PluginPackageReport Function(
   PluginEmittedPackage package,
 );
 
-/// Runs the container-inventory multi-select form.
+/// Runs a multi-select form: inventory selection, or collision repair.
 typedef PluginInteractiveSelectionRunner =
     Future<FormSessionResult<List<String>>> Function(
       String sourceLabel,
       List<PluginInventoryItem> items, {
       required bool truncated,
+      String? note,
     });
 
 /// Validates an emitted package in a private in-memory filesystem.
@@ -278,14 +280,26 @@ class PluginInteractiveScaffoldWorkflow {
         if (_isContainerLocator(locator)) continue;
         importedSkills.add(await resolver.resolveSkill(locator));
       }
+      await _repairCollisions(
+        kind: PluginInventoryKind.skill,
+        label: 'Skill collision repair',
+        check: () => checkPluginSkillCollisions(
+          imported: importedSkills,
+          freshNames: _freshNames(
+            setup,
+            PluginCreationResourceType.skill,
+          ),
+        ),
+        dropImported: (names) =>
+            importedSkills.removeWhere((i) => names.contains(i.name)),
+      );
       throwIfPluginSkillCollisions(
         checkPluginSkillCollisions(
           imported: importedSkills,
-          freshNames: <String>[
-            for (final resource in setup.resourcesInAuthoringOrder)
-              if (resource.type == PluginCreationResourceType.skill)
-                resource.name,
-          ],
+          freshNames: _freshNames(
+            setup,
+            PluginCreationResourceType.skill,
+          ),
         ),
       );
       for (final locator in importAgentLocators) {
@@ -298,13 +312,22 @@ class PluginInteractiveScaffoldWorkflow {
           ),
         );
       }
+      await _repairCollisions(
+        kind: PluginInventoryKind.agent,
+        label: 'Agent collision repair',
+        check: () => findPluginImportCollisions(
+          importedNames: <String>[for (final i in importedAgents) i.name],
+          freshNames: _freshNames(setup, PluginCreationResourceType.agent),
+          noun: 'Agent',
+          flag: '--import-agent',
+          caseInsensitive: true,
+        ),
+        dropImported: (names) =>
+            importedAgents.removeWhere((i) => names.contains(i.name)),
+      );
       throwIfPluginAgentCollisions(
         imported: importedAgents,
-        freshNames: <String>[
-          for (final resource in setup.resourcesInAuthoringOrder)
-            if (resource.type == PluginCreationResourceType.agent)
-              resource.name,
-        ],
+        freshNames: _freshNames(setup, PluginCreationResourceType.agent),
       );
       for (final locator in importMcpLocators) {
         if (_isContainerLocator(locator) ||
@@ -313,14 +336,43 @@ class PluginInteractiveScaffoldWorkflow {
         }
         importedMcps.add(await resolver.resolveMcp(locator));
       }
+      await _repairCollisions(
+        kind: PluginInventoryKind.mcpServer,
+        label: 'MCP collision repair',
+        check: () => findPluginImportCollisions(
+          importedNames: <String>[for (final i in importedMcps) i.name],
+          freshNames: _freshNames(
+            setup,
+            PluginCreationResourceType.mcpServer,
+          ),
+          noun: 'MCP server',
+          flag: '--import-mcp',
+          caseInsensitive: false,
+        ),
+        dropImported: (names) =>
+            importedMcps.removeWhere((i) => names.contains(i.name)),
+      );
       throwIfPluginMcpCollisions(
         imported: importedMcps,
-        freshNames: <String>[
-          for (final resource in setup.resourcesInAuthoringOrder)
-            if (resource.type == PluginCreationResourceType.mcpServer)
-              resource.name,
-        ],
+        freshNames: _freshNames(
+          setup,
+          PluginCreationResourceType.mcpServer,
+        ),
       );
+      for (final approved in approvedNames) {
+        final bound = <String>{
+          for (final i in importedSkills) i.name,
+          for (final i in importedAgents) i.name,
+          for (final i in importedMcps) i.name,
+        }.contains(approved);
+        if (!bound) {
+          throw MambaException(
+            '--approve-import "$approved" does not name any imported '
+            'resource.',
+            exitCode: 4,
+          );
+        }
+      }
     } on PluginSkillImportException catch (error) {
       throw MambaException(error.message, exitCode: error.exitCode);
     } on PluginAgentImportException catch (error) {
@@ -438,6 +490,60 @@ class PluginInteractiveScaffoldWorkflow {
     }
 
     return _successOutput(setup: setup, evidence: resolver.evidence);
+  }
+
+  List<String> _freshNames(
+    PluginCreationSetup setup,
+    PluginCreationResourceType type,
+  ) {
+    return <String>[
+      for (final resource in setup.resourcesInAuthoringOrder)
+        if (resource.type == type) resource.name,
+    ];
+  }
+
+  /// Collision repair: the operator explicitly deselects colliding imports
+  /// (or cancels); surviving collisions fail with the normal diagnostic.
+  Future<void> _repairCollisions({
+    required PluginInventoryKind kind,
+    required String label,
+    required List<PluginImportCollision> Function() check,
+    required void Function(Set<String> dropped) dropImported,
+  }) async {
+    var collisions = check();
+    if (collisions.isEmpty) return;
+    final involved = <String>{
+      for (final c in collisions) ...<String>[
+        c.importedName,
+        if (c.kind == PluginImportCollisionKind.importToImport) c.otherName,
+      ],
+    };
+    final items = <PluginInventoryItem>[
+      for (final name in involved)
+        PluginInventoryItem(kind: kind, relativePath: 'import:$name'),
+    ];
+    final deselected = await _runSelection(
+      label,
+      items,
+      truncated: false,
+      note:
+          'Collision repair: check each import to deselect, or cancel. '
+          'Fresh names can be renamed by going back through setup.',
+    );
+    dropImported(<String>{
+      for (final id in deselected)
+        items
+            .firstWhere((i) => i.qualifiedId == id)
+            .relativePath
+            .substring('import:'.length),
+    });
+    collisions = check();
+    if (collisions.isNotEmpty) {
+      throw MambaException(
+        collisions.map((c) => c.formatDiagnostic()).join('\n'),
+        exitCode: 4,
+      );
+    }
   }
 
   bool _isContainerLocator(String locator) {
@@ -561,14 +667,16 @@ class PluginInteractiveScaffoldWorkflow {
     String sourceLabel,
     List<PluginInventoryItem> items, {
     required bool truncated,
+    String? note,
   }) async {
     final runner = _selectionRunner;
     final result = runner != null
-        ? await runner(sourceLabel, items, truncated: truncated)
+        ? await runner(sourceLabel, items, truncated: truncated, note: note)
         : await PluginImportSelectionForm(
             sourceLabel: sourceLabel,
             items: items,
             truncated: truncated,
+            note: note,
           ).run(_forms);
     return _requireCompleted(
       result,

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:agent_resource/agent_resource.dart';
 import 'package:agent_resource/plugin_scaffold.dart';
 import 'package:agent_resource/src/lifecycle/management_documents.dart';
+import 'package:agent_resource/src/plugin/plugin_import_collisions.dart';
 import 'package:agent_resource/src/plugin/plugin_skill_import.dart';
 import 'package:agent_resource/src/services/plugin_publication_service.dart';
 import 'package:agent_resource/src/services/plugin_scaffold_setup_service.dart';
@@ -87,8 +88,8 @@ void main() {
       );
 
       expect(collisions, hasLength(2));
-      expect(collisions[0].kind, PluginSkillCollisionKind.importToImport);
-      expect(collisions[1].kind, PluginSkillCollisionKind.freshToImport);
+      expect(collisions[0].kind, PluginImportCollisionKind.importToImport);
+      expect(collisions[1].kind, PluginImportCollisionKind.freshToImport);
     });
   });
 

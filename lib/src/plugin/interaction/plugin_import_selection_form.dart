@@ -15,6 +15,7 @@ final class PluginImportSelectionForm {
     required this.sourceLabel,
     required this.items,
     this.truncated = false,
+    this.note,
   });
 
   /// The container locator being inventoried.
@@ -25,6 +26,9 @@ final class PluginImportSelectionForm {
 
   /// Whether the scan hit a depth or entry budget.
   final bool truncated;
+
+  /// Optional replacement explanatory note (e.g. collision repair).
+  final String? note;
 
   Future<FormSessionResult<List<String>>> run(
     NoctuaFormSessionAdapter forms,
@@ -38,10 +42,12 @@ final class PluginImportSelectionForm {
             name: 'Import inventory: $sourceLabel',
             children: <Component>[
               FormNote(
-                'Select the resources to import. Each entry is '
-                'source- and kind-qualified; everything is deselected '
-                'by default.${truncated ? ' The scan hit its budget; not '
-                'everything may have been inventoried.' : ''}',
+                note ??
+                    'Select the resources to import. Each entry is '
+                        'source- and kind-qualified; everything is '
+                        'deselected by default.'
+                        '${truncated ? ' The scan hit its budget; not '
+                            'everything may have been inventoried.' : ''}',
               ),
               for (final item in items)
                 CheckboxField(label: item.qualifiedId),

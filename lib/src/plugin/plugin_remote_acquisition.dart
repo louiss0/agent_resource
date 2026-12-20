@@ -65,8 +65,6 @@ final class PluginRemoteAcquisitionService {
 
   final PluginGitRunner _runGit;
 
-  Future<ProcessResult> _runGitPublic(List<String> args) => _runGit(args);
-
   /// Resolves [locator] against `git ls-remote` output.
   ///
   /// Container locators are refused with [PluginRemoteFailureCategory.containerUnsupported].
@@ -202,7 +200,7 @@ extension PluginContainerAcquisition on PluginRemoteAcquisitionService {
         category: PluginRemoteFailureCategory.invalidLocator,
       );
     }
-    final result = await _runGitPublic(
+    final result = await _runGit(
       <String>[
         'clone',
         '--depth=1',

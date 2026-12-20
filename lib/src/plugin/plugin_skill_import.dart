@@ -29,45 +29,6 @@ final class PluginImportedSkill {
   String get name => skill.name;
 }
 
-/// Kind of same-kind skill collision.
-enum PluginSkillCollisionKind {
-  /// Two imported skills collide with each other.
-  importToImport,
-
-  /// A fresh skill name collides with an imported skill.
-  freshToImport,
-}
-
-/// One detected same-kind skill namespace collision.
-final class PluginSkillCollision {
-  const PluginSkillCollision({
-    required this.kind,
-    required this.importedName,
-    required this.otherName,
-    this.importedSource,
-  });
-
-  final PluginSkillCollisionKind kind;
-  final String importedName;
-  final String otherName;
-  final String? importedSource;
-
-  String formatDiagnostic() {
-    return switch (kind) {
-      PluginSkillCollisionKind.importToImport =>
-        'Skill import collision (import vs import): '
-            '"$importedName" collides with "$otherName". '
-            'Imported skill identities are immutable; deselect one of the '
-            'conflicting --import-skill flags.',
-      PluginSkillCollisionKind.freshToImport =>
-        'Skill collision (fresh vs import): '
-            'fresh skill "$otherName" collides with imported skill '
-            '"$importedName". Rename the fresh --skill or deselect the '
-            'conflicting --import-skill.',
-    };
-  }
-}
-
 /// Loads one exact local skill folder into the canonical [PluginSkill] model.
 ///
 /// The locator must point directly to a directory containing `SKILL.md`.
@@ -134,11 +95,11 @@ PluginImportedSkill loadLocalExactSkill(
 
 /// Checks same-kind skill namespace collisions (case-insensitive) among
 /// [imported] skills and between [imported] skills and [freshNames].
-List<PluginSkillCollision> checkPluginSkillCollisions({
+List<PluginImportCollision> checkPluginSkillCollisions({
   required List<PluginImportedSkill> imported,
   required List<String> freshNames,
 }) {
-  final collisions = findPluginImportCollisions(
+  return findPluginImportCollisions(
     importedNames: <String>[for (final entry in imported) entry.name],
     freshNames: freshNames,
     noun: 'Skill',
@@ -146,21 +107,10 @@ List<PluginSkillCollision> checkPluginSkillCollisions({
     caseInsensitive: true,
     importedSources: <String?>[for (final entry in imported) entry.sourcePath],
   );
-  return <PluginSkillCollision>[
-    for (final c in collisions)
-      PluginSkillCollision(
-        kind: c.kind == PluginImportCollisionKind.importToImport
-            ? PluginSkillCollisionKind.importToImport
-            : PluginSkillCollisionKind.freshToImport,
-        importedName: c.importedName,
-        otherName: c.otherName,
-        importedSource: c.importedSource,
-      ),
-  ];
 }
 
 /// Throws [PluginSkillImportException] if any collision exists.
-void throwIfPluginSkillCollisions(List<PluginSkillCollision> collisions) {
+void throwIfPluginSkillCollisions(List<PluginImportCollision> collisions) {
   if (collisions.isEmpty) return;
   final message = collisions.map((c) => c.formatDiagnostic()).join('\n');
   throw PluginSkillImportException(message, exitCode: 4);

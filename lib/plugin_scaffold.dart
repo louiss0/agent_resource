@@ -446,6 +446,14 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
     } on PluginRemoteLocatorException catch (error) {
       throw MambaException(error.message, exitCode: error.exitCode);
     }
+    _ensureApprovalsBound(
+      approvedNames,
+      <String>{
+        for (final i in importedSkills) i.name,
+        for (final i in importedAgents) i.name,
+        for (final i in importedMcps) i.name,
+      },
+    );
     final destination = _resolveDestination(parent, cwd, seed.packageName);
     final placeholderSource = const PluginPlaceholderSourceBuilder().build(
       name: seed.packageName,
@@ -617,6 +625,14 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
     } on PluginRemoteLocatorException catch (error) {
       throw MambaException(error.message, exitCode: error.exitCode);
     }
+    _ensureApprovalsBound(
+      approvedNames,
+      <String>{
+        for (final i in importedSkills) i.name,
+        for (final i in importedAgents) i.name,
+        for (final i in importedMcps) i.name,
+      },
+    );
 
     final destination = _resolveDestination(parent, cwd, packageName);
 
@@ -690,6 +706,22 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
       buffer.writeln('Import evidence: $line');
     }
     return buffer.toString();
+  }
+
+  /// `--approve-import` binds to a resource name precisely, so an approval
+  /// can never cover an unknown or unreviewed resource.
+  void _ensureApprovalsBound(
+    Set<String> approvedNames,
+    Set<String> importedNames,
+  ) {
+    for (final name in approvedNames) {
+      if (!importedNames.contains(name)) {
+        throw MambaException(
+          '--approve-import "$name" does not name any imported resource.',
+          exitCode: 4,
+        );
+      }
+    }
   }
 
   /// Publishes [request] through the boundary matching the destination
