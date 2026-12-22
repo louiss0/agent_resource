@@ -17,6 +17,8 @@ agent_resource transfer
   [--move <occurrence-id>=<scope>/<harness>/<kind> ...]
   [--harness-version <harness>=<version> ...]
   [--apply] [--interactive | --unattended]
+  [--recovery list|inspect|rollback|complete]
+  [--transaction-id <trx-id>]
   [--format text|json]
   [--operation-dir <directory/>] [--project-root <directory/>]
   [--home <directory/>] [--claude-config-dir <directory/>]
@@ -51,11 +53,17 @@ destination, verifies each staged publication, and retires an ordinary source
 only after all destinations are verified. A directory symlink transfers only
 the selected exposure; its linked target is retained.
 
-Existing lifecycle records are updated only when discovery found a matching
-managed record. An unmanaged destination is not adopted. A changed source,
-destination, link, or harness profile invalidates the plan and requires fresh
-discovery. Interrupted work leaves transfer evidence under the selected state
-root rather than guessing that a partial filesystem is safe.
+Managed lifecycle records are refused by this transfer engine; they must be
+moved through the lifecycle coordinator so artifact identity, backups, and
+cross-scope ledger membership remain transactional. An unmanaged destination is
+never adopted. Canonical, linked, and shared routes remain on their dedicated
+lifecycle workflows. Linked sources may relocate only without changing kind or
+native form. A changed source, destination, link, or harness profile invalidates the
+plan and requires fresh discovery. Interrupted work leaves durable transfer
+evidence under the project lifecycle state root. Use `--recovery list` or
+`--recovery inspect --transaction-id <id>` to review it, then explicitly apply
+`--recovery rollback` or `--recovery complete`; changed or substituted evidence
+fails closed.
 
 The support matrix distinguishes documentation-targeted profile support from
 runtime verification. Transfer support does not claim that a harness activated

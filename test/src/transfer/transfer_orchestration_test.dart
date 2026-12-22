@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:agent_resource/src/services/lifecycle_state_service.dart';
 import 'package:agent_resource/src/transfer/transfer_discovery.dart';
 import 'package:agent_resource/src/transfer/transfer_fingerprint.dart';
@@ -5,6 +7,7 @@ import 'package:agent_resource/src/transfer/transfer_occurrence.dart';
 import 'package:agent_resource/src/transfer/transfer_orchestration_service.dart';
 import 'package:agent_resource/src/transfer/transfer_profile.dart';
 import 'package:file/file.dart' as fslib;
+import 'package:mamba/mamba.dart';
 import 'package:file/memory.dart';
 import 'package:test/test.dart';
 
@@ -186,5 +189,69 @@ void main() {
       result.plan.blocks.map((block) => block.code),
       contains('TARGET_OCCUPIED'),
     );
+  });
+
+  test(
+    'refuses a commit when a protected source changes after planning',
+    () async {
+      skill('${project.path}/.claude/skills', 'drift');
+      final view = await occurrence('claude', 'drift');
+      final transfer = service();
+      final plan = await transfer.plan(<TransferMoveRequest>[
+        TransferMoveRequest(
+          occurrenceId: view.occurrenceId,
+          destinationNamespace: 'user/claude/skill',
+        ),
+      ], harnessVersions: versions);
+      fs
+          .file('${view.path}/SKILL.md')
+          .writeAsStringSync(
+            '---\nname: drift\ndescription: Changed.\n---\nChanged.\n',
+          );
+
+      await expectLater(
+        transfer.commit(plan, harnessVersions: versions),
+        throwsA(isA<MambaException>()),
+      );
+      expect(fs.typeSync(view.path), fslib.FileSystemEntityType.directory);
+    },
+  );
+
+  test('recovers a published target from durable transfer evidence', () async {
+    final target = '${home.path}/.claude/skills/recovery';
+    fs.directory(target).createSync(recursive: true);
+    fs.file('$target/SKILL.md').writeAsStringSync('recovery');
+    final observation = TransferFingerprint(fs: fs).observe(target);
+    final transaction = TransferTransaction(
+      transactionId: 'trx_${'a' * 24}',
+      planId: 'plan-recovery',
+      phase: 'recovery-required',
+      groups: const <Map<String, Object?>>[],
+      destinations: <Map<String, Object?>>[
+        <String, Object?>{
+          'namespace': 'user/claude/skill',
+          'targetPath': target,
+        },
+      ],
+      createdAt: '2026-01-01T00:00:00Z',
+      stagingRoot: '${project.path}/.agent-resource/stale-stage',
+      publishedPaths: <String>[target],
+      stagedDestinations: <String, TransferSourceObservation>{
+        target: observation,
+      },
+    );
+    final evidence = fs.directory('${project.path}/.agent-resource/transfers')
+      ..createSync(recursive: true);
+    fs
+        .file('${evidence.path}/${transaction.transactionId}.json')
+        .writeAsStringSync(jsonEncode(transaction.toJson()));
+
+    final recovered = await service().recover(
+      transaction.transactionId,
+      action: TransferRecoveryAction.rollback,
+    );
+
+    expect(recovered.phase, 'rolled-back');
+    expect(fs.typeSync(target), fslib.FileSystemEntityType.notFound);
   });
 }

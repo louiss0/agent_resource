@@ -21,10 +21,12 @@ only after the submitted partition is converted into a fresh typed plan.
 
 Group occurrence views sharing a native path into one protected source
 operation. Fan-out is allowed, duplicate destination namespaces and physical
-target collisions are refused, and equivalent destinations are coalesced and
-disclosed. Symlink transfers rehome only the selected exposure. Ordinary files
-and directories are staged, verified at every destination, and retired only
-after the complete batch reaches its commit point.
+target collisions are refused, and compatible views assigned to one literal
+namespace are coalesced and disclosed. Symlink transfers rehome only the
+selected exposure without changing kind or native form. Ordinary files and
+directories are staged, verified at every destination, and retired only after
+the complete batch reaches its commit point under the lifecycle coordination
+domain.
 
 The target namespace selects the resulting resource kind and the target
 harness profile selects the native representation. Prompt/Skill conversion is
@@ -33,9 +35,12 @@ semantics block the batch. Unknown harness versions never receive a fabricated
 Prompt profile.
 
 Discovery can authorize moving an unmanaged source, but it never grants
-ownership to an unmanaged destination. Existing lifecycle records are updated
-only when a matching managed record exists. Transfer evidence is retained for
-interrupted work and recovery is inspection-first.
+ownership to an unmanaged destination. Managed occurrences are refused by this
+engine until the lifecycle coordinator can reconcile identity, backups, and
+cross-scope ledger membership transactionally. Canonical, linked, and shared
+routes remain on their dedicated lifecycle workflows. Transfer evidence is
+retained for interrupted work; `--recovery list` and `--recovery inspect` are
+read-only, while rollback or completion requires an explicit reviewed apply.
 
 ## Consequences
 

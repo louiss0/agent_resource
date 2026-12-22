@@ -5,6 +5,10 @@ import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 import 'package:yaml/yaml.dart';
+// ignore: implementation_imports
+import 'package:yaml/src/event.dart' as yaml_event;
+// ignore: implementation_imports
+import 'package:yaml/src/parser.dart' as yaml_parser;
 
 import '../harness/harness_catalog.dart';
 import '../prompt_resource_path_scanner.dart';
@@ -183,6 +187,10 @@ final class TransferTransaction {
     required this.destinations,
     required this.createdAt,
     required this.stagingRoot,
+    this.publishedPaths = const <String>[],
+    this.retiredPaths = const <String>[],
+    this.stagedDestinations = const <String, TransferSourceObservation>{},
+    this.error,
   });
 
   final String transactionId;
@@ -192,8 +200,92 @@ final class TransferTransaction {
   final List<Map<String, Object?>> destinations;
   final String createdAt;
   final String stagingRoot;
+  final List<String> publishedPaths;
+  final List<String> retiredPaths;
+  final Map<String, TransferSourceObservation> stagedDestinations;
+  final String? error;
+
+  factory TransferTransaction.fromJson(Object? value) {
+    if (value is! Map) {
+      throw const FormatException('Transfer transaction must be an object.');
+    }
+    String requiredString(String key) {
+      final item = value[key];
+      if (item is! String || item.isEmpty) {
+        throw FormatException('Transfer transaction field $key is invalid.');
+      }
+      return item;
+    }
+
+    List<Map<String, Object?>> maps(String key) {
+      final item = value[key];
+      if (item is! List) {
+        throw FormatException('Transfer transaction field $key is invalid.');
+      }
+      return [
+        for (final entry in item)
+          if (entry is Map)
+            Map<String, Object?>.from(entry)
+          else
+            throw FormatException(
+              'Transfer transaction field $key is invalid.',
+            ),
+      ];
+    }
+
+    List<String> strings(String key) {
+      final item = value[key];
+      if (item == null) return const <String>[];
+      if (item is! List || item.any((entry) => entry is! String)) {
+        throw FormatException('Transfer transaction field $key is invalid.');
+      }
+      return [for (final entry in item) entry as String];
+    }
+
+    final schemaVersion = value['schemaVersion'];
+    if (schemaVersion != null && schemaVersion != 2) {
+      throw const FormatException('Unsupported transfer evidence schema.');
+    }
+    final staged = <String, TransferSourceObservation>{};
+    final stagedValue = value['stagedDestinations'];
+    if (stagedValue != null && stagedValue is! Map) {
+      throw const FormatException('Staged destinations are invalid.');
+    }
+    if (stagedValue is Map) {
+      for (final entry in stagedValue.entries) {
+        if (entry.key is! String) {
+          throw const FormatException('Staged destination key is invalid.');
+        }
+        staged[entry.key as String] = TransferSourceObservation.fromJson(
+          entry.value,
+        );
+      }
+    }
+    return TransferTransaction(
+      transactionId: requiredString('transactionId'),
+      planId: requiredString('planId'),
+      phase: requiredString('phase'),
+      groups: maps('groups'),
+      destinations: maps('destinations'),
+      createdAt: requiredString('createdAt'),
+      stagingRoot: requiredString('stagingRoot'),
+      publishedPaths: strings('publishedPaths'),
+      retiredPaths: strings('retiredPaths'),
+      stagedDestinations: Map<String, TransferSourceObservation>.unmodifiable(
+        staged,
+      ),
+      error: value['error'] == null
+          ? null
+          : value['error'] is String
+          ? value['error'] as String
+          : throw const FormatException(
+              'Transfer transaction error is invalid.',
+            ),
+    );
+  }
 
   Map<String, Object?> toJson() => <String, Object?>{
+    'schemaVersion': 2,
     'transactionId': transactionId,
     'planId': planId,
     'phase': phase,
@@ -201,8 +293,17 @@ final class TransferTransaction {
     'destinations': destinations,
     'createdAt': createdAt,
     'stagingRoot': stagingRoot,
+    'publishedPaths': publishedPaths,
+    'retiredPaths': retiredPaths,
+    'stagedDestinations': {
+      for (final entry in stagedDestinations.entries)
+        entry.key: entry.value.toJson(),
+    },
+    if (error != null) 'error': error,
   };
 }
+
+enum TransferRecoveryAction { rollback, complete }
 
 /// Orchestrates reviewed cross-harness Skill and Prompt transfers.
 ///
@@ -210,8 +311,11 @@ final class TransferTransaction {
 /// produces the complete field account and every blocking refusal.
 /// Committing re-derives the plan, refuses any drift, stages every
 /// destination, verifies staged content, publishes, retires sources, and
-/// updates matching management records. An interruption persists a
-/// transaction record as reviewed recovery evidence.
+/// records durable recovery evidence. Managed records are refused until the
+/// lifecycle coordinator can reconcile identity, backups, and cross-scope
+/// ledger membership transactionally. Unmanaged transactions can be inspected
+/// and recovered conservatively.
+
 final class TransferOrchestrationService {
   TransferOrchestrationService({
     required this.state,
@@ -417,17 +521,74 @@ final class TransferOrchestrationService {
           );
           continue;
         }
+        if (view.managed) {
+          blocks.add(
+            TransferPlanBlock(
+              code: 'MANAGED_TRANSFER_UNSUPPORTED',
+              message:
+                  'Managed occurrences require the lifecycle coordinator; '
+                  'this engine refuses speculative ledger transitions.',
+              occurrenceId: view.occurrenceId,
+              namespace: namespace.id,
+            ),
+          );
+          continue;
+        }
+        final targetForm = namespace.kind == TransferResourceKind.prompt
+            ? TransferProfileCatalog.profileFor(namespace.harness).promptForm
+            : null;
+        final sameNativeForm =
+            namespace.kind == view.kind &&
+            ((view.nativeForm == 'skill' &&
+                    namespace.kind == TransferResourceKind.skill) ||
+                (view.nativeForm == 'prompt-template' &&
+                    targetForm == TransferPromptForm.template) ||
+                (view.nativeForm == 'skill-backed-prompt' &&
+                    targetForm == TransferPromptForm.skillBacked));
+        if (view.isLink && !sameNativeForm) {
+          blocks.add(
+            TransferPlanBlock(
+              code: 'LINK_CONVERSION_UNSUPPORTED',
+              message:
+                  'Linked sources may only relocate without changing kind or '
+                  'native form.',
+              occurrenceId: view.occurrenceId,
+              namespace: namespace.id,
+            ),
+          );
+          continue;
+        }
         final key = targetPath;
         final builder = destinationKeys.putIfAbsent(
           key,
           () =>
               _DestinationBuilder(namespace: namespace, targetPath: targetPath),
         );
-        if (builder.namespace.id != namespace.id &&
-            !builder.coalescedNamespaces.any(
-              (item) => item.id == namespace.id,
-            )) {
-          builder.coalescedNamespaces.add(namespace);
+        if (builder.namespace.id != namespace.id) {
+          final builderForm =
+              builder.namespace.kind == TransferResourceKind.prompt
+              ? TransferProfileCatalog.profileFor(builder.namespace.harness)
+                    .promptForm
+              : null;
+          if (builder.namespace.kind != namespace.kind ||
+              builderForm != targetForm) {
+            blocks.add(
+              TransferPlanBlock(
+                code: 'PHYSICAL_TARGET_COLLISION',
+                message:
+                    'Multiple literal namespaces resolve to one physical '
+                    'target with incompatible native forms.',
+                occurrenceId: view.occurrenceId,
+                namespace: namespace.id,
+              ),
+            );
+            continue;
+          }
+          if (!builder.coalescedNamespaces.any(
+            (item) => item.id == namespace.id,
+          )) {
+            builder.coalescedNamespaces.add(namespace);
+          }
         }
         builder.views.add(view);
       }
@@ -489,6 +650,18 @@ final class TransferOrchestrationService {
           await _assessConversion(view, builder.namespace, harnessVersions),
         );
       }
+      if (conversions.map((item) => jsonEncode(item.toJson())).toSet().length >
+          1) {
+        blocks.add(
+          TransferPlanBlock(
+            code: 'COALESCED_CONVERSION_CONFLICT',
+            message:
+                'Coalesced source views require different rendered output; '
+                'assign only one compatible view to this target.',
+            namespace: builder.namespace.id,
+          ),
+        );
+      }
       // Contradictory coalescing: two different sources demanding one
       // physical target are refused unless they are the same path.
       final sourcePaths = builder.views.map((view) => view.path).toSet();
@@ -534,6 +707,7 @@ final class TransferOrchestrationService {
     }
 
     final payload = jsonEncode(<String, Object?>{
+      'harnessVersions': harnessVersions,
       'groups': [for (final group in groups) group.toJson()],
       'destinations': [for (final d in destinations) d.toJson()],
       'blocks': [for (final block in blocks) block.toJson()],
@@ -597,8 +771,12 @@ final class TransferOrchestrationService {
     List<InstallationRecord> records;
     try {
       records = state.records(context);
-    } on Exception {
-      return null;
+    } on Exception catch (error) {
+      throw MambaException(
+        'Transfer planning could not read lifecycle state; refusing to infer '
+        'an unmanaged destination: $error',
+        exitCode: 6,
+      );
     }
     for (final record in records) {
       if (record.lifecycle == 'live' && fs.path.equals(record.location, path)) {
@@ -620,13 +798,15 @@ final class TransferOrchestrationService {
 
     // Parse the protected source document.
     final document = _readSourceDocument(view);
-    if (document == null) {
+    if (document == null || document.fields['__malformed__'] == true) {
       return TransferConversionResult(
         entries: const <TransferFieldAccountEntry>[],
         blocks: <TransferConversionBlock>[
           TransferConversionBlock(
-            code: 'SOURCE_UNREADABLE',
-            message: 'The source document could not be read: ${view.path}',
+            code: document == null ? 'SOURCE_UNREADABLE' : 'SOURCE_MALFORMED',
+            message: document == null
+                ? 'The source document could not be read: ${view.path}'
+                : 'The source document has invalid or missing frontmatter: ${view.path}',
           ),
         ],
         renderedFiles: const <String, String>{},
@@ -698,32 +878,98 @@ final class TransferOrchestrationService {
       return null;
     }
     final file = fs.file(documentPath);
-    if (file.lengthSync() > _maxMarkdownBytes) return null;
-    final text = file.readAsStringSync();
+    final String text;
+    try {
+      if (file.lengthSync() > _maxMarkdownBytes) return null;
+      text = file.readAsStringSync();
+    } on Exception {
+      return null;
+    }
     var fields = <String, Object?>{};
     var body = text;
-    if (text.startsWith('---\n')) {
-      final end = text.indexOf('\n---', 4);
-      if (end > 0) {
-        final yamlText = text.substring(4, end);
+    final lines = text.split('\n');
+    final hasFrontmatter = lines.isNotEmpty && lines.first.trimRight() == '---';
+    if (!hasFrontmatter && view.nativeForm != 'prompt-template') {
+      fields = <String, Object?>{'__malformed__': true};
+    } else if (hasFrontmatter) {
+      var end = 1;
+      while (end < lines.length && lines[end].trimRight() != '---') {
+        end++;
+      }
+      if (end == lines.length) {
+        fields = <String, Object?>{'__malformed__': true};
+      } else {
+        final yamlText = lines.sublist(1, end).join('\n');
         try {
-          final loaded = loadYaml(yamlText);
-          if (loaded is YamlMap) {
-            fields = <String, Object?>{
-              for (final entry in loaded.entries)
-                entry.key.toString(): _freeze(entry.value),
-            };
-          }
+          final loaded = _boundedYamlMap(yamlText);
+          fields = <String, Object?>{
+            for (final entry in loaded.entries)
+              entry.key.toString(): _freeze(entry.value),
+          };
         } on Exception {
           fields = <String, Object?>{'__malformed__': true};
         }
-        var rest = text.substring(end + 4);
-        if (rest.startsWith('\n')) rest = rest.substring(1);
-        if (rest.startsWith('\r\n')) rest = rest.substring(2);
-        body = rest;
+        body = lines.sublist(end + 1).join('\n');
       }
     }
     return _SourceDocument(fields: fields, body: body);
+  }
+
+  YamlMap _boundedYamlMap(String text) {
+    if (utf8.encode(text).length > 65536) {
+      throw const FormatException('YAML exceeds the transfer byte budget.');
+    }
+    final parser = yaml_parser.Parser(text);
+    var depth = 0;
+    var nodes = 0;
+    while (!parser.isDone) {
+      final event = parser.parse();
+      if (event is yaml_event.AliasEvent) {
+        throw const FormatException('YAML aliases are unsupported.');
+      }
+      if (event is yaml_event.ScalarEvent ||
+          event is yaml_event.MappingStartEvent ||
+          event is yaml_event.SequenceStartEvent) {
+        nodes++;
+      }
+      if (event is yaml_event.MappingStartEvent ||
+          event is yaml_event.SequenceStartEvent) {
+        depth++;
+      }
+      if (event.type == yaml_event.EventType.mappingEnd ||
+          event.type == yaml_event.EventType.sequenceEnd) {
+        depth--;
+      }
+      if (nodes > 4096 || depth > 32) {
+        throw const FormatException('YAML exceeds the transfer node budget.');
+      }
+    }
+    final loaded = loadYaml(text);
+    if (loaded is! YamlMap) {
+      throw const FormatException('YAML frontmatter must be a mapping.');
+    }
+    var count = 0;
+    bool bounded(Object? value, int level) {
+      if (++count > 4096 || level > 32) return false;
+      if (value is Map) {
+        for (final entry in value.entries) {
+          if (!bounded(entry.key, level + 1) ||
+              !bounded(entry.value, level + 1)) {
+            return false;
+          }
+        }
+      } else if (value is List) {
+        for (final item in value) {
+          if (!bounded(item, level + 1)) return false;
+        }
+      }
+      return true;
+    }
+
+    if (!bounded(loaded, 0)) {
+      throw const FormatException('YAML exceeds the transfer node budget.');
+    }
+    return loaded;
   }
 
   Object? _freeze(Object? value) {
@@ -763,8 +1009,9 @@ final class TransferOrchestrationService {
       final dir = fs.directory(path);
       if (dir.existsSync()) await visit(dir.path, '');
     } on Exception {
-      // Unreadable trees report no extras; the fingerprint still binds
-      // the exact content.
+      // An unreadable tree is an explicit conversion refusal, not an empty
+      // extra-entry set.
+      extras.add('__unreadable_skill_tree__');
     }
     extras.sort();
     return extras;
@@ -799,7 +1046,7 @@ final class TransferOrchestrationService {
         exitCode: 4,
       );
     }
-    return _execute(rebuilt, harnessVersions);
+    return _executeCoordinated(rebuilt, harnessVersions);
   }
 
   /// Commits directly from reviewed move requests.
@@ -814,8 +1061,291 @@ final class TransferOrchestrationService {
     if (!built.ready) {
       return TransferCommitResult(plan: built, transaction: null);
     }
-    final transaction = await _execute(built, harnessVersions);
+    final transaction = await _executeCoordinated(built, harnessVersions);
     return TransferCommitResult(plan: built, transaction: transaction);
+  }
+
+  /// Lists transfer evidence without mutating the filesystem.
+  List<TransferTransaction> listTransactions() {
+    final directory = fs.directory(
+      fs.path.join(_contexts[LifecycleScope.project]!.stateRoot(), 'transfers'),
+    );
+    if (!directory.existsSync()) return const <TransferTransaction>[];
+    final transactions = <TransferTransaction>[];
+    for (final entry in directory.listSync(followLinks: false)) {
+      if (fs.path.extension(entry.path) != '.json' ||
+          fs.typeSync(entry.path, followLinks: false) !=
+              fslib.FileSystemEntityType.file) {
+        continue;
+      }
+      try {
+        transactions.add(
+          TransferTransaction.fromJson(
+            jsonDecode(fs.file(entry.path).readAsStringSync()),
+          ),
+        );
+      } catch (error) {
+        throw MambaException(
+          'Transfer evidence is corrupt: ${entry.path}: $error',
+          exitCode: 6,
+        );
+      }
+    }
+    transactions.sort(
+      (left, right) => left.createdAt.compareTo(right.createdAt),
+    );
+    return List<TransferTransaction>.unmodifiable(transactions);
+  }
+
+  TransferTransaction transactionById(String transactionId) {
+    if (!RegExp(r'^trx_[a-f0-9]{24}$').hasMatch(transactionId)) {
+      throw MambaException('Invalid transfer transaction ID.', exitCode: 4);
+    }
+    for (final transaction in listTransactions()) {
+      if (transaction.transactionId == transactionId) return transaction;
+    }
+    throw MambaException(
+      'Transfer transaction $transactionId was not found.',
+      exitCode: 4,
+    );
+  }
+
+  /// Completes or rolls back a persisted unmanaged transfer conservatively.
+  ///
+  /// Every destructive action is bound to the staged fingerprints captured in
+  /// the transaction. Changed, missing, or substituted paths are refused.
+  Future<TransferTransaction> recover(
+    String transactionId, {
+    required TransferRecoveryAction action,
+  }) async {
+    final context = _contexts[LifecycleScope.project]!;
+    return state.runCoordinated(
+      context: context,
+      location: context.stateRoot(),
+      body: () async {
+        final transaction = transactionById(transactionId);
+        _validateRecoveryEvidence(transaction);
+        if (transaction.phase == 'committed' ||
+            transaction.phase == 'rolled-back' ||
+            (transaction.phase == 'committed-cleanup-pending' &&
+                action == TransferRecoveryAction.rollback)) {
+          throw MambaException(
+            'Transfer transaction $transactionId cannot perform that recovery action.',
+            exitCode: 4,
+          );
+        }
+        return switch (action) {
+          TransferRecoveryAction.rollback => _rollbackTransaction(transaction),
+          TransferRecoveryAction.complete => _completeTransaction(transaction),
+        };
+      },
+    );
+  }
+
+  void _validateRecoveryEvidence(TransferTransaction transaction) {
+    final staging = fs.path.normalize(transaction.stagingRoot);
+    final stateRoots = <String>[
+      _contexts[LifecycleScope.project]!.stateRoot(),
+      _contexts[LifecycleScope.user]!.stateRoot(),
+    ].map(fs.path.normalize);
+    if (!stateRoots.any((root) => fs.path.isWithin(root, staging))) {
+      throw MambaException(
+        'Transfer staging evidence is outside the lifecycle state roots.',
+        exitCode: 6,
+      );
+    }
+    final allowedTargets = <String>{};
+    for (final destination in transaction.destinations) {
+      final namespace = TransferNamespace.parse(
+        destination['namespace'] as String? ?? '',
+      );
+      final target = destination['targetPath'] as String?;
+      if (namespace == null || target == null) {
+        throw MambaException(
+          'Transfer destination evidence is invalid.',
+          exitCode: 6,
+        );
+      }
+      final name =
+          namespace.kind == TransferResourceKind.prompt &&
+              TransferProfileCatalog.profileFor(namespace.harness).promptForm ==
+                  TransferPromptForm.template
+          ? fs.path.basenameWithoutExtension(target)
+          : fs.path.basename(target);
+      if (_targetPath(namespace, name) != target) {
+        throw MambaException(
+          'Transfer destination evidence does not match its namespace.',
+          exitCode: 6,
+        );
+      }
+      allowedTargets.add(fs.path.normalize(target));
+    }
+    for (final target in transaction.publishedPaths) {
+      if (!allowedTargets.contains(fs.path.normalize(target)) ||
+          !transaction.stagedDestinations.containsKey(target)) {
+        throw MambaException(
+          'Transfer publication evidence is inconsistent.',
+          exitCode: 6,
+        );
+      }
+    }
+    for (final group in transaction.groups) {
+      final path = group['path'];
+      if (path is! String || !fs.path.isAbsolute(path)) {
+        throw MambaException(
+          'Transfer source evidence is invalid.',
+          exitCode: 6,
+        );
+      }
+    }
+  }
+
+  Future<TransferTransaction> _rollbackTransaction(
+    TransferTransaction transaction,
+  ) async {
+    for (final target in transaction.publishedPaths.reversed) {
+      final expected = transaction.stagedDestinations[target];
+      if (expected == null) {
+        throw MambaException(
+          'Transfer transaction lacks target evidence for $target.',
+          exitCode: 6,
+        );
+      }
+      if (fs.typeSync(target, followLinks: false) ==
+          fslib.FileSystemEntityType.notFound) {
+        throw MambaException(
+          'Published transfer target is missing; refusing rollback: $target',
+          exitCode: 6,
+        );
+      }
+      if (!_matchesAt(target, expected)) {
+        throw MambaException(
+          'Published transfer target changed; refusing rollback: $target',
+          exitCode: 6,
+        );
+      }
+      _deleteEntity(target);
+    }
+    for (final group in transaction.groups) {
+      final path = group['path'] as String?;
+      final observation = TransferSourceObservation.fromJson(
+        group['observation'],
+      );
+      if (path == null || !transaction.retiredPaths.contains(path)) continue;
+      final staged = _stagedSourcePath(transaction.stagingRoot, path);
+      final currentType = fs.typeSync(path, followLinks: false);
+      if (currentType != fslib.FileSystemEntityType.notFound) {
+        if (!fingerprint.unchanged(observation)) {
+          throw MambaException(
+            'Retired source changed during rollback; refusing: $path',
+            exitCode: 6,
+          );
+        }
+        continue;
+      }
+      if (fs.typeSync(staged, followLinks: false) ==
+          fslib.FileSystemEntityType.notFound) {
+        throw MambaException(
+          'Retired source payload is missing; recovery is required: $path',
+          exitCode: 6,
+        );
+      }
+      if (observation.isLink) {
+        _createLink(path, observation.linkTarget!);
+      } else {
+        _publishStaged(staged, path);
+      }
+      if (!_matchesAt(path, observation)) {
+        throw MambaException(
+          'Restored source failed fingerprint verification: $path',
+          exitCode: 6,
+        );
+      }
+    }
+    final completed = _withPhase(transaction, 'rolled-back');
+    _writeTransaction(completed);
+    _removeStagingIfSafe(transaction.stagingRoot);
+    return completed;
+  }
+
+  Future<TransferTransaction> _completeTransaction(
+    TransferTransaction transaction,
+  ) async {
+    if (!const <String>{
+      'published',
+      'retired',
+      'recording',
+      'committed-cleanup-pending',
+    }.contains(transaction.phase)) {
+      throw MambaException(
+        'Transfer transaction ${transaction.transactionId} has not reached a '
+        'provable completion phase.',
+        exitCode: 4,
+      );
+    }
+    for (final target in transaction.publishedPaths) {
+      final expected = transaction.stagedDestinations[target];
+      if (expected == null || !_matchesAt(target, expected)) {
+        throw MambaException(
+          'Published transfer target cannot be verified: $target',
+          exitCode: 6,
+        );
+      }
+    }
+    for (final group in transaction.groups) {
+      final path = group['path'] as String?;
+      if (path == null || !transaction.retiredPaths.contains(path)) continue;
+      if (fs.typeSync(path, followLinks: false) !=
+          fslib.FileSystemEntityType.notFound) {
+        throw MambaException(
+          'Retired transfer source is still present: $path',
+          exitCode: 6,
+        );
+      }
+    }
+    final completed = _withPhase(transaction, 'committed');
+    _writeTransaction(completed);
+    _removeStagingIfSafe(transaction.stagingRoot);
+    return completed;
+  }
+
+  TransferTransaction _withPhase(
+    TransferTransaction transaction,
+    String phase,
+  ) => TransferTransaction(
+    transactionId: transaction.transactionId,
+    planId: transaction.planId,
+    phase: phase,
+    groups: transaction.groups,
+    destinations: transaction.destinations,
+    createdAt: transaction.createdAt,
+    stagingRoot: transaction.stagingRoot,
+    publishedPaths: transaction.publishedPaths,
+    retiredPaths: transaction.retiredPaths,
+    stagedDestinations: transaction.stagedDestinations,
+    error: transaction.error,
+  );
+
+  String _stagedSourcePath(String stagingRoot, String sourcePath) =>
+      fs.path.join(stagingRoot, 'src-${_stagingKey(sourcePath)}');
+
+  void _removeStagingIfSafe(String stagingRoot) {
+    if (fs.typeSync(stagingRoot, followLinks: false) !=
+        fslib.FileSystemEntityType.notFound) {
+      fs.directory(stagingRoot).deleteSync(recursive: true);
+    }
+  }
+
+  Future<TransferTransaction> _executeCoordinated(
+    TransferPlan plan,
+    Map<String, String> harnessVersions,
+  ) {
+    final context = _contexts[LifecycleScope.project]!;
+    return state.runCoordinated(
+      context: context,
+      location: context.stateRoot(),
+      body: () => _execute(plan, harnessVersions),
+    );
   }
 
   Future<TransferTransaction> _execute(
@@ -827,13 +1357,13 @@ final class TransferOrchestrationService {
     final stagingRoot = _stagingRoot(plan);
     fs.directory(stagingRoot).createSync(recursive: true);
 
+    final createdAt = DateTime.now().toUtc().toIso8601String();
     final published = <String>[];
     final retired = <String>[];
     final expectedDestinations = <String, TransferSourceObservation>{};
-    final staged = <String, String>{}; // staged path -> final target
-    var phase = 'staging';
+    var phase = 'preparing';
 
-    Future<void> persist(String next) async {
+    Future<void> persist(String next, {String? error}) async {
       phase = next;
       _writeTransaction(
         TransferTransaction(
@@ -842,22 +1372,40 @@ final class TransferOrchestrationService {
           phase: phase,
           groups: [for (final g in plan.groups) g.toJson()],
           destinations: [for (final d in plan.destinations) d.toJson()],
-          createdAt: DateTime.now().toUtc().toIso8601String(),
+          createdAt: createdAt,
           stagingRoot: stagingRoot,
+          publishedPaths: List<String>.unmodifiable(published),
+          retiredPaths: List<String>.unmodifiable(retired),
+          stagedDestinations:
+              Map<String, TransferSourceObservation>.unmodifiable(
+                expectedDestinations,
+              ),
+          error: error,
         ),
       );
     }
 
     try {
+      await persist('preparing');
       // Stage every source group and destination.
       for (final group in plan.groups) {
-        final stagedSource = fs.path.join(
-          stagingRoot,
-          'src-${_stagingKey(group.path)}',
-        );
+        if (!fingerprint.unchanged(group.observation)) {
+          throw MambaException(
+            'The transfer source changed after review: ${group.path}',
+            exitCode: 4,
+          );
+        }
+        final stagedSource = _stagedSourcePath(stagingRoot, group.path);
         _stageSource(group, stagedSource);
-        staged[stagedSource] = group.path;
+        final stagedObservation = fingerprint.observe(stagedSource);
+        if (!_observationsEquivalent(stagedObservation, group.observation)) {
+          throw MambaException(
+            'Staged source verification failed: ${group.path}',
+            exitCode: 6,
+          );
+        }
       }
+      await persist('sources-staged');
       for (final destination in plan.destinations) {
         final index = plan.destinations.indexOf(destination);
         final stagedDest = fs.path.join(stagingRoot, 'dst-$index');
@@ -865,12 +1413,11 @@ final class TransferOrchestrationService {
         expectedDestinations[destination.targetPath] = fingerprint.observe(
           stagedDest,
         );
-        staged[stagedDest] = destination.targetPath;
+        await persist('staged');
       }
-      await persist('staged');
 
       // Publish every destination, then verify.
-      phase = 'publishing';
+      await persist('publishing');
       for (final destination in plan.destinations) {
         final index = plan.destinations.indexOf(destination);
         final stagedDest = fs.path.join(stagingRoot, 'dst-$index');
@@ -879,24 +1426,31 @@ final class TransferOrchestrationService {
           // protected source, which is restored from staging on rollback.
           _deleteEntity(destination.inPlaceSourcePath!);
           retired.add(destination.inPlaceSourcePath!);
+        } else if (fs.typeSync(destination.targetPath, followLinks: false) !=
+            fslib.FileSystemEntityType.notFound) {
+          throw MambaException(
+            'The destination appeared after review; refusing replacement: '
+            '${destination.targetPath}',
+            exitCode: 4,
+          );
         }
         _publishStaged(stagedDest, destination.targetPath);
         published.add(destination.targetPath);
         final expected = expectedDestinations[destination.targetPath]!;
         final actual = fingerprint.observe(destination.targetPath);
-        if (actual.entityType != expected.entityType ||
-            actual.fingerprint != expected.fingerprint) {
+        if (!_observationsEquivalent(actual, expected)) {
           throw MambaException(
             'The published destination changed during verification: '
             '${destination.targetPath}',
             exitCode: 6,
           );
         }
+        await persist('publishing');
       }
       await persist('published');
 
       // Retire sources whose every view moved.
-      phase = 'retiring';
+      await persist('retiring');
       final destinationPaths = <String>{
         for (final destination in plan.destinations) destination.targetPath,
       };
@@ -906,68 +1460,85 @@ final class TransferOrchestrationService {
         }
         _deleteEntity(group.path);
         retired.add(group.path);
+        await persist('retiring');
       }
       await persist('retired');
 
-      // Update matching management records.
-      phase = 'recording';
-      await _updateRecords(plan);
       await persist('committed');
 
-      // Cleanup staging.
+      // Cleanup staging only after terminal evidence is durable.
       try {
-        fs.directory(stagingRoot).deleteSync(recursive: true);
+        _removeStagingIfSafe(stagingRoot);
       } on Exception {
-        // Staging residue is harmless; the transaction records it.
+        await persist('committed-cleanup-pending');
       }
       return TransferTransaction(
         transactionId: transactionId,
         planId: plan.planId,
-        phase: 'committed',
+        phase: phase,
         groups: [for (final g in plan.groups) g.toJson()],
         destinations: [for (final d in plan.destinations) d.toJson()],
-        createdAt: DateTime.now().toUtc().toIso8601String(),
+        createdAt: createdAt,
         stagingRoot: stagingRoot,
+        publishedPaths: List<String>.unmodifiable(published),
+        retiredPaths: List<String>.unmodifiable(retired),
+        stagedDestinations: Map<String, TransferSourceObservation>.unmodifiable(
+          expectedDestinations,
+        ),
       );
     } on Exception catch (error) {
-      // Roll back: remove published destinations, restore retired sources.
+      // Roll back only content that still matches the durable staged
+      // observation. A changed occupant is retained for recovery rather than
+      // deleted by compensation.
+      var rollbackSafe = true;
       for (final target in published.reversed) {
+        final expected = expectedDestinations[target];
+        if (expected == null || !_matchesAt(target, expected)) {
+          rollbackSafe = false;
+          continue;
+        }
         try {
           _deleteEntity(target);
         } on Exception {
-          // Rollback evidence is recorded in the transaction.
+          rollbackSafe = false;
         }
       }
       for (final group in plan.groups) {
         if (!retired.contains(group.path)) continue;
-        final stagedSource = fs.path.join(
-          stagingRoot,
-          'src-${_stagingKey(group.path)}',
-        );
+        final stagedSource = _stagedSourcePath(stagingRoot, group.path);
         try {
-          _publishStaged(stagedSource, group.path);
+          final current = fs.typeSync(group.path, followLinks: false);
+          if (current == fslib.FileSystemEntityType.notFound) {
+            _restoreSource(group, stagedSource);
+            if (!_matchesAt(group.path, group.observation)) {
+              rollbackSafe = false;
+            }
+          } else if (!_matchesAt(group.path, group.observation)) {
+            rollbackSafe = false;
+          }
         } on Exception {
-          // Recovery evidence below describes the residue.
+          rollbackSafe = false;
         }
       }
-      _writeTransaction(
-        TransferTransaction(
-          transactionId: transactionId,
-          planId: plan.planId,
-          phase: 'recovery-required',
-          groups: [
-            for (final g in plan.groups)
-              <String, Object?>{...g.toJson(), 'error': error.toString()},
-          ],
-          destinations: [for (final d in plan.destinations) d.toJson()],
-          createdAt: DateTime.now().toUtc().toIso8601String(),
-          stagingRoot: stagingRoot,
-        ),
-      );
+      if (rollbackSafe) {
+        await persist('rolled-back', error: error.toString());
+        try {
+          _removeStagingIfSafe(stagingRoot);
+        } on Exception {
+          // Terminal rollback evidence remains authoritative; residue is
+          // inspectable and is never deleted speculatively.
+        }
+        throw MambaException(
+          'The transfer failed and the reviewed filesystem state was restored; '
+          'evidence was persisted ($transactionId): $error',
+          exitCode: 5,
+        );
+      }
+      await persist('recovery-required', error: error.toString());
       throw MambaException(
-        'The transfer failed and was rolled back; recovery evidence was '
-        'persisted ($transactionId): $error',
-        exitCode: 5,
+        'The transfer failed and recovery is required; evidence was persisted '
+        '($transactionId): $error',
+        exitCode: 6,
       );
     }
   }
@@ -976,10 +1547,12 @@ final class TransferOrchestrationService {
   void _stageSource(TransferSourceGroupPlan group, String stagedSource) {
     final observation = group.observation;
     if (observation.isLink) {
-      _createLink(
-        stagedSource,
-        _resolvedLinkTarget(group.path, observation.linkTarget!),
+      final resolved = _resolvedLinkTarget(group.path, observation.linkTarget!);
+      final rebased = fs.path.relative(
+        resolved,
+        from: fs.path.dirname(stagedSource),
       );
+      _createLink(stagedSource, rebased);
       return;
     }
     final type = fs.typeSync(group.path, followLinks: false);
@@ -1143,6 +1716,40 @@ final class TransferOrchestrationService {
     }
   }
 
+  void _restoreSource(TransferSourceGroupPlan group, String stagedSource) {
+    if (group.observation.isLink) {
+      _createLink(group.path, group.observation.linkTarget!);
+    } else {
+      _publishStaged(stagedSource, group.path);
+    }
+  }
+
+  bool _matchesAt(String path, TransferSourceObservation expected) {
+    try {
+      return _observationsEquivalent(fingerprint.observe(path), expected);
+    } on MambaException {
+      return false;
+    }
+  }
+
+  bool _observationsEquivalent(
+    TransferSourceObservation actual,
+    TransferSourceObservation expected,
+  ) {
+    if (actual.entityType != expected.entityType ||
+        actual.linkKind != expected.linkKind) {
+      return false;
+    }
+    if (actual.isLink) {
+      if (actual.linkTarget == null || expected.linkTarget == null) {
+        return false;
+      }
+      return _resolvedLinkTarget(actual.path, actual.linkTarget!) ==
+          _resolvedLinkTarget(expected.path, expected.linkTarget!);
+    }
+    return actual.fingerprint == expected.fingerprint;
+  }
+
   void _deleteEntity(String path) {
     final type = fs.typeSync(path, followLinks: false);
     switch (type) {
@@ -1183,119 +1790,6 @@ final class TransferOrchestrationService {
     fs
         .file(fs.path.join(directory.path, '${transaction.transactionId}.json'))
         .writeAsStringSync(jsonEncode(transaction.toJson()));
-  }
-
-  /// Rewrites matching live management records to their new locations.
-  ///
-  /// Records are matched by installation identity at the protected source
-  /// path; unmanaged occurrences never gain ownership. Cross-scope moves
-  /// write the target record into the destination ledger and retire the
-  /// source record in its own ledger through the coordinated transition.
-  Future<void> _updateRecords(TransferPlan plan) async {
-    for (final group in plan.groups) {
-      for (final view in group.occurrences) {
-        if (view.installationId == null) continue;
-        final record = await _recordById(view.installationId!, view.scope);
-        if (record == null) continue;
-        final destination = plan.destinations.firstWhere(
-          (candidate) => candidate.occurrenceIds.contains(view.occurrenceId),
-        );
-        final context = _contexts[destination.namespace.scope]!;
-        final destinationProfile = TransferProfileCatalog.profileFor(
-          destination.namespace.harness,
-        );
-        final destinationIsTemplate =
-            destination.namespace.kind == TransferResourceKind.prompt &&
-            destinationProfile.promptForm == TransferPromptForm.template;
-        final targetKind = destinationIsTemplate
-            ? ArtifactKind.promptTemplate
-            : record.kind == ArtifactKind.promptTemplate
-            ? ArtifactKind.skillCopy
-            : record.kind;
-        final nativeRoot = _nativeRootFor(destination, targetKind);
-        final updated = InstallationRecord(
-          installationId: record.installationId,
-          kind: targetKind,
-          scope: destination.namespace.scope,
-          nativeDestination: destination.namespace.harness.wireName,
-          nativeForm: destinationIsTemplate
-              ? 'prompt-template'
-              : destination.namespace.kind == TransferResourceKind.prompt
-              ? 'skill-backed-prompt'
-              : view.nativeForm,
-          location: destination.targetPath,
-          nativeRoot: nativeRoot,
-          name: record.name,
-          nativeProfile: record.nativeProfile,
-          validatedProfiles: record.validatedProfiles,
-          knownConsumers: record.knownConsumers,
-          baseline: state.baselineFor(destination.targetPath, targetKind),
-          lifecycle: 'live',
-          origin: <String, Object?>{
-            ...record.origin,
-            'transfer': <String, Object?>{
-              'planId': plan.planId,
-              'from': view.path,
-              'to': destination.targetPath,
-            },
-          },
-          backupIds: record.backupIds,
-          transactionId: record.transactionId,
-          exposures: record.exposures,
-          derivedPrompts: record.derivedPrompts,
-          installationRoute: record.installationRoute,
-        );
-        await state.applyCoordinatedTransition(
-          context: context,
-          target: updated,
-          retiredSource: record.copyWith(lifecycle: 'removed'),
-          retiredSourceScope: view.scope == destination.namespace.scope
-              ? null
-              : view.scope,
-        );
-      }
-    }
-  }
-
-  Future<InstallationRecord?> _recordById(
-    String installationId,
-    LifecycleScope scope,
-  ) async {
-    final context = _contexts[scope]!;
-    List<InstallationRecord> records;
-    try {
-      records = state.records(context);
-    } on Exception {
-      return null;
-    }
-    for (final record in records) {
-      if (record.installationId == installationId &&
-          record.lifecycle == 'live') {
-        return record;
-      }
-    }
-    return null;
-  }
-
-  String _nativeRootFor(
-    TransferDestinationPlan destination,
-    ArtifactKind kind,
-  ) {
-    final context = _contexts[destination.namespace.scope]!;
-    final isFile =
-        kind == ArtifactKind.agentFile ||
-        kind == ArtifactKind.promptTemplate ||
-        (destination.namespace.kind == TransferResourceKind.prompt &&
-            TransferProfileCatalog.profileFor(destination.namespace.harness)
-                    .promptForm ==
-                TransferPromptForm.template);
-    if (isFile || kind == ArtifactKind.skillLink) {
-      return fs.path.dirname(destination.targetPath);
-    }
-    return _skillSpec(destination.namespace.harness).root(
-      context,
-      userScope: destination.namespace.scope == LifecycleScope.user,
-    );
   }
 }
 

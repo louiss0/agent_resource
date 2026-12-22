@@ -46,6 +46,27 @@ final class TransferSourceObservation {
 
   bool get isLink => entityType == 'link';
 
+  factory TransferSourceObservation.fromJson(Object? value) {
+    if (value is! Map) {
+      throw const FormatException('Transfer observation must be an object.');
+    }
+    String requiredString(String key) {
+      final item = value[key];
+      if (item is! String || item.isEmpty) {
+        throw FormatException('Transfer observation field $key is invalid.');
+      }
+      return item;
+    }
+
+    return TransferSourceObservation(
+      path: requiredString('path'),
+      entityType: requiredString('entityType'),
+      fingerprint: requiredString('fingerprint'),
+      linkKind: value['linkKind'] as String?,
+      linkTarget: value['linkTarget'] as String?,
+    );
+  }
+
   Map<String, Object?> toJson() => <String, Object?>{
     'path': path,
     'entityType': entityType,
@@ -93,9 +114,7 @@ final class TransferFingerprint {
           path: normalized,
           entityType: 'link',
           fingerprint: sha256
-              .convert(
-                utf8.encode('link\x00$kind\x00$target'),
-              )
+              .convert(utf8.encode('link\x00$kind\x00$target'))
               .toString(),
           linkKind: kind,
           linkTarget: target,

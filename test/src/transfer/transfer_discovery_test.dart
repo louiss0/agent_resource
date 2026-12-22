@@ -19,6 +19,7 @@ void main() {
     sandbox = fs.directory('/sandbox')..createSync();
     project = fs.directory('${sandbox.path}/project')..createSync();
     home = fs.directory('${sandbox.path}/home')..createSync();
+    fs.directory('${sandbox.path}/state').createSync();
     fs.directory('${project.path}/.git').createSync();
     options = LifecycleOptions(
       processWorkingDirectory: project.path,
@@ -26,6 +27,7 @@ void main() {
       cwd: project.path,
       projectRoot: project.path,
       home: home.path,
+      stateDir: '${sandbox.path}/state',
     );
   });
 

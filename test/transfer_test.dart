@@ -129,6 +129,25 @@ void main() {
     expect(fs.typeSync(skill.path), fslib.FileSystemEntityType.directory);
   });
 
+  test('lists transfer recovery evidence without mutating state', () async {
+    final result = await Executor('test', 'Test.', '1.0.0', [command()])
+        .fake()
+        .execute([
+          'transfer',
+          '--recovery',
+          'list',
+          '--format',
+          'json',
+          ...context(),
+        ]);
+
+    expect(result, isA<MambaSuccessResult>());
+    expect(
+      (result as MambaSuccessResult).output,
+      contains('"status":"listed"'),
+    );
+  });
+
   test('rejects malformed move syntax before discovery', () async {
     final result = await Executor('test', 'Test.', '1.0.0', [
       command(),

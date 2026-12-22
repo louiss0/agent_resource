@@ -20,6 +20,8 @@ typedef TransferInteractiveLane = Future<List<TransferMoveRequest>?> Function(
 
 enum TransferScopeFilter { user, project, all }
 
+enum TransferRecoveryMode { list, inspect, rollback, complete }
+
 final class TransferCommand extends AppCommand {
   TransferCommand({
     required LifecycleStateService state,
@@ -37,6 +39,8 @@ final class TransferCommand extends AppCommand {
            _versions,
            _scope,
            _format,
+           _recovery,
+           _transactionId,
            _operationDir,
            _projectRoot,
            _home,
@@ -76,6 +80,16 @@ final class TransferCommand extends AppCommand {
     choices: LifecycleOutputFormat.values,
     defaultValue: LifecycleOutputFormat.text,
   );
+  static final _recovery = ChoiceOption(
+    'recovery',
+    choices: TransferRecoveryMode.values,
+    description: 'Inspect or recover a persisted transfer: list, inspect, rollback, or complete.',
+  );
+  static final _transactionId = StringOption(
+    'transaction-id',
+    regex: RegExp(r'^trx_[a-f0-9]{24}$'),
+    description: 'Transfer transaction identity for recovery.',
+  );
   static final _operationDir = FolderPathOption(
     'operation-dir',
     description: 'Directory used to discover project-scoped resources.',
@@ -110,7 +124,11 @@ Automation supplies one or more --move values in the form
 read-only plan; --apply performs the complete preflight and commit. Use
 --scope user|project to filter the board without changing discovery. Supply
 --harness-version <harness>=<version> before using Prompt destinations because
-unknown harness versions never receive a fabricated Prompt form.''';
+unknown harness versions never receive a fabricated Prompt form.
+
+Use --recovery list or --recovery inspect --transaction-id <id> to review
+interrupted transfer evidence. Destructive --recovery rollback and
+--recovery complete actions require --apply.''';
 
   @override
   Future<String> run(ValueOf valueOf, List<String> args) async {
@@ -131,6 +149,14 @@ unknown harness versions never receive a fabricated Prompt form.''';
         exitCode: 4,
       );
     }
+    final requestedRecovery = valueOf(_recovery);
+    if (requestedRecovery != null &&
+        (moves.isNotEmpty || valueOf(_interactive) || valueOf(_unattended))) {
+      throw MambaException(
+        '--recovery cannot be combined with --move, --interactive, or --unattended.',
+        exitCode: 4,
+      );
+    }
 
     final options = LifecycleOptions(
       processWorkingDirectory: _fileSystem.currentDirectory.path,
@@ -148,6 +174,16 @@ unknown harness versions never receive a fabricated Prompt form.''';
       options: options,
       fs: _fileSystem,
     );
+    final recovery = requestedRecovery;
+    if (recovery != null) {
+      return _runRecovery(
+        service,
+        recovery,
+        valueOf(_transactionId),
+        valueOf(_apply),
+        format,
+      );
+    }
     final inventory = await service.discovery.discover(
       TransferDiscoveryInput(options: options, harnessVersions: versions),
     );
@@ -192,6 +228,76 @@ unknown harness versions never receive a fabricated Prompt form.''';
     }
     return _renderPlan(plan, format);
   }
+
+  Future<String> _runRecovery(
+    TransferOrchestrationService service,
+    TransferRecoveryMode mode,
+    String? transactionId,
+    bool apply,
+    LifecycleOutputFormat format,
+  ) async {
+    if (mode == TransferRecoveryMode.list) {
+      final transactions = service.listTransactions();
+      return _renderRecovery(
+        <String, Object?>{
+          'command': 'transfer recovery',
+          'status': 'listed',
+          'transactions': [for (final item in transactions) item.toJson()],
+        },
+        transactions
+            .map(
+              (item) => '${item.transactionId} ${item.phase} ${item.createdAt}',
+            )
+            .join('\n'),
+        format,
+      );
+    }
+    if (transactionId == null) {
+      throw MambaException(
+        '--transaction-id is required for transfer recovery inspection or action.',
+        exitCode: 4,
+      );
+    }
+    final transaction = service.transactionById(transactionId);
+    if (mode == TransferRecoveryMode.inspect) {
+      return _renderRecovery(
+        <String, Object?>{
+          'command': 'transfer recovery',
+          'status': 'inspected',
+          'transaction': transaction.toJson(),
+        },
+        '${transaction.transactionId} ${transaction.phase}',
+        format,
+      );
+    }
+    if (!apply) {
+      throw MambaException(
+        'Transfer recovery actions require --apply after reviewing the transaction.',
+        exitCode: 4,
+      );
+    }
+    final recovered = await service.recover(
+      transactionId,
+      action: mode == TransferRecoveryMode.rollback
+          ? TransferRecoveryAction.rollback
+          : TransferRecoveryAction.complete,
+    );
+    return _renderRecovery(
+      <String, Object?>{
+        'command': 'transfer recovery',
+        'status': 'recovered',
+        'transaction': recovered.toJson(),
+      },
+      'Transfer ${recovered.transactionId}: ${recovered.phase}',
+      format,
+    );
+  }
+
+  String _renderRecovery(
+    Map<String, Object?> value,
+    String text,
+    LifecycleOutputFormat format,
+  ) => format == LifecycleOutputFormat.json ? jsonEncode(value) : text;
 
   TransferInventory _filterInventory(
     TransferInventory inventory,

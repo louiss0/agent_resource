@@ -126,6 +126,7 @@ final class TransferDiscoveryService {
   final TransferFingerprint fingerprint;
 
   var _entries = 0;
+  final _promptErrors = <String>[];
 
   /// The harnesses that consume the shared `.agents/skills` project root.
   static const Set<HarnessId> _sharedProjectConsumers = <HarnessId>{
@@ -141,6 +142,7 @@ final class TransferDiscoveryService {
   /// Discovers the complete inventory for [input].
   Future<TransferInventory> discover(TransferDiscoveryInput input) async {
     _entries = 0;
+    _promptErrors.clear();
     final occurrences = <TransferOccurrenceView>[];
     final fingerprints = <String, TransferSourceObservation>{};
     final records = <LifecycleScope, List<InstallationRecord>>{};
@@ -156,8 +158,12 @@ final class TransferDiscoveryService {
       List<InstallationRecord> scopeRecords;
       try {
         scopeRecords = state.records(context);
-      } on Exception {
-        scopeRecords = const <InstallationRecord>[];
+      } on Exception catch (error) {
+        throw MambaException(
+          'Transfer discovery could not read ${scope.name} lifecycle state; '
+          'refusing to classify resources as unmanaged: $error',
+          exitCode: 6,
+        );
       }
       records[scope] = scopeRecords;
 
@@ -206,6 +212,8 @@ final class TransferDiscoveryService {
         'entries': _entries,
         'scopes': const ['user', 'project'],
         'harnesses': [for (final id in HarnessId.values) id.wireName],
+        if (_promptErrors.isNotEmpty)
+          'promptErrors': List<String>.unmodifiable(_promptErrors),
       },
     );
   }
@@ -423,7 +431,14 @@ final class TransferDiscoveryService {
     required TransferDiscoveryInput input,
   }) async {
     final observation = observe(path);
-    final record = _recordAt(records, path, scope);
+    final record = _recordAt(
+      records,
+      path,
+      scope,
+      harness,
+      TransferResourceKind.skill,
+      'skill',
+    );
     final isLink = entityType == FileSystemEntityType.link;
     final name = fs.path.basename(path);
 
@@ -463,7 +478,7 @@ final class TransferDiscoveryService {
       path: path,
       fingerprint: observation.fingerprint,
       name: name,
-      record: record,
+      records: records,
       occurrences: occurrences,
       observe: observe,
       input: input,
@@ -478,7 +493,7 @@ final class TransferDiscoveryService {
     required String path,
     required String fingerprint,
     required String name,
-    required InstallationRecord? record,
+    required List<InstallationRecord> records,
     required List<TransferOccurrenceView> occurrences,
     required TransferSourceObservation Function(String) observe,
     required TransferDiscoveryInput input,
@@ -492,6 +507,19 @@ final class TransferDiscoveryService {
         .available) {
       return;
     }
+    final nativeForm = switch (profile.promptForm) {
+      TransferPromptForm.skillBacked => 'skill-backed-prompt',
+      TransferPromptForm.template => 'prompt-template',
+      TransferPromptForm.unsupported => 'prompt',
+    };
+    final record = _recordAt(
+      records,
+      path,
+      scope,
+      harness,
+      TransferResourceKind.prompt,
+      nativeForm,
+    );
     final PromptInspection report;
     try {
       report = await inspection.inspect(
@@ -502,7 +530,8 @@ final class TransferDiscoveryService {
             ? PromptPlacement.project
             : PromptPlacement.user,
       );
-    } on Exception {
+    } on Exception catch (error) {
+      _promptErrors.add('${harness.wireName}:$path:$error');
       return;
     }
     final view = report.selectedView;
@@ -511,12 +540,7 @@ final class TransferDiscoveryService {
         !view.valid) {
       return;
     }
-    final nativeForm = switch (TransferProfileCatalog.profileFor(harness)
-        .promptForm) {
-      TransferPromptForm.skillBacked => 'skill-backed-prompt',
-      TransferPromptForm.template => 'prompt-template',
-      TransferPromptForm.unsupported => 'prompt',
-    };
+
     occurrences.add(
       TransferOccurrenceView(
         occurrenceId: TransferOccurrenceView.identifierFor(
@@ -578,7 +602,14 @@ final class TransferDiscoveryService {
       }
       final path = fs.path.normalize(child.absolute.path);
       final observation = observe(path);
-      final record = _recordAt(records, path, scope);
+      final record = _recordAt(
+        records,
+        path,
+        scope,
+        HarnessId.pi,
+        TransferResourceKind.prompt,
+        'prompt-template',
+      );
       final name = fs.path.basenameWithoutExtension(child.path);
       occurrences.add(
         TransferOccurrenceView(
@@ -611,13 +642,30 @@ final class TransferDiscoveryService {
     List<InstallationRecord> records,
     String path,
     LifecycleScope scope,
+    HarnessId harness,
+    TransferResourceKind kind,
+    String nativeForm,
   ) {
-    final matches = records.where(
-      (record) =>
-          record.lifecycle == 'live' &&
-          record.scope == scope &&
-          fs.path.equals(record.location, path),
-    );
+    final matches = records.where((record) {
+      if (record.lifecycle != 'live' ||
+          record.scope != scope ||
+          !fs.path.equals(record.location, path)) {
+        return false;
+      }
+      final ownsHarness =
+          record.nativeDestination == harness.wireName ||
+          (record.nativeDestination == 'shared' &&
+              record.knownConsumers.contains(harness.wireName));
+      if (!ownsHarness) return false;
+      if (kind == TransferResourceKind.prompt &&
+          nativeForm == 'prompt-template') {
+        return record.kind == ArtifactKind.promptTemplate &&
+            record.nativeForm == 'prompt-template';
+      }
+      return record.kind == ArtifactKind.skillCopy ||
+          record.kind == ArtifactKind.skillLink ||
+          record.kind == ArtifactKind.skillCanonical;
+    });
     return matches.isEmpty ? null : matches.first;
   }
 }
