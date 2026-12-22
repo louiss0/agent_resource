@@ -9,6 +9,7 @@ import 'authoring.dart';
 import 'config.dart';
 import 'skill.dart';
 import 'support.dart';
+import 'transfer.dart';
 import 'pack.dart';
 import 'prompt.dart';
 import 'mcp.dart';
@@ -81,6 +82,7 @@ Executor createExecutor({
   ContextInjectCommand? contextInject,
   ContextTemplateAuthoringService? contextAuthoring,
   PluginScaffoldCommand? pluginScaffold,
+  TransferInteractiveLane? transferInteractiveLane,
   InstallationApprovalComponent? contextDeleteApproval,
   InstallationApprovalComponent? contextInjectApproval,
   ContextTemplateSelection? contextTemplateSelection,
@@ -223,6 +225,13 @@ registered surface of one group.''',
         confirmation: prompts.confirmation,
       ),
       SupportCommand(),
+      TransferCommand(
+        state: lifecycleState,
+        fileSystem: fileSystem,
+        hasTerminal: hasTerminal,
+        interactiveLane: transferInteractiveLane,
+        recordVerbosity: recordVerbosity,
+      ),
       PackCommand(
         service: packService,
         fileSystem: fileSystem,

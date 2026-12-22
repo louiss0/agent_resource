@@ -46,9 +46,11 @@ void main() {
 
   void skill(String root, String name, {String fields = ''}) {
     final dir = fs.directory('$root/$name')..createSync(recursive: true);
-    fs.file('${dir.path}/SKILL.md').writeAsStringSync(
-      '---\nname: $name\ndescription: Test skill.$fields\n---\nBody.\n',
-    );
+    fs
+        .file('${dir.path}/SKILL.md')
+        .writeAsStringSync(
+          '---\nname: $name\ndescription: Test skill.$fields\n---\nBody.\n',
+        );
   }
 
   Future<TransferOccurrenceView> occurrence(
@@ -69,56 +71,48 @@ void main() {
     fail('no occurrence for $harness/$name/$kind');
   }
 
-  test('moves a project Skill to the user scope and retires the source',
-      () async {
-    skill('${project.path}/.claude/skills', 'move-me');
-    final view = await occurrence('claude', 'move-me');
+  test(
+    'moves a project Skill to the user scope and retires the source',
+    () async {
+      skill('${project.path}/.claude/skills', 'move-me');
+      final view = await occurrence('claude', 'move-me');
 
-    final result = await service().commitRequests(
-      <TransferMoveRequest>[
+      final result = await service().commitRequests(<TransferMoveRequest>[
         TransferMoveRequest(
           occurrenceId: view.occurrenceId,
           destinationNamespace: 'user/claude/skill',
         ),
-      ],
-      harnessVersions: versions,
-    );
+      ], harnessVersions: versions);
 
-    expect(result.committed, isTrue, reason: result.plan.toJson().toString());
-    expect(result.plan.ready, isTrue);
-    final target = '${home.path}/.claude/skills/move-me';
-    expect(
-      fs.file('$target/SKILL.md').readAsStringSync(),
-      contains('name: move-me'),
-    );
-    expect(fs.typeSync(view.path), fslib.FileSystemEntityType.notFound);
-  });
+      expect(result.committed, isTrue, reason: result.plan.toJson().toString());
+      expect(result.plan.ready, isTrue);
+      final target = '${home.path}/.claude/skills/move-me';
+      expect(
+        fs.file('$target/SKILL.md').readAsStringSync(),
+        contains('name: move-me'),
+      );
+      expect(fs.typeSync(view.path), fslib.FileSystemEntityType.notFound);
+    },
+  );
 
   test('converts a Skill to a same-harness Prompt in place', () async {
     skill('${project.path}/.claude/skills', 'become-prompt');
     final view = await occurrence('claude', 'become-prompt');
 
-    final result = await service().commitRequests(
-      <TransferMoveRequest>[
-        TransferMoveRequest(
-          occurrenceId: view.occurrenceId,
-          destinationNamespace: 'project/claude/prompt',
-        ),
-      ],
-      harnessVersions: versions,
-    );
+    final result = await service().commitRequests(<TransferMoveRequest>[
+      TransferMoveRequest(
+        occurrenceId: view.occurrenceId,
+        destinationNamespace: 'project/claude/prompt',
+      ),
+    ], harnessVersions: versions);
 
     expect(result.committed, isTrue, reason: result.plan.toJson().toString());
-    final skillMd = fs
-        .file('${view.path}/SKILL.md')
-        .readAsStringSync();
+    final skillMd = fs.file('${view.path}/SKILL.md').readAsStringSync();
     expect(skillMd, contains('disable-model-invocation: true'));
     // The account discloses the altered invocation control.
     final account = result.plan.destinations.single.conversions.single;
     expect(
-      account.entries.any(
-        (entry) => entry.field == 'disable-model-invocation',
-      ),
+      account.entries.any((entry) => entry.field == 'disable-model-invocation'),
       isTrue,
     );
   });
@@ -131,15 +125,12 @@ void main() {
     );
     final view = await occurrence('claude', 'risky');
 
-    final result = await service().commitRequests(
-      <TransferMoveRequest>[
-        TransferMoveRequest(
-          occurrenceId: view.occurrenceId,
-          destinationNamespace: 'project/pi/prompt',
-        ),
-      ],
-      harnessVersions: versions,
-    );
+    final result = await service().commitRequests(<TransferMoveRequest>[
+      TransferMoveRequest(
+        occurrenceId: view.occurrenceId,
+        destinationNamespace: 'project/pi/prompt',
+      ),
+    ], harnessVersions: versions);
 
     expect(result.committed, isFalse);
     expect(result.plan.ready, isFalse);
@@ -149,6 +140,29 @@ void main() {
     expect(fs.typeSync(view.path), fslib.FileSystemEntityType.directory);
   });
 
+  test('allows one occurrence to fan out to two destinations', () async {
+    skill('${project.path}/.claude/skills', 'fan-out');
+    final view = await occurrence('claude', 'fan-out');
+
+    final result = await service().plan(<TransferMoveRequest>[
+      TransferMoveRequest(
+        occurrenceId: view.occurrenceId,
+        destinationNamespace: 'user/claude/skill',
+      ),
+      TransferMoveRequest(
+        occurrenceId: view.occurrenceId,
+        destinationNamespace: 'user/codex/skill',
+      ),
+    ], harnessVersions: versions);
+
+    expect(result.ready, isTrue, reason: result.toJson().toString());
+    expect(result.destinations, hasLength(2));
+    expect(
+      result.destinations.map((destination) => destination.namespace.id),
+      containsAll(<String>['user/claude/skill', 'user/codex/skill']),
+    );
+  });
+
   test('refuses a destination that already exists', () async {
     skill('${project.path}/.claude/skills', 'first');
     skill('${home.path}/.claude/skills', 'taken');
@@ -156,18 +170,16 @@ void main() {
     // Rename the source so the destination name collides: move 'first'
     // into user scope under the name of an existing user skill is not
     // possible through namespaces; instead occupy the target directly.
-    fs.directory('${home.path}/.claude/skills/first')
+    fs
+        .directory('${home.path}/.claude/skills/first')
         .createSync(recursive: true);
 
-    final result = await service().commitRequests(
-      <TransferMoveRequest>[
-        TransferMoveRequest(
-          occurrenceId: view.occurrenceId,
-          destinationNamespace: 'user/claude/skill',
-        ),
-      ],
-      harnessVersions: versions,
-    );
+    final result = await service().commitRequests(<TransferMoveRequest>[
+      TransferMoveRequest(
+        occurrenceId: view.occurrenceId,
+        destinationNamespace: 'user/claude/skill',
+      ),
+    ], harnessVersions: versions);
 
     expect(result.committed, isFalse);
     expect(

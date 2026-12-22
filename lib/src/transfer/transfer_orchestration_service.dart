@@ -62,6 +62,7 @@ final class TransferDestinationPlan {
     required this.namespace,
     required this.targetPath,
     required this.occurrenceIds,
+    this.coalescedNamespaces = const <TransferNamespace>[],
     required this.conversions,
     this.inPlaceSourcePath,
   });
@@ -74,6 +75,9 @@ final class TransferDestinationPlan {
 
   /// The occurrence identifiers coalesced into this destination.
   final List<String> occurrenceIds;
+
+  /// Other literal namespaces that resolve to the same physical target.
+  final List<TransferNamespace> coalescedNamespaces;
 
   /// The strict conversion account per source occurrence.
   final List<TransferConversionResult> conversions;
@@ -93,6 +97,8 @@ final class TransferDestinationPlan {
     'namespace': namespace.id,
     'targetPath': targetPath,
     'occurrenceIds': occurrenceIds,
+    if (coalescedNamespaces.isNotEmpty)
+      'coalescedNamespaces': [for (final item in coalescedNamespaces) item.id],
     if (inPlaceSourcePath != null) 'inPlaceSourcePath': inPlaceSourcePath,
     'conversions': [for (final c in conversions) c.toJson()],
   };
@@ -176,6 +182,7 @@ final class TransferTransaction {
     required this.groups,
     required this.destinations,
     required this.createdAt,
+    required this.stagingRoot,
   });
 
   final String transactionId;
@@ -184,6 +191,7 @@ final class TransferTransaction {
   final List<Map<String, Object?>> groups;
   final List<Map<String, Object?>> destinations;
   final String createdAt;
+  final String stagingRoot;
 
   Map<String, Object?> toJson() => <String, Object?>{
     'transactionId': transactionId,
@@ -192,6 +200,7 @@ final class TransferTransaction {
     'groups': groups,
     'destinations': destinations,
     'createdAt': createdAt,
+    'stagingRoot': stagingRoot,
   };
 }
 
@@ -246,7 +255,10 @@ final class TransferOrchestrationService {
     required Map<String, String> harnessVersions,
   }) async {
     final inventory = await discovery.discover(
-      TransferDiscoveryInput(options: options, harnessVersions: harnessVersions),
+      TransferDiscoveryInput(
+        options: options,
+        harnessVersions: harnessVersions,
+      ),
     );
     return _buildPlan(inventory, requests, harnessVersions);
   }
@@ -261,9 +273,10 @@ final class TransferOrchestrationService {
       for (final view in inventory.occurrences) view.occurrenceId: view,
     };
 
-    // Validate requests: known occurrences, literal namespaces, no
-    // contradictory duplicate assignments.
-    final assignments = <String, TransferNamespace>{};
+    // Validate requests: known occurrences, literal namespaces, and allow
+    // deliberate fan-out while refusing the same occurrence/namespace pair
+    // twice.
+    final assignments = <String, List<TransferNamespace>>{};
     for (final request in requests) {
       final view = byId[request.occurrenceId];
       if (view == null) {
@@ -289,24 +302,30 @@ final class TransferOrchestrationService {
         );
         continue;
       }
-      final previous = assignments[request.occurrenceId];
-      if (previous != null && previous.id != namespace.id) {
+      final previous = assignments.putIfAbsent(
+        request.occurrenceId,
+        () => <TransferNamespace>[],
+      );
+      if (previous.any((item) => item.id == namespace.id)) {
         blocks.add(
           TransferPlanBlock(
-            code: 'CONTRADICTORY_REQUEST',
-            message: 'Occurrence ${request.occurrenceId} is assigned to '
-                'two different destinations.',
+            code: 'DUPLICATE_REQUEST',
+            message:
+                'Occurrence ${request.occurrenceId} is assigned to the '
+                'same destination more than once.',
             occurrenceId: request.occurrenceId,
+            namespace: namespace.id,
           ),
         );
         continue;
       }
-      assignments[request.occurrenceId] = namespace;
+      previous.add(namespace);
       if (namespace.id == view.namespace) {
         blocks.add(
           TransferPlanBlock(
             code: 'NOOP_DESTINATION',
-            message: 'The destination namespace is the occurrence\'s own '
+            message:
+                'The destination namespace is the occurrence\'s own '
                 'namespace; nothing would change.',
             occurrenceId: request.occurrenceId,
             namespace: namespace.id,
@@ -320,14 +339,16 @@ final class TransferOrchestrationService {
     final groupsByPath = <String, List<TransferOccurrenceView>>{};
     for (final id in movedIds) {
       final view = byId[id]!;
-      groupsByPath.putIfAbsent(view.path, () => <TransferOccurrenceView>[])
+      groupsByPath
+          .putIfAbsent(view.path, () => <TransferOccurrenceView>[])
           .add(view);
     }
 
     // Every occurrence at a moved path decides whether the source retires.
     final allAtPath = <String, List<TransferOccurrenceView>>{};
     for (final view in inventory.occurrences) {
-      allAtPath.putIfAbsent(view.path, () => <TransferOccurrenceView>[])
+      allAtPath
+          .putIfAbsent(view.path, () => <TransferOccurrenceView>[])
           .add(view);
     }
 
@@ -339,10 +360,7 @@ final class TransferOrchestrationService {
         observation = fingerprint.observe(path);
       } on MambaException catch (error) {
         blocks.add(
-          TransferPlanBlock(
-            code: 'SOURCE_UNREADABLE',
-            message: error.message,
-          ),
+          TransferPlanBlock(code: 'SOURCE_UNREADABLE', message: error.message),
         );
         continue;
       }
@@ -354,58 +372,65 @@ final class TransferOrchestrationService {
         TransferSourceGroupPlan(
           path: path,
           observation: observation,
-          occurrences: List<TransferOccurrenceView>.unmodifiable(
-            entry.value,
-          ),
+          occurrences: List<TransferOccurrenceView>.unmodifiable(entry.value),
           retainedOccurrenceIds: List<String>.unmodifiable(retained),
         ),
       );
     }
     groups.sort((left, right) => left.path.compareTo(right.path));
 
-    // Resolve destinations: one entry per literal namespace, coalescing
-    // occurrences that demand the same physical target.
+    // Resolve destinations by physical target, coalescing equivalent
+    // namespace requests that land at the same native path.
     final destinationKeys = <String, _DestinationBuilder>{};
     for (final entry in assignments.entries) {
       final view = byId[entry.key]!;
-      final namespace = entry.value;
-      final availability = TransferProfileCatalog.profileFor(
-        namespace.harness,
-      ).availabilityOf(
-        namespace.kind,
-        version: harnessVersions[namespace.harness.wireName],
-      );
-      if (!availability.available) {
-        blocks.add(
-          TransferPlanBlock(
-            code: 'NAMESPACE_UNAVAILABLE',
-            message: availability.reason ??
-                'The ${namespace.id} namespace is unavailable.',
-            occurrenceId: view.occurrenceId,
-            namespace: namespace.id,
-          ),
+      for (final namespace in entry.value) {
+        final availability =
+            TransferProfileCatalog.profileFor(namespace.harness).availabilityOf(
+              namespace.kind,
+              version: harnessVersions[namespace.harness.wireName],
+            );
+        if (!availability.available) {
+          blocks.add(
+            TransferPlanBlock(
+              code: 'NAMESPACE_UNAVAILABLE',
+              message:
+                  availability.reason ??
+                  'The ${namespace.id} namespace is unavailable.',
+              occurrenceId: view.occurrenceId,
+              namespace: namespace.id,
+            ),
+          );
+          continue;
+        }
+        final targetPath = _targetPath(namespace, view.name);
+        if (targetPath == null) {
+          blocks.add(
+            TransferPlanBlock(
+              code: 'NAMESPACE_UNAVAILABLE',
+              message:
+                  'The ${namespace.harness.wireName} Prompt form has no '
+                  'native template root.',
+              occurrenceId: view.occurrenceId,
+              namespace: namespace.id,
+            ),
+          );
+          continue;
+        }
+        final key = targetPath;
+        final builder = destinationKeys.putIfAbsent(
+          key,
+          () =>
+              _DestinationBuilder(namespace: namespace, targetPath: targetPath),
         );
-        continue;
+        if (builder.namespace.id != namespace.id &&
+            !builder.coalescedNamespaces.any(
+              (item) => item.id == namespace.id,
+            )) {
+          builder.coalescedNamespaces.add(namespace);
+        }
+        builder.views.add(view);
       }
-      final targetPath = _targetPath(namespace, view.name);
-      if (targetPath == null) {
-        blocks.add(
-          TransferPlanBlock(
-            code: 'NAMESPACE_UNAVAILABLE',
-            message: 'The ${namespace.harness.wireName} Prompt form has no '
-                'native template root.',
-            occurrenceId: view.occurrenceId,
-            namespace: namespace.id,
-          ),
-        );
-        continue;
-      }
-      final key = '${namespace.id} $targetPath';
-      final builder = destinationKeys.putIfAbsent(
-        key,
-        () => _DestinationBuilder(namespace: namespace, targetPath: targetPath),
-      );
-      builder.views.add(view);
     }
 
     final destinations = <TransferDestinationPlan>[];
@@ -433,7 +458,8 @@ final class TransferOrchestrationService {
           blocks.add(
             TransferPlanBlock(
               code: 'TARGET_IS_SOURCE',
-              message: 'The destination is also a protected source path '
+              message:
+                  'The destination is also a protected source path '
                   'with retained views: ${builder.targetPath}',
               namespace: builder.namespace.id,
             ),
@@ -448,7 +474,8 @@ final class TransferOrchestrationService {
         blocks.add(
           TransferPlanBlock(
             code: 'TARGET_MANAGED',
-            message: 'The destination is already managed by installation '
+            message:
+                'The destination is already managed by installation '
                 '${recordCollision.installationId}.',
             namespace: builder.namespace.id,
           ),
@@ -469,7 +496,8 @@ final class TransferOrchestrationService {
         blocks.add(
           TransferPlanBlock(
             code: 'CONTRADICTORY_DESTINATION',
-            message: 'Multiple source paths demand the same destination '
+            message:
+                'Multiple source paths demand the same destination '
                 '${builder.targetPath}.',
             namespace: builder.namespace.id,
           ),
@@ -478,14 +506,15 @@ final class TransferOrchestrationService {
       destinations.add(
         TransferDestinationPlan(
           namespace: builder.namespace,
+          coalescedNamespaces: List<TransferNamespace>.unmodifiable(
+            builder.coalescedNamespaces,
+          ),
           targetPath: builder.targetPath,
           inPlaceSourcePath: inPlace,
-          occurrenceIds: List<String>.unmodifiable(
-            [for (final view in builder.views) view.occurrenceId],
-          ),
-          conversions: List<TransferConversionResult>.unmodifiable(
-            conversions,
-          ),
+          occurrenceIds: List<String>.unmodifiable([
+            for (final view in builder.views) view.occurrenceId,
+          ]),
+          conversions: List<TransferConversionResult>.unmodifiable(conversions),
         ),
       );
     }
@@ -535,14 +564,14 @@ final class TransferOrchestrationService {
     final profile = TransferProfileCatalog.profileFor(namespace.harness);
     return switch (profile.promptForm) {
       TransferPromptForm.skillBacked => path.join(
-        _skillSpec(
-          namespace.harness,
-        ).root(context, userScope: namespace.scope == LifecycleScope.user),
+        _skillSpec(namespace.harness)
+            .root(context, userScope: namespace.scope == LifecycleScope.user),
         name,
       ),
-      TransferPromptForm.template => _promptTemplateRoot(context) == null
-          ? null
-          : path.join(_promptTemplateRoot(context)!, '$name.md'),
+      TransferPromptForm.template =>
+        _promptTemplateRoot(context) == null
+            ? null
+            : path.join(_promptTemplateRoot(context)!, '$name.md'),
       TransferPromptForm.unsupported => null,
     };
   }
@@ -572,8 +601,7 @@ final class TransferOrchestrationService {
       return null;
     }
     for (final record in records) {
-      if (record.lifecycle == 'live' &&
-          fs.path.equals(record.location, path)) {
+      if (record.lifecycle == 'live' && fs.path.equals(record.location, path)) {
         return record;
       }
     }
@@ -621,8 +649,8 @@ final class TransferOrchestrationService {
         semantics = TransferSourceSemantics(
           argumentExpressions: promptView.argumentExpressions,
           dynamicShell: promptView.dynamicShell,
-          resourceReferences:
-              PromptResourcePathScanner.scan(document.body).isNotEmpty,
+          resourceReferences: PromptResourcePathScanner.scan(document.body)
+              .isNotEmpty,
         );
       }
       if (!isTemplate && view.kind == TransferResourceKind.skill) {
@@ -712,21 +740,33 @@ final class TransferOrchestrationService {
   }
 
   /// Skill-directory entries beyond `SKILL.md` and `agents/openai.yaml`
-  /// that a Prompt form cannot carry.
+  /// that a Prompt form cannot carry. The walk includes nested entries so an
+  /// unsupported `agents/*` file cannot disappear silently.
   Future<List<String>> _extraSkillEntries(String path) async {
     final extras = <String>[];
+    Future<void> visit(String directory, String relative) async {
+      await for (final entity
+          in fs.directory(directory).list(followLinks: false)) {
+        final name = fs.path.basename(entity.path);
+        final child = relative.isEmpty ? name : fs.path.join(relative, name);
+        if (child == 'SKILL.md' || child == 'agents/openai.yaml') continue;
+        final type = fs.typeSync(entity.path, followLinks: false);
+        if (type == fslib.FileSystemEntityType.directory) {
+          await visit(entity.path, child);
+        } else {
+          extras.add(child);
+        }
+      }
+    }
+
     try {
       final dir = fs.directory(path);
-      if (!dir.existsSync()) return extras;
-      await for (final entity in dir.list(followLinks: false)) {
-        final name = fs.path.basename(entity.path);
-        if (name == 'SKILL.md' || name == 'agents') continue;
-        extras.add(name);
-      }
+      if (dir.existsSync()) await visit(dir.path, '');
     } on Exception {
       // Unreadable trees report no extras; the fingerprint still binds
       // the exact content.
     }
+    extras.sort();
     return extras;
   }
 
@@ -782,12 +822,14 @@ final class TransferOrchestrationService {
     TransferPlan plan,
     Map<String, String> harnessVersions,
   ) async {
-    final transactionId = 'trx_${sha256.convert(utf8.encode('${plan.planId}:${DateTime.now().microsecondsSinceEpoch}')).toString().substring(0, 24)}';
+    final transactionId =
+        'trx_${sha256.convert(utf8.encode('${plan.planId}:${DateTime.now().microsecondsSinceEpoch}')).toString().substring(0, 24)}';
     final stagingRoot = _stagingRoot(plan);
     fs.directory(stagingRoot).createSync(recursive: true);
 
     final published = <String>[];
     final retired = <String>[];
+    final expectedDestinations = <String, TransferSourceObservation>{};
     final staged = <String, String>{}; // staged path -> final target
     var phase = 'staging';
 
@@ -801,6 +843,7 @@ final class TransferOrchestrationService {
           groups: [for (final g in plan.groups) g.toJson()],
           destinations: [for (final d in plan.destinations) d.toJson()],
           createdAt: DateTime.now().toUtc().toIso8601String(),
+          stagingRoot: stagingRoot,
         ),
       );
     }
@@ -808,7 +851,10 @@ final class TransferOrchestrationService {
     try {
       // Stage every source group and destination.
       for (final group in plan.groups) {
-        final stagedSource = fs.path.join(stagingRoot, 'src-${group.path.hashCode}');
+        final stagedSource = fs.path.join(
+          stagingRoot,
+          'src-${_stagingKey(group.path)}',
+        );
         _stageSource(group, stagedSource);
         staged[stagedSource] = group.path;
       }
@@ -816,6 +862,9 @@ final class TransferOrchestrationService {
         final index = plan.destinations.indexOf(destination);
         final stagedDest = fs.path.join(stagingRoot, 'dst-$index');
         await _stageDestination(destination, stagedDest, plan);
+        expectedDestinations[destination.targetPath] = fingerprint.observe(
+          stagedDest,
+        );
         staged[stagedDest] = destination.targetPath;
       }
       await persist('staged');
@@ -833,6 +882,16 @@ final class TransferOrchestrationService {
         }
         _publishStaged(stagedDest, destination.targetPath);
         published.add(destination.targetPath);
+        final expected = expectedDestinations[destination.targetPath]!;
+        final actual = fingerprint.observe(destination.targetPath);
+        if (actual.entityType != expected.entityType ||
+            actual.fingerprint != expected.fingerprint) {
+          throw MambaException(
+            'The published destination changed during verification: '
+            '${destination.targetPath}',
+            exitCode: 6,
+          );
+        }
       }
       await persist('published');
 
@@ -868,6 +927,7 @@ final class TransferOrchestrationService {
         groups: [for (final g in plan.groups) g.toJson()],
         destinations: [for (final d in plan.destinations) d.toJson()],
         createdAt: DateTime.now().toUtc().toIso8601String(),
+        stagingRoot: stagingRoot,
       );
     } on Exception catch (error) {
       // Roll back: remove published destinations, restore retired sources.
@@ -882,7 +942,7 @@ final class TransferOrchestrationService {
         if (!retired.contains(group.path)) continue;
         final stagedSource = fs.path.join(
           stagingRoot,
-          'src-${group.path.hashCode}',
+          'src-${_stagingKey(group.path)}',
         );
         try {
           _publishStaged(stagedSource, group.path);
@@ -897,13 +957,11 @@ final class TransferOrchestrationService {
           phase: 'recovery-required',
           groups: [
             for (final g in plan.groups)
-              <String, Object?>{
-                ...g.toJson(),
-                'error': error.toString(),
-              },
+              <String, Object?>{...g.toJson(), 'error': error.toString()},
           ],
           destinations: [for (final d in plan.destinations) d.toJson()],
           createdAt: DateTime.now().toUtc().toIso8601String(),
+          stagingRoot: stagingRoot,
         ),
       );
       throw MambaException(
@@ -918,7 +976,10 @@ final class TransferOrchestrationService {
   void _stageSource(TransferSourceGroupPlan group, String stagedSource) {
     final observation = group.observation;
     if (observation.isLink) {
-      _createLink(stagedSource, observation.linkTarget!);
+      _createLink(
+        stagedSource,
+        _resolvedLinkTarget(group.path, observation.linkTarget!),
+      );
       return;
     }
     final type = fs.typeSync(group.path, followLinks: false);
@@ -944,7 +1005,7 @@ final class TransferOrchestrationService {
     );
     final stagedSource = fs.path.join(
       _stagingRoot(plan),
-      'src-${group.path.hashCode}',
+      'src-${_stagingKey(group.path)}',
     );
     final observation = group.observation;
     final conversion = destination.conversions.isEmpty
@@ -952,15 +1013,17 @@ final class TransferOrchestrationService {
         : destination.conversions.first;
     final targetIsFile =
         destination.namespace.kind == TransferResourceKind.prompt &&
-        TransferProfileCatalog.profileFor(
-              destination.namespace.harness,
-            ).promptForm ==
+        TransferProfileCatalog.profileFor(destination.namespace.harness)
+                .promptForm ==
             TransferPromptForm.template;
 
     if (observation.isLink) {
       // Link rehoming: the staged destination is a link to the same
       // target; the source link is retired only when every view moved.
-      _createLink(stagedDest, observation.linkTarget!);
+      _createLink(
+        stagedDest,
+        _resolvedLinkTarget(group.path, observation.linkTarget!),
+      );
       return;
     }
 
@@ -1030,6 +1093,11 @@ final class TransferOrchestrationService {
     throw MambaException('Planned occurrence is missing: $occurrenceId');
   }
 
+  String _resolvedLinkTarget(String sourcePath, String target) {
+    if (fs.path.isAbsolute(target)) return target;
+    return fs.path.normalize(fs.path.join(fs.path.dirname(sourcePath), target));
+  }
+
   /// Moves a staged entry into its final native location.
   void _publishStaged(String staged, String target) {
     fs.directory(fs.path.dirname(target)).createSync(recursive: true);
@@ -1094,6 +1162,9 @@ final class TransferOrchestrationService {
     }
   }
 
+  String _stagingKey(String path) =>
+      sha256.convert(utf8.encode(path)).toString().substring(0, 16);
+
   String _stagingRoot(TransferPlan plan) {
     final scope = plan.destinations.isNotEmpty
         ? plan.destinations.first.namespace.scope
@@ -1109,9 +1180,9 @@ final class TransferOrchestrationService {
       fs.path.join(_contexts[LifecycleScope.project]!.stateRoot(), 'transfers'),
     );
     directory.createSync(recursive: true);
-    fs.file(
-      fs.path.join(directory.path, '${transaction.transactionId}.json'),
-    ).writeAsStringSync(jsonEncode(transaction.toJson()));
+    fs
+        .file(fs.path.join(directory.path, '${transaction.transactionId}.json'))
+        .writeAsStringSync(jsonEncode(transaction.toJson()));
   }
 
   /// Rewrites matching live management records to their new locations.
@@ -1124,31 +1195,41 @@ final class TransferOrchestrationService {
     for (final group in plan.groups) {
       for (final view in group.occurrences) {
         if (view.installationId == null) continue;
-        final record = await _recordById(
-          view.installationId!,
-          view.scope,
-        );
+        final record = await _recordById(view.installationId!, view.scope);
         if (record == null) continue;
         final destination = plan.destinations.firstWhere(
-          (candidate) => candidate.occurrenceIds.contains(
-            view.occurrenceId,
-          ),
+          (candidate) => candidate.occurrenceIds.contains(view.occurrenceId),
         );
         final context = _contexts[destination.namespace.scope]!;
-        final nativeRoot = _nativeRootFor(destination, record.kind);
+        final destinationProfile = TransferProfileCatalog.profileFor(
+          destination.namespace.harness,
+        );
+        final destinationIsTemplate =
+            destination.namespace.kind == TransferResourceKind.prompt &&
+            destinationProfile.promptForm == TransferPromptForm.template;
+        final targetKind = destinationIsTemplate
+            ? ArtifactKind.promptTemplate
+            : record.kind == ArtifactKind.promptTemplate
+            ? ArtifactKind.skillCopy
+            : record.kind;
+        final nativeRoot = _nativeRootFor(destination, targetKind);
         final updated = InstallationRecord(
           installationId: record.installationId,
-          kind: record.kind,
+          kind: targetKind,
           scope: destination.namespace.scope,
           nativeDestination: destination.namespace.harness.wireName,
-          nativeForm: view.nativeForm,
+          nativeForm: destinationIsTemplate
+              ? 'prompt-template'
+              : destination.namespace.kind == TransferResourceKind.prompt
+              ? 'skill-backed-prompt'
+              : view.nativeForm,
           location: destination.targetPath,
           nativeRoot: nativeRoot,
           name: record.name,
           nativeProfile: record.nativeProfile,
           validatedProfiles: record.validatedProfiles,
           knownConsumers: record.knownConsumers,
-          baseline: state.baselineFor(destination.targetPath, record.kind),
+          baseline: state.baselineFor(destination.targetPath, targetKind),
           lifecycle: 'live',
           origin: <String, Object?>{
             ...record.origin,
@@ -1201,19 +1282,20 @@ final class TransferOrchestrationService {
     ArtifactKind kind,
   ) {
     final context = _contexts[destination.namespace.scope]!;
-    final isFile = kind == ArtifactKind.agentFile ||
+    final isFile =
+        kind == ArtifactKind.agentFile ||
         kind == ArtifactKind.promptTemplate ||
         (destination.namespace.kind == TransferResourceKind.prompt &&
-            TransferProfileCatalog.profileFor(
-                  destination.namespace.harness,
-                ).promptForm ==
+            TransferProfileCatalog.profileFor(destination.namespace.harness)
+                    .promptForm ==
                 TransferPromptForm.template);
     if (isFile || kind == ArtifactKind.skillLink) {
       return fs.path.dirname(destination.targetPath);
     }
-    return _skillSpec(
-      destination.namespace.harness,
-    ).root(context, userScope: destination.namespace.scope == LifecycleScope.user);
+    return _skillSpec(destination.namespace.harness).root(
+      context,
+      userScope: destination.namespace.scope == LifecycleScope.user,
+    );
   }
 }
 
@@ -1240,5 +1322,6 @@ final class _DestinationBuilder {
 
   final TransferNamespace namespace;
   final String targetPath;
+  final List<TransferNamespace> coalescedNamespaces = <TransferNamespace>[];
   final List<TransferOccurrenceView> views = <TransferOccurrenceView>[];
 }
