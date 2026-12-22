@@ -138,6 +138,15 @@ final class TransferHarnessProfile {
             'version to enable Prompt destinations.',
       );
     }
+    if (!RegExp(r'^\d+(?:\.\d+)*$').hasMatch(version)) {
+      return TransferKindAvailability(
+        kind: kind,
+        available: false,
+        reason:
+            'The ${harness.wireName} release is malformed; Prompt support '
+            'requires a dotted numeric version.',
+      );
+    }
     final floor = promptVersionFloor;
     if (floor != null && compareHarnessVersions(version, floor) < 0) {
       return TransferKindAvailability(
@@ -174,45 +183,58 @@ int compareHarnessVersions(String left, String right) {
 ///
 /// Every profile is documentation-targeted: no runtime-verified transfer
 /// claim exists yet. Prompt forms follow the current official documentation
-/// baselines: Claude, Codex, and Antigravity declare manual-only Skill-shaped
-/// Prompt controls; Pi declares native prompt templates.
-const Map<HarnessId, (String, TransferCompatibility, String?, bool,
-    TransferPromptForm, String?)> _baselines =
-    <HarnessId, (String, TransferCompatibility, String?, bool,
-        TransferPromptForm, String?)>{
-  HarnessId.claude: (
-    'claude-code-skills-and-commands@2026-12',
-    TransferCompatibility.documentationTargeted,
-    null,
-    true,
-    TransferPromptForm.skillBacked,
-    null,
-  ),
-  HarnessId.codex: (
-    'codex-skills-and-prompts@2026-12',
-    TransferCompatibility.documentationTargeted,
-    null,
-    true,
-    TransferPromptForm.skillBacked,
-    null,
-  ),
-  HarnessId.pi: (
-    'pi-agent-skills-and-prompts@2026-12',
-    TransferCompatibility.documentationTargeted,
-    null,
-    true,
-    TransferPromptForm.template,
-    null,
-  ),
-  HarnessId.antigravity: (
-    'antigravity-skills@2026-12',
-    TransferCompatibility.documentationTargeted,
-    null,
-    true,
-    TransferPromptForm.skillBacked,
-    null,
-  ),
-};
+/// baselines: Claude and Codex declare manual-only Skill-shaped Prompt
+/// controls; Pi declares native prompt templates, while Antigravity exposes no
+/// Prompt facet.
+const Map<
+  HarnessId,
+  (String, TransferCompatibility, String?, bool, TransferPromptForm, String?)
+>
+_baselines =
+    <
+      HarnessId,
+      (
+        String,
+        TransferCompatibility,
+        String?,
+        bool,
+        TransferPromptForm,
+        String?,
+      )
+    >{
+      HarnessId.claude: (
+        'claude-code-skills-and-commands@2026-12',
+        TransferCompatibility.documentationTargeted,
+        null,
+        true,
+        TransferPromptForm.skillBacked,
+        null,
+      ),
+      HarnessId.codex: (
+        'codex-skills-and-prompts@2026-12',
+        TransferCompatibility.documentationTargeted,
+        null,
+        true,
+        TransferPromptForm.skillBacked,
+        null,
+      ),
+      HarnessId.pi: (
+        'pi-agent-skills-and-prompts@2026-12',
+        TransferCompatibility.documentationTargeted,
+        null,
+        true,
+        TransferPromptForm.template,
+        null,
+      ),
+      HarnessId.antigravity: (
+        'antigravity-skills@2026-12',
+        TransferCompatibility.documentationTargeted,
+        null,
+        true,
+        TransferPromptForm.unsupported,
+        null,
+      ),
+    };
 
 /// Resolves the transfer profile catalog entry for every harness.
 final class TransferProfileCatalog {

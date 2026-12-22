@@ -19,22 +19,16 @@ void main() {
 
     test('prompt forms are harness-relative and distinct', () {
       expect(
-        TransferProfileCatalog.profileFor(
-          HarnessId.claude,
-        ).promptForm,
+        TransferProfileCatalog.profileFor(HarnessId.claude).promptForm,
         TransferPromptForm.skillBacked,
       );
       expect(
-        TransferProfileCatalog.profileFor(
-          HarnessId.codex,
-        ).promptForm,
+        TransferProfileCatalog.profileFor(HarnessId.codex).promptForm,
         TransferPromptForm.skillBacked,
       );
       expect(
-        TransferProfileCatalog.profileFor(
-          HarnessId.antigravity,
-        ).promptForm,
-        TransferPromptForm.skillBacked,
+        TransferProfileCatalog.profileFor(HarnessId.antigravity).promptForm,
+        TransferPromptForm.unsupported,
       );
       expect(
         TransferProfileCatalog.profileFor(HarnessId.pi).promptForm,
@@ -46,9 +40,7 @@ void main() {
       for (final id in HarnessId.values) {
         final profile = TransferProfileCatalog.profileFor(id);
         expect(
-          profile.availabilityOf(
-            TransferResourceKind.skill,
-          ).available,
+          profile.availabilityOf(TransferResourceKind.skill).available,
           isTrue,
         );
       }
@@ -56,20 +48,24 @@ void main() {
 
     test('an unknown harness version never receives a Prompt form', () {
       for (final id in HarnessId.values) {
-        final availability = TransferProfileCatalog.profileFor(
-          id,
-        ).availabilityOf(TransferResourceKind.prompt);
+        final availability = TransferProfileCatalog.profileFor(id)
+            .availabilityOf(TransferResourceKind.prompt);
         expect(availability.available, isFalse);
-        expect(availability.reason, contains('unknown'));
+        if (id != HarnessId.antigravity) {
+          expect(availability.reason, contains('unknown'));
+        }
       }
     });
 
-    test('a known version enables the documented Prompt form', () {
+    test('a known version enables supported documented Prompt forms', () {
       for (final id in HarnessId.values) {
-        final availability = TransferProfileCatalog.profileFor(
-          id,
-        ).availabilityOf(TransferResourceKind.prompt, version: '1.0.0');
-        expect(availability.available, isTrue, reason: id.wireName);
+        final availability = TransferProfileCatalog.profileFor(id)
+            .availabilityOf(TransferResourceKind.prompt, version: '1.0.0');
+        expect(
+          availability.available,
+          id != HarnessId.antigravity,
+          reason: id.wireName,
+        );
       }
     });
   });

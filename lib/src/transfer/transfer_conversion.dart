@@ -152,17 +152,24 @@ final class TransferConversionEngine {
     required String name,
     required TransferSourceSemantics semantics,
   }) {
-    if (sourceKind == targetKind) {
-      return _sameKind(
-        sourceHarness: sourceHarness,
-        targetHarness: targetHarness,
-        sourceFields: sourceFields,
-      );
-    }
     final targetProfile = TransferProfileCatalog.profileFor(targetHarness);
     final targetForm = targetKind == TransferResourceKind.prompt
         ? targetProfile.promptForm
         : null;
+    // A same-kind transfer is verbatim only when the native form is also
+    // unchanged. Prompt is a harness-relative kind: a Claude skill-backed
+    // Prompt and a Pi template are not interchangeable files.
+    if (sourceKind == targetKind &&
+        ((sourceKind == TransferResourceKind.skill && sourceForm == 'skill') ||
+            (sourceKind == TransferResourceKind.prompt &&
+                sourceForm == 'prompt-template' &&
+                targetForm == TransferPromptForm.template))) {
+      return _sameKind(
+        kind: sourceKind,
+        targetHarness: targetHarness,
+        sourceFields: sourceFields,
+      );
+    }
     return switch ((sourceForm, targetForm)) {
       ('skill', TransferPromptForm.skillBacked) => _skillToSkillBackedPrompt(
         sourceHarness: sourceHarness,
@@ -238,14 +245,14 @@ final class TransferConversionEngine {
   /// which source fields the target profile recognizes. Nothing is lost,
   /// so same-kind accounts never block.
   static TransferConversionResult _sameKind({
-    required HarnessId sourceHarness,
+    required TransferResourceKind kind,
     required HarnessId targetHarness,
     required Map<String, Object?> sourceFields,
   }) {
     final entries = <TransferFieldAccountEntry>[];
     for (final key in sourceFields.keys.toList()..sort()) {
       final recognized = _targetRecognizes(
-        kind: _kindOf(sourceHarness, sourceFields),
+        kind: kind,
         harness: targetHarness,
         field: key,
       );
@@ -269,14 +276,6 @@ final class TransferConversionEngine {
     );
   }
 
-  static TransferResourceKind _kindOf(
-    HarnessId harness,
-    Map<String, Object?> fields,
-  ) =>
-      fields['disable-model-invocation'] == true
-          ? TransferResourceKind.prompt
-          : TransferResourceKind.skill;
-
   static bool _targetRecognizes({
     required TransferResourceKind kind,
     required HarnessId harness,
@@ -284,9 +283,9 @@ final class TransferConversionEngine {
   }) {
     if (kind == TransferResourceKind.skill) {
       return NativeFieldMatrix.forKind(
-        AuthoringKind.skill,
-        _profileFor(harness),
-      ).specFor(field) !=
+            AuthoringKind.skill,
+            _profileFor(harness),
+          ).specFor(field) !=
           null;
     }
     return PromptInspectionService.allowedFields(
@@ -358,7 +357,8 @@ final class TransferConversionEngine {
         blocks.add(
           TransferConversionBlock(
             code: 'UNREPRESENTABLE_FIELD',
-            message: 'The $key field cannot be represented as a '
+            message:
+                'The $key field cannot be represented as a '
                 '${targetHarness.wireName} Prompt.',
           ),
         );
@@ -455,7 +455,8 @@ final class TransferConversionEngine {
         blocks.add(
           TransferConversionBlock(
             code: 'UNREPRESENTABLE_FIELD',
-            message: 'The $key field cannot be represented as a '
+            message:
+                'The $key field cannot be represented as a '
                 '${targetHarness.wireName} prompt template.',
           ),
         );
@@ -464,7 +465,8 @@ final class TransferConversionEngine {
           TransferFieldAccountEntry(
             field: key,
             disposition: TransferFieldDisposition.omitted,
-            detail: 'dropped; the template form declares only '
+            detail:
+                'dropped; the template form declares only '
                 'description and argument-hint',
           ),
         );
@@ -557,7 +559,8 @@ final class TransferConversionEngine {
         blocks.add(
           TransferConversionBlock(
             code: 'UNREPRESENTABLE_FIELD',
-            message: 'The $key field cannot be represented as a '
+            message:
+                'The $key field cannot be represented as a '
                 '${targetHarness.wireName} Skill.',
           ),
         );
@@ -651,7 +654,8 @@ final class TransferConversionEngine {
       blocks.add(
         const TransferConversionBlock(
           code: 'UNREPRESENTABLE_DYNAMIC_SHELL',
-          message: 'Dynamic shell behavior cannot be represented as a '
+          message:
+              'Dynamic shell behavior cannot be represented as a '
               'Skill-backed Prompt.',
         ),
       );
@@ -660,7 +664,8 @@ final class TransferConversionEngine {
       blocks.add(
         const TransferConversionBlock(
           code: 'UNREPRESENTABLE_RESOURCE_REFERENCE',
-          message: 'Bundled resource references cannot be represented as a '
+          message:
+              'Bundled resource references cannot be represented as a '
               'Skill-backed Prompt.',
         ),
       );
@@ -692,7 +697,8 @@ final class TransferConversionEngine {
         blocks.add(
           TransferConversionBlock(
             code: 'UNREPRESENTABLE_FIELD',
-            message: 'The $key field cannot be represented as a '
+            message:
+                'The $key field cannot be represented as a '
                 '${targetHarness.wireName} Prompt.',
           ),
         );
@@ -760,8 +766,7 @@ final class TransferConversionEngine {
       blocks.add(
         const TransferConversionBlock(
           code: 'UNREPRESENTABLE_DYNAMIC_SHELL',
-          message:
-              'Dynamic shell behavior cannot be represented as a Skill.',
+          message: 'Dynamic shell behavior cannot be represented as a Skill.',
         ),
       );
     }
@@ -862,7 +867,8 @@ final class TransferConversionEngine {
         blocks.add(
           TransferConversionBlock(
             code: 'UNREPRESENTABLE_FIELD',
-            message: 'The $key field cannot be represented as a '
+            message:
+                'The $key field cannot be represented as a '
                 '${targetHarness.wireName} Prompt.',
           ),
         );
@@ -887,7 +893,8 @@ final class TransferConversionEngine {
         const TransferFieldAccountEntry(
           field: 'disable-model-invocation',
           disposition: TransferFieldDisposition.altered,
-          detail: 'set; Codex Prompt authority also requires the '
+          detail:
+              'set; Codex Prompt authority also requires the '
               'agents/openai.yaml policy sidecar',
         ),
       );
@@ -899,7 +906,8 @@ final class TransferConversionEngine {
         const TransferFieldAccountEntry(
           field: 'agents/openai.yaml',
           disposition: TransferFieldDisposition.omitted,
-          detail: 'dropped; the target form does not use the Codex '
+          detail:
+              'dropped; the target form does not use the Codex '
               'policy sidecar',
         ),
       );
@@ -937,7 +945,8 @@ final class TransferConversionEngine {
       blocks.add(
         TransferConversionBlock(
           code: 'UNREPRESENTABLE_ARGUMENTS',
-          message: 'Active template arguments cannot be represented in the '
+          message:
+              'Active template arguments cannot be represented in the '
               'target form.',
         ),
       );
@@ -946,7 +955,8 @@ final class TransferConversionEngine {
       blocks.add(
         const TransferConversionBlock(
           code: 'UNREPRESENTABLE_DYNAMIC_SHELL',
-          message: 'Dynamic shell behavior cannot be represented in the '
+          message:
+              'Dynamic shell behavior cannot be represented in the '
               'target form.',
         ),
       );
@@ -955,7 +965,8 @@ final class TransferConversionEngine {
       blocks.add(
         const TransferConversionBlock(
           code: 'UNREPRESENTABLE_RESOURCE_REFERENCE',
-          message: 'Bundled resource references cannot be represented in '
+          message:
+              'Bundled resource references cannot be represented in '
               'the target form.',
         ),
       );
@@ -972,10 +983,7 @@ final class TransferConversionEngine {
   static String _renderCodexPromptSidecar() =>
       'policy:\n  allow_implicit_invocation: false\n';
 
-  static String _renderFrontmatter(
-    Map<String, Object?> fields,
-    String body,
-  ) {
+  static String _renderFrontmatter(Map<String, Object?> fields, String body) {
     final entries = fields.entries.toList()
       ..sort((left, right) => left.key.compareTo(right.key));
     final frontmatter = entries

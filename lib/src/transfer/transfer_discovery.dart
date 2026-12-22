@@ -219,10 +219,7 @@ final class TransferDiscoveryService {
         final profile = TransferProfileCatalog.profileFor(harness);
         final version = input.harnessVersions[harness.wireName];
         for (final kind in TransferResourceKind.values) {
-          final availability = profile.availabilityOf(
-            kind,
-            version: version,
-          );
+          final availability = profile.availabilityOf(kind, version: version);
           final namespace = TransferNamespace.parse(
             transferNamespaceId(scope, harness, kind),
           )!;
@@ -370,7 +367,7 @@ final class TransferDiscoveryService {
               fs: fs,
             ) ==
             FileSystemEntityType.file;
-        if (hasMarker || depth == 0) {
+        if (hasMarker) {
           await _addSkillViews(
             context: context,
             scope: scope,
@@ -450,7 +447,9 @@ final class TransferDiscoveryService {
             : TransferPlacement.user,
         fingerprint: observation.fingerprint,
         name: name,
-        linkKind: isLink ? TransferLinkKind.directorySymlink : TransferLinkKind.none,
+        linkKind: isLink
+            ? TransferLinkKind.directorySymlink
+            : TransferLinkKind.none,
         linkTarget: observation.linkTarget,
         installationId: record?.installationId,
         managed: record != null,
@@ -485,9 +484,14 @@ final class TransferDiscoveryService {
     required TransferDiscoveryInput input,
   }) async {
     final version = input.harnessVersions[harness.wireName];
+    final profile = TransferProfileCatalog.profileFor(harness);
     // Prompt recognition is version-gated like Prompt destinations: an
-    // unknown release never receives a fabricated Prompt view.
-    if (version == null) return;
+    // unknown or unsupported profile never receives a fabricated Prompt view.
+    if (!profile
+        .availabilityOf(TransferResourceKind.prompt, version: version)
+        .available) {
+      return;
+    }
     final PromptInspection report;
     try {
       report = await inspection.inspect(
@@ -507,9 +511,8 @@ final class TransferDiscoveryService {
         !view.valid) {
       return;
     }
-    final nativeForm = switch (TransferProfileCatalog.profileFor(
-      harness,
-    ).promptForm) {
+    final nativeForm = switch (TransferProfileCatalog.profileFor(harness)
+        .promptForm) {
       TransferPromptForm.skillBacked => 'skill-backed-prompt',
       TransferPromptForm.template => 'prompt-template',
       TransferPromptForm.unsupported => 'prompt',
