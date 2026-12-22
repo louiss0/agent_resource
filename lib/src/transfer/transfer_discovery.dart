@@ -190,6 +190,7 @@ final class TransferDiscoveryService {
               records: scopeRecords,
               occurrences: occurrences,
               observe: observeCached,
+              version: input.harnessVersions['pi'],
             );
           }
         }
@@ -585,7 +586,14 @@ final class TransferDiscoveryService {
     required List<InstallationRecord> records,
     required List<TransferOccurrenceView> occurrences,
     required TransferSourceObservation Function(String) observe,
+    required String? version,
   }) async {
+    final profile = TransferProfileCatalog.profileFor(HarnessId.pi);
+    if (!profile
+        .availabilityOf(TransferResourceKind.prompt, version: version)
+        .available) {
+      return;
+    }
     final type = skillEntityType(root, followLinks: false, fs: fs);
     if (type != FileSystemEntityType.directory) return;
     final List<fslib.FileSystemEntity> children;

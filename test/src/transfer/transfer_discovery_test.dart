@@ -133,6 +133,27 @@ void main() {
     );
   });
 
+  test('does not discover Pi templates without a known version', () async {
+    final prompts = fs.directory('${project.path}/.pi/prompts')
+      ..createSync(recursive: true);
+    fs
+        .file('${prompts.path}/review.md')
+        .writeAsStringSync('---\ndescription: Review helper.\n---\nBody.\n');
+
+    final inventory = await service().discover(
+      TransferDiscoveryInput(options: options),
+    );
+
+    expect(
+      inventory.occurrences.where(
+        (view) =>
+            view.harness == HarnessId.pi &&
+            view.kind == TransferResourceKind.prompt,
+      ),
+      isEmpty,
+    );
+  });
+
   test('does not label a Pi Skill directory as a Prompt template', () async {
     final dir = fs.directory('${project.path}/.pi/skills/manual')
       ..createSync(recursive: true);

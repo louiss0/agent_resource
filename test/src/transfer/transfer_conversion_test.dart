@@ -43,6 +43,26 @@ void main() {
     expect(result.renderedFiles.keys, contains('SKILL.md'));
   });
 
+  test('preserves Pi template fields on same-kind transfers', () {
+    final result = TransferConversionEngine.assess(
+      sourceKind: TransferResourceKind.prompt,
+      targetKind: TransferResourceKind.prompt,
+      sourceHarness: HarnessId.pi,
+      targetHarness: HarnessId.pi,
+      sourceForm: 'prompt-template',
+      sourceFields: const <String, Object?>{
+        'description': 'Reviews changes.',
+        'argument-hint': '[path]',
+      },
+      sourceBody: 'Read the diff.\n',
+      name: 'review',
+      semantics: const TransferSourceSemantics(),
+    );
+
+    expect(result.blocked, isFalse, reason: result.toJson().toString());
+    expect(result.entries, hasLength(2));
+  });
+
   test('blocks unsupported fields in same-kind cross-harness Skills', () {
     final result = TransferConversionEngine.assess(
       sourceKind: TransferResourceKind.skill,
@@ -88,6 +108,30 @@ void main() {
     expect(
       result.blocks.map((block) => block.code),
       contains('UNSUPPORTED_FIELD'),
+    );
+  });
+
+  test('blocks manual-only control when converting to a Skill', () {
+    final result = TransferConversionEngine.assess(
+      sourceKind: TransferResourceKind.prompt,
+      targetKind: TransferResourceKind.skill,
+      sourceHarness: HarnessId.claude,
+      targetHarness: HarnessId.codex,
+      sourceForm: 'skill-backed-prompt',
+      sourceFields: const <String, Object?>{
+        'name': 'review',
+        'description': 'Reviews changes.',
+        'disable-model-invocation': true,
+      },
+      sourceBody: 'Read the diff.\n',
+      name: 'review',
+      semantics: const TransferSourceSemantics(),
+    );
+
+    expect(result.blocked, isTrue);
+    expect(
+      result.blocks.map((block) => block.code),
+      contains('UNREPRESENTABLE_FIELD'),
     );
   });
 

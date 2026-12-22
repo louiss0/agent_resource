@@ -334,9 +334,15 @@ final class TransferOrchestrationService {
        fingerprint = fingerprint ?? TransferFingerprint(fs: fs),
        inspection = inspection ?? PromptInspectionService(fs: fs) {
     _contexts = <LifecycleScope, LifecycleContext>{
-      for (final scope in LifecycleScope.values)
+      for (final scope in const <LifecycleScope>[
+        LifecycleScope.project,
+        LifecycleScope.user,
+      ])
         scope: LifecycleContext.resolve(
-          options.copyWith(scope: scope),
+          options.copyWith(
+            scope: scope,
+            clearProjectRoot: scope == LifecycleScope.user,
+          ),
           fileSystem: fs,
         ),
     };
@@ -627,10 +633,22 @@ final class TransferOrchestrationService {
           );
         }
       }
-      final recordCollision = await _liveRecordAt(
-        builder.targetPath,
-        builder.namespace.scope,
-      );
+      for (final group in groups) {
+        if (fs.path.equals(group.path, builder.targetPath)) continue;
+        if (fs.path.isWithin(group.path, builder.targetPath) ||
+            fs.path.isWithin(builder.targetPath, group.path)) {
+          blocks.add(
+            TransferPlanBlock(
+              code: 'SOURCE_TARGET_OVERLAP',
+              message:
+                  'The destination overlaps a protected source tree: '
+                  '${builder.targetPath}.',
+              namespace: builder.namespace.id,
+            ),
+          );
+        }
+      }
+      final recordCollision = await _liveRecordAt(builder.targetPath);
       if (recordCollision != null) {
         blocks.add(
           TransferPlanBlock(
@@ -763,24 +781,23 @@ final class TransferOrchestrationService {
       HarnessCatalog.instance.requireFacet(harness, HarnessFacet.skill)
           as SkillHarnessSpec;
 
-  Future<InstallationRecord?> _liveRecordAt(
-    String path,
-    LifecycleScope scope,
-  ) async {
-    final context = _contexts[scope]!;
-    List<InstallationRecord> records;
-    try {
-      records = state.records(context);
-    } on Exception catch (error) {
-      throw MambaException(
-        'Transfer planning could not read lifecycle state; refusing to infer '
-        'an unmanaged destination: $error',
-        exitCode: 6,
-      );
-    }
-    for (final record in records) {
-      if (record.lifecycle == 'live' && fs.path.equals(record.location, path)) {
-        return record;
+  Future<InstallationRecord?> _liveRecordAt(String path) async {
+    for (final context in _contexts.values) {
+      List<InstallationRecord> records;
+      try {
+        records = state.records(context);
+      } on Exception catch (error) {
+        throw MambaException(
+          'Transfer planning could not read lifecycle state; refusing to '
+          'infer an unmanaged destination: $error',
+          exitCode: 6,
+        );
+      }
+      for (final record in records) {
+        if (record.lifecycle == 'live' &&
+            fs.path.equals(record.location, path)) {
+          return record;
+        }
       }
     }
     return null;
@@ -1203,27 +1220,49 @@ final class TransferOrchestrationService {
   Future<TransferTransaction> _rollbackTransaction(
     TransferTransaction transaction,
   ) async {
-    for (final target in transaction.publishedPaths.reversed) {
+    // Validate every occupant and every restoration payload before the first
+    // destructive action. A later changed target must never leave an earlier
+    // target already removed.
+    for (final target in transaction.publishedPaths) {
       final expected = transaction.stagedDestinations[target];
-      if (expected == null) {
+      if (expected == null ||
+          fs.typeSync(target, followLinks: false) ==
+              fslib.FileSystemEntityType.notFound ||
+          !_matchesAt(target, expected)) {
         throw MambaException(
-          'Transfer transaction lacks target evidence for $target.',
+          'Published transfer target cannot be safely rolled back: $target',
           exitCode: 6,
         );
       }
-      if (fs.typeSync(target, followLinks: false) ==
-          fslib.FileSystemEntityType.notFound) {
+    }
+    for (final group in transaction.groups) {
+      final path = group['path'] as String?;
+      final observation = TransferSourceObservation.fromJson(
+        group['observation'],
+      );
+      if (path == null || !transaction.retiredPaths.contains(path)) continue;
+      final currentType = fs.typeSync(path, followLinks: false);
+      if (currentType != fslib.FileSystemEntityType.notFound) {
+        if (!_matchesAt(path, observation)) {
+          throw MambaException(
+            'Retired source changed during rollback; refusing: $path',
+            exitCode: 6,
+          );
+        }
+        continue;
+      }
+      final staged = _stagedSourcePath(transaction.stagingRoot, path);
+      if (fs.typeSync(staged, followLinks: false) ==
+              fslib.FileSystemEntityType.notFound ||
+          !_matchesAt(staged, observation)) {
         throw MambaException(
-          'Published transfer target is missing; refusing rollback: $target',
+          'Retired source payload cannot be verified; recovery is required: '
+          '$path',
           exitCode: 6,
         );
       }
-      if (!_matchesAt(target, expected)) {
-        throw MambaException(
-          'Published transfer target changed; refusing rollback: $target',
-          exitCode: 6,
-        );
-      }
+    }
+    for (final target in transaction.publishedPaths.reversed) {
       _deleteEntity(target);
     }
     for (final group in transaction.groups) {
@@ -1232,24 +1271,11 @@ final class TransferOrchestrationService {
         group['observation'],
       );
       if (path == null || !transaction.retiredPaths.contains(path)) continue;
-      final staged = _stagedSourcePath(transaction.stagingRoot, path);
-      final currentType = fs.typeSync(path, followLinks: false);
-      if (currentType != fslib.FileSystemEntityType.notFound) {
-        if (!fingerprint.unchanged(observation)) {
-          throw MambaException(
-            'Retired source changed during rollback; refusing: $path',
-            exitCode: 6,
-          );
-        }
+      if (fs.typeSync(path, followLinks: false) !=
+          fslib.FileSystemEntityType.notFound) {
         continue;
       }
-      if (fs.typeSync(staged, followLinks: false) ==
-          fslib.FileSystemEntityType.notFound) {
-        throw MambaException(
-          'Retired source payload is missing; recovery is required: $path',
-          exitCode: 6,
-        );
-      }
+      final staged = _stagedSourcePath(transaction.stagingRoot, path);
       if (observation.isLink) {
         _createLink(path, observation.linkTarget!);
       } else {
@@ -1276,10 +1302,20 @@ final class TransferOrchestrationService {
       'retired',
       'recording',
       'committed-cleanup-pending',
+      'recovery-required',
     }.contains(transaction.phase)) {
       throw MambaException(
         'Transfer transaction ${transaction.transactionId} has not reached a '
         'provable completion phase.',
+        exitCode: 4,
+      );
+    }
+    if (transaction.phase == 'recovery-required' &&
+        (transaction.publishedPaths.length != transaction.destinations.length ||
+            transaction.retiredPaths.length != transaction.groups.length)) {
+      throw MambaException(
+        'Transfer transaction ${transaction.transactionId} lacks complete '
+        'publication evidence for forward completion.',
         exitCode: 4,
       );
     }

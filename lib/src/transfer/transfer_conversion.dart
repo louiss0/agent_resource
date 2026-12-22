@@ -166,6 +166,7 @@ final class TransferConversionEngine {
                 targetForm == TransferPromptForm.template))) {
       return _sameKind(
         kind: sourceKind,
+        sourceForm: sourceForm,
         targetHarness: targetHarness,
         sourceFields: sourceFields,
       );
@@ -247,6 +248,7 @@ final class TransferConversionEngine {
   /// the destination cannot safely interpret.
   static TransferConversionResult _sameKind({
     required TransferResourceKind kind,
+    required String sourceForm,
     required HarnessId targetHarness,
     required Map<String, Object?> sourceFields,
   }) {
@@ -255,6 +257,9 @@ final class TransferConversionEngine {
     for (final key in sourceFields.keys.toList()..sort()) {
       final recognized = _targetRecognizes(
         kind: kind,
+        form: sourceForm == 'prompt-template'
+            ? PromptForm.template
+            : PromptForm.skill,
         harness: targetHarness,
         field: key,
       );
@@ -290,6 +295,7 @@ final class TransferConversionEngine {
 
   static bool _targetRecognizes({
     required TransferResourceKind kind,
+    required PromptForm form,
     required HarnessId harness,
     required String field,
   }) {
@@ -301,7 +307,7 @@ final class TransferConversionEngine {
           null;
     }
     return PromptInspectionService.allowedFields(
-      PromptForm.skill,
+      form,
       _consumerFor(harness),
     ).contains(field);
   }
@@ -535,8 +541,16 @@ final class TransferConversionEngine {
       entries.add(
         const TransferFieldAccountEntry(
           field: 'disable-model-invocation',
-          disposition: TransferFieldDisposition.altered,
-          detail: 'removed; the Skill form has no manual-only control',
+          disposition: TransferFieldDisposition.unrepresentable,
+          detail: 'the Skill form has no manual-only control',
+        ),
+      );
+      blocks.add(
+        const TransferConversionBlock(
+          code: 'UNREPRESENTABLE_FIELD',
+          message:
+              'The disable-model-invocation field cannot be represented as a '
+              'Skill.',
         ),
       );
     }
@@ -545,8 +559,14 @@ final class TransferConversionEngine {
       entries.add(
         const TransferFieldAccountEntry(
           field: 'user-invocable',
-          disposition: TransferFieldDisposition.omitted,
-          detail: 'dropped; the Skill form does not declare it',
+          disposition: TransferFieldDisposition.unrepresentable,
+          detail: 'the Skill form has no explicit invocation control',
+        ),
+      );
+      blocks.add(
+        const TransferConversionBlock(
+          code: 'UNREPRESENTABLE_FIELD',
+          message: 'The user-invocable field cannot be represented as a Skill.',
         ),
       );
     }
@@ -617,10 +637,30 @@ final class TransferConversionEngine {
     required String name,
     required TransferSourceSemantics semantics,
   }) {
+    if (sourceFields.containsKey('disable-model-invocation')) {
+      return TransferConversionResult(
+        entries: const <TransferFieldAccountEntry>[
+          TransferFieldAccountEntry(
+            field: 'disable-model-invocation',
+            disposition: TransferFieldDisposition.unrepresentable,
+            detail: 'the template form has no equivalent safety control',
+          ),
+        ],
+        blocks: const <TransferConversionBlock>[
+          TransferConversionBlock(
+            code: 'UNREPRESENTABLE_FIELD',
+            message:
+                'The disable-model-invocation field cannot be represented as '
+                'a prompt template.',
+          ),
+        ],
+        renderedFiles: const <String, String>{},
+        removedEntries: const <String>[],
+      );
+    }
     final delegated = _skillToTemplate(
       targetHarness: targetHarness,
-      sourceFields: <String, Object?>{...sourceFields}
-        ..remove('disable-model-invocation'),
+      sourceFields: <String, Object?>{...sourceFields},
       sourceBody: sourceBody,
       name: name,
       semantics: semantics,
