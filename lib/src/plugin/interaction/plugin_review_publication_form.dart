@@ -37,7 +37,6 @@ final class PluginReviewPublicationForm {
     return FormReview.fixed(
       values: review.fixedValues(),
       heading: 'Review package',
-      emptyMarker: '(none)',
     );
   }
 

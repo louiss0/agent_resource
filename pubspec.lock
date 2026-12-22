@@ -301,10 +301,10 @@ packages:
     dependency: "direct main"
     description:
       name: noctua
-      sha256: "9ac630e1ff460cb63844316441f316a61124900bc2ffececc47cf797ab819f2e"
+      sha256: d00082632f42800ef914335da7a2e2538cb107fb4838e7a6effbfdab5b45235d
       url: "https://pub.dev"
     source: hosted
-    version: "1.0.0"
+    version: "2.0.1"
   node_preamble:
     dependency: transitive
     description:
