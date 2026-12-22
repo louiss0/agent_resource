@@ -1,3 +1,4 @@
+import 'package:agent_resource/src/harness/harness_catalog.dart';
 import 'package:agent_resource/src/services/lifecycle_state_service.dart';
 import 'package:agent_resource/src/transfer/transfer_discovery.dart';
 import 'package:agent_resource/src/transfer/transfer_fingerprint.dart';
@@ -39,9 +40,11 @@ void main() {
 
   void skill(String root, String name, {String extra = ''}) {
     final dir = fs.directory('$root/$name')..createSync(recursive: true);
-    fs.file('${dir.path}/SKILL.md').writeAsStringSync(
-      '---\nname: $name\ndescription: Test skill.$extra\n---\nBody.\n',
-    );
+    fs
+        .file('${dir.path}/SKILL.md')
+        .writeAsStringSync(
+          '---\nname: $name\ndescription: Test skill.$extra\n---\nBody.\n',
+        );
   }
 
   test('discovers project and user Skill occurrences per harness', () async {
@@ -81,15 +84,19 @@ void main() {
   test('discovers Pi prompt templates and skill-backed Prompt views', () async {
     final prompts = fs.directory('${project.path}/.pi/prompts')
       ..createSync(recursive: true);
-    fs.file('${prompts.path}/review.md').writeAsStringSync(
-      '---\ndescription: Review helper.\n---\nBody \$ARGUMENTS.\n',
-    );
+    fs
+        .file('${prompts.path}/review.md')
+        .writeAsStringSync(
+          '---\ndescription: Review helper.\n---\nBody \$ARGUMENTS.\n',
+        );
     final dir = fs.directory('${project.path}/.claude/skills/manual')
       ..createSync(recursive: true);
-    fs.file('${dir.path}/SKILL.md').writeAsStringSync(
-      '---\nname: manual\ndescription: Manual only.\n'
-      'disable-model-invocation: true\n---\nBody.\n',
-    );
+    fs
+        .file('${dir.path}/SKILL.md')
+        .writeAsStringSync(
+          '---\nname: manual\ndescription: Manual only.\n'
+          'disable-model-invocation: true\n---\nBody.\n',
+        );
 
     final inventory = await service().discover(
       TransferDiscoveryInput(
@@ -126,13 +133,50 @@ void main() {
     );
   });
 
+  test('does not label a Pi Skill directory as a Prompt template', () async {
+    final dir = fs.directory('${project.path}/.pi/skills/manual')
+      ..createSync(recursive: true);
+    fs
+        .file('${dir.path}/SKILL.md')
+        .writeAsStringSync(
+          '---\nname: manual\ndescription: Manual only.\n'
+          'disable-model-invocation: true\n---\nBody.\n',
+        );
+
+    final inventory = await service().discover(
+      TransferDiscoveryInput(
+        options: options,
+        harnessVersions: const {'pi': '1.0.0'},
+      ),
+    );
+
+    expect(
+      inventory.occurrences.where(
+        (view) =>
+            view.harness == HarnessId.pi &&
+            view.kind == TransferResourceKind.prompt,
+      ),
+      isEmpty,
+    );
+    expect(
+      inventory.occurrences.where(
+        (view) =>
+            view.harness == HarnessId.pi &&
+            view.kind == TransferResourceKind.skill,
+      ),
+      hasLength(1),
+    );
+  });
+
   test('unknown harness versions yield no Prompt views', () async {
     final dir = fs.directory('${project.path}/.claude/skills/manual')
       ..createSync(recursive: true);
-    fs.file('${dir.path}/SKILL.md').writeAsStringSync(
-      '---\nname: manual\ndescription: Manual only.\n'
-      'disable-model-invocation: true\n---\nBody.\n',
-    );
+    fs
+        .file('${dir.path}/SKILL.md')
+        .writeAsStringSync(
+          '---\nname: manual\ndescription: Manual only.\n'
+          'disable-model-invocation: true\n---\nBody.\n',
+        );
     final inventory = await service().discover(
       TransferDiscoveryInput(options: options),
     );

@@ -43,6 +43,54 @@ void main() {
     expect(result.renderedFiles.keys, contains('SKILL.md'));
   });
 
+  test('blocks unsupported fields in same-kind cross-harness Skills', () {
+    final result = TransferConversionEngine.assess(
+      sourceKind: TransferResourceKind.skill,
+      targetKind: TransferResourceKind.skill,
+      sourceHarness: HarnessId.claude,
+      targetHarness: HarnessId.codex,
+      sourceForm: 'skill',
+      sourceFields: const <String, Object?>{
+        'name': 'review',
+        'description': 'Reviews changes.',
+        'disallowed-tools': <String>['Bash'],
+      },
+      sourceBody: 'Read the diff.\n',
+      name: 'review',
+      semantics: const TransferSourceSemantics(),
+    );
+
+    expect(result.blocked, isTrue);
+    expect(
+      result.blocks.map((block) => block.code),
+      contains('UNSUPPORTED_FIELD'),
+    );
+  });
+
+  test('blocks unsupported fields in cross-harness Skill-backed Prompts', () {
+    final result = TransferConversionEngine.assess(
+      sourceKind: TransferResourceKind.prompt,
+      targetKind: TransferResourceKind.prompt,
+      sourceHarness: HarnessId.claude,
+      targetHarness: HarnessId.codex,
+      sourceForm: 'skill-backed-prompt',
+      sourceFields: const <String, Object?>{
+        'name': 'review',
+        'description': 'Reviews changes.',
+        'unknown-field': 'not supported',
+      },
+      sourceBody: 'Read the diff.\n',
+      name: 'review',
+      semantics: const TransferSourceSemantics(),
+    );
+
+    expect(result.blocked, isTrue);
+    expect(
+      result.blocks.map((block) => block.code),
+      contains('UNSUPPORTED_FIELD'),
+    );
+  });
+
   test('does not offer Antigravity Prompt destinations', () {
     final profile = TransferProfileCatalog.profileFor(HarnessId.antigravity);
     final availability = profile.availabilityOf(

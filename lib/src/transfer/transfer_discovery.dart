@@ -500,6 +500,14 @@ final class TransferDiscoveryService {
   }) async {
     final version = input.harnessVersions[harness.wireName];
     final profile = TransferProfileCatalog.profileFor(harness);
+    // Pi Prompt templates are regular files discovered from the dedicated
+    // prompts root. A Skill directory with prompt-like frontmatter is not a
+    // template and must not be relabeled as one.
+    if (profile.promptForm == TransferPromptForm.template &&
+        fs.typeSync(path, followLinks: false) !=
+            fslib.FileSystemEntityType.file) {
+      return;
+    }
     // Prompt recognition is version-gated like Prompt destinations: an
     // unknown or unsupported profile never receives a fabricated Prompt view.
     if (!profile

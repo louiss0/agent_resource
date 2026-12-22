@@ -241,15 +241,17 @@ final class TransferConversionEngine {
     };
   }
 
-  /// Same-kind transfers copy the source verbatim; the account records
-  /// which source fields the target profile recognizes. Nothing is lost,
-  /// so same-kind accounts never block.
+  /// Same-kind transfers preserve the source bytes, but cross-harness
+  /// transfers still require every declared field to be recognized by the
+  /// destination profile. A copied unsupported field could retain behavior
+  /// the destination cannot safely interpret.
   static TransferConversionResult _sameKind({
     required TransferResourceKind kind,
     required HarnessId targetHarness,
     required Map<String, Object?> sourceFields,
   }) {
     final entries = <TransferFieldAccountEntry>[];
+    final blocks = <TransferConversionBlock>[];
     for (final key in sourceFields.keys.toList()..sort()) {
       final recognized = _targetRecognizes(
         kind: kind,
@@ -261,16 +263,26 @@ final class TransferConversionEngine {
           field: key,
           disposition: recognized
               ? TransferFieldDisposition.inherited
-              : TransferFieldDisposition.omitted,
+              : TransferFieldDisposition.unrepresentable,
           detail: recognized
               ? ''
-              : 'carried verbatim; the target profile does not declare it',
+              : 'the target profile does not declare this field',
         ),
       );
+      if (!recognized) {
+        blocks.add(
+          TransferConversionBlock(
+            code: 'UNSUPPORTED_FIELD',
+            message:
+                'The $key field is not declared by the ${targetHarness.wireName} '
+                'Skill profile.',
+          ),
+        );
+      }
     }
     return TransferConversionResult(
       entries: entries,
-      blocks: const <TransferConversionBlock>[],
+      blocks: blocks,
       renderedFiles: const <String, String>{},
       removedEntries: const <String>[],
     );
@@ -873,12 +885,19 @@ final class TransferConversionEngine {
           ),
         );
       } else {
-        fields.remove(key);
         entries.add(
           TransferFieldAccountEntry(
             field: key,
-            disposition: TransferFieldDisposition.omitted,
-            detail: 'dropped; the target Prompt profile does not declare it',
+            disposition: TransferFieldDisposition.unrepresentable,
+            detail: 'the target Prompt profile does not declare it',
+          ),
+        );
+        blocks.add(
+          TransferConversionBlock(
+            code: 'UNSUPPORTED_FIELD',
+            message:
+                'The $key field cannot be represented by the '
+                '${targetHarness.wireName} Prompt profile.',
           ),
         );
       }
