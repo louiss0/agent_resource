@@ -701,8 +701,16 @@ interface class const PromptInspectionService({
       );
     }
 
+    // An explicitly selected consumer always receives a view, including
+    // harnesses outside the default inspectable set such as Antigravity.
+    // The default view set is unchanged for unselected inspections.
+    final viewConsumers = <PromptConsumer>[
+      ...PromptConsumer.inspectable,
+      if (consumer != null && !PromptConsumer.inspectable.contains(consumer))
+        consumer,
+    ];
     final views = Map<PromptConsumer, PromptView>.unmodifiable({
-      for (final item in PromptConsumer.inspectable) item: build(item),
+      for (final item in viewConsumers) item: build(item),
     });
     final globalCompatibility =
         views.values.any(
