@@ -5,6 +5,7 @@ import 'package:toml/toml.dart';
 
 import '../shared/json_document.dart';
 import 'mcp_native.dart' show McpNativeFormat;
+import 'mcp_native_location.dart' show McpNativeSection;
 
 /// An entry-level mutation applied to a shared native MCP configuration file.
 ///
@@ -53,8 +54,14 @@ final class McpNativeEditor {
     required String name,
     required String text,
     required McpEntryMutation mutation,
+    McpNativeSection section = McpNativeSection.mcpServers,
+    String? projectKey,
   }) => switch (format) {
-    McpNativeFormat.json => _JsonEntryEditor(text).apply(name, mutation),
+    McpNativeFormat.json => _JsonEntryEditor(
+      text,
+      section,
+      projectKey,
+    ).apply(name, mutation),
     McpNativeFormat.toml => _TomlEntryEditor(text).apply(name, mutation),
   };
 }
@@ -82,10 +89,22 @@ Object? _canonical(Object? value) {
 }
 
 final class _JsonEntryEditor {
-  _JsonEntryEditor(this._text);
+  _JsonEntryEditor(this._text, this._section, this._projectKey);
 
   final String _text;
-  static const String _section = 'mcpServers';
+  final McpNativeSection _section;
+  final String? _projectKey;
+
+  List<String> _path(String name) {
+    if (_section == McpNativeSection.claudeLocalProjects) {
+      final project = _projectKey;
+      if (project == null || project.isEmpty) {
+        throw _invalid('Claude local scope requires a project key.');
+      }
+      return <String>['projects', project, 'mcpServers', name];
+    }
+    return <String>['mcpServers', name];
+  }
 
   String apply(String name, McpEntryMutation mutation) {
     try {
@@ -96,20 +115,19 @@ final class _JsonEntryEditor {
   }
 
   String _apply(String name, McpEntryMutation mutation) {
+    final path = _path(name);
     switch (mutation) {
       case McpInsertEntry():
-        return _doc()
-            .setValue([_section, name], mutation.fields, remove: false)
-            .text;
+        return _doc().setValue(path, mutation.fields, remove: false).text;
       case McpRemoveEntry():
-        return _doc().setValue([_section, name], null, remove: true).text;
+        return _doc().setValue(path, null, remove: true).text;
       case McpPatchEntry():
         var doc = _doc();
         final current = mutation.current;
         final proposed = mutation.proposed;
         for (final key in current.keys.toList()) {
           if (!proposed.containsKey(key)) {
-            doc = doc.setValue([_section, name, key], null, remove: true);
+            doc = doc.setValue([...path, key], null, remove: true);
           }
         }
         for (final entry in proposed.entries) {
@@ -117,11 +135,7 @@ final class _JsonEntryEditor {
               _same(current[entry.key], entry.value)) {
             continue;
           }
-          doc = doc.setValue(
-            [_section, name, entry.key],
-            entry.value,
-            remove: false,
-          );
+          doc = doc.setValue([...path, entry.key], entry.value, remove: false);
         }
         return doc.text;
     }

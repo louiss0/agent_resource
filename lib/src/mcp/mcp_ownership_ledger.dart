@@ -124,6 +124,19 @@ final class McpOwnershipLedger {
   void upsert(McpRegistrationRecord record) {
     final records = read();
     records[record.identity.storageKey] = record;
+    _writeRecords(records);
+  }
+
+  /// Removes one record by its four-part identity key. A missing record is a
+  /// no-op. Writes only under [stateRoot], never into a native harness file.
+  void remove(String storageKey) {
+    final records = read();
+    if (!records.containsKey(storageKey)) return;
+    records.remove(storageKey);
+    _writeRecords(records);
+  }
+
+  void _writeRecords(Map<String, McpRegistrationRecord> records) {
     final keys = records.keys.toList()..sort();
     final document = <String, Object?>{
       'schemaVersion': mcpRegistrationLedgerSchemaVersion,

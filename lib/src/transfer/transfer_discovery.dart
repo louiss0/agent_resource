@@ -4,7 +4,12 @@ import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
+import '../agent_inventory.dart';
 import '../harness/harness_catalog.dart';
+import '../mcp/mcp_native.dart';
+import '../mcp/mcp_ownership_ledger.dart';
+import '../mcp/mcp_types.dart';
+import '../services/agent_lifecycle_service.dart';
 import '../services/lifecycle_state_service.dart';
 import '../services/prompt_inspection_service.dart';
 import '../skill_files.dart';
@@ -18,19 +23,10 @@ const int _maxDiscoveryAncestors = 64;
 
 /// Caller-supplied discovery context.
 final class TransferDiscoveryInput {
-  const TransferDiscoveryInput({
-    required this.options,
-    this.harnessVersions = const <String, String>{},
-  });
+  const TransferDiscoveryInput({required this.options});
 
   /// The lifecycle options carrying scope roots and the operation directory.
   final LifecycleOptions options;
-
-  /// Known harness releases by wire name (for example `claude` → `2.0.1`).
-  ///
-  /// Prompt destination availability is version-gated: a harness without a
-  /// known release never receives a fabricated Prompt form.
-  final Map<String, String> harnessVersions;
 }
 
 /// One literal destination namespace and its availability.
@@ -190,12 +186,14 @@ final class TransferDiscoveryService {
               records: scopeRecords,
               occurrences: occurrences,
               observe: observeCached,
-              version: input.harnessVersions['pi'],
             );
           }
         }
       }
     }
+
+    await _discoverAgents(input, occurrences);
+    _discoverMcp(input, occurrences, records);
 
     occurrences.sort((left, right) {
       final byNamespace = left.namespace.compareTo(right.namespace);
@@ -219,6 +217,193 @@ final class TransferDiscoveryService {
     );
   }
 
+  Future<void> _discoverAgents(
+    TransferDiscoveryInput input,
+    List<TransferOccurrenceView> occurrences,
+  ) async {
+    final agentInput = AgentInventoryInput(
+      processWorkingDirectory: input.options.processWorkingDirectory,
+      environment: input.options.environment,
+      scope: AgentScope.all,
+      cwd: input.options.cwd,
+      projectRoot: input.options.projectRoot,
+      home: input.options.home,
+      claudeConfigDir: input.options.claudeConfigDir,
+      codexHome: input.options.codexHome,
+      piAgentDir: input.options.piAgentDir,
+      geminiDir: input.options.geminiDir,
+      readRoots: input.options.readRoots,
+      stateDir: input.options.stateDir,
+    );
+    final AgentInventoryReport report;
+    final AgentInventoryReport managed;
+    try {
+      report = await listNativeAgents(agentInput, fileSystem: fs);
+      managed = AgentLifecycleService(
+        state: state,
+        fileSystem: fs,
+      ).managementAware(report, agentInput);
+    } on Object {
+      return;
+    }
+    for (final occurrence in managed.occurrences) {
+      if (occurrence['eligibility'] != 'native') continue;
+      final scopeName = occurrence['scope'];
+      final harnessName = occurrence['harness'];
+      final path = occurrence['path'];
+      if (scopeName is! String ||
+          harnessName is! String ||
+          path is! String) {
+        continue;
+      }
+      final scope = scopeName == 'user'
+          ? LifecycleScope.user
+          : scopeName == 'project'
+          ? LifecycleScope.project
+          : null;
+      if (scope == null) continue;
+      final HarnessId harness;
+      try {
+        harness = HarnessId.fromWire(harnessName);
+      } on Object {
+        continue;
+      }
+      final identity = occurrence['identity'];
+      String? name;
+      if (identity is Map) {
+        final nameMap = identity['name'];
+        if (nameMap is Map && nameMap['resolved'] is String) {
+          name = nameMap['resolved']! as String;
+        }
+      }
+      name ??= occurrence['targetName'] as String?;
+      if (name == null || name.isEmpty) continue;
+      final TransferSourceObservation observation;
+      try {
+        observation = fingerprint.observe(path);
+      } on MambaException {
+        continue;
+      }
+      final form = occurrence['form'] as String? ?? 'agent-file';
+      occurrences.add(
+        TransferOccurrenceView(
+          occurrenceId: TransferOccurrenceView.identifierFor(
+            scope: scope,
+            harness: harness,
+            kind: TransferResourceKind.agent,
+            nativeForm: form,
+            path: path,
+            fingerprint: observation.fingerprint,
+          ),
+          path: path,
+          scope: scope,
+          harness: harness,
+          kind: TransferResourceKind.agent,
+          nativeForm: form,
+          placement: scope == LifecycleScope.project
+              ? TransferPlacement.project
+              : TransferPlacement.user,
+          fingerprint: observation.fingerprint,
+          name: name,
+          installationId: occurrence['installationId'] as String?,
+          managed: occurrence['management'] == 'managed',
+        ),
+      );
+    }
+  }
+
+  void _discoverMcp(
+    TransferDiscoveryInput input,
+    List<TransferOccurrenceView> occurrences,
+    Map<LifecycleScope, List<InstallationRecord>> records,
+  ) {
+    final context = McpNativeResolver.resolveLifecycleContext(
+      fs,
+      environment: input.options.environment,
+      cwd: input.options.cwd,
+      projectRoot: input.options.projectRoot,
+      home: input.options.home,
+      claudeConfigDir: input.options.claudeConfigDir,
+      codexHome: input.options.codexHome,
+      piAgentDir: input.options.piAgentDir,
+      geminiDir: input.options.geminiDir,
+      stateDir: input.options.stateDir,
+    );
+    final Map<String, McpRegistrationRecord> ledger;
+    try {
+      ledger = McpOwnershipLedger(
+        fs: fs,
+        stateRoot: context.stateRoot(LifecycleScope.user),
+      ).read();
+    } on Object {
+      return;
+    }
+    const resolver = McpNativeResolver();
+    for (final harness in HarnessId.values) {
+      final mcpHarness = McpHarness.fromWire(harness.wireName);
+      for (final scope in const [LifecycleScope.user, LifecycleScope.project]) {
+        final mcpScope = McpScope.fromWire(scope.name);
+        if (!McpNativeResolver.supports(mcpHarness, mcpScope)) continue;
+        final locations = resolver.resolve(
+          context,
+          harness: mcpHarness,
+          scope: mcpScope,
+        );
+        for (final location in locations) {
+          final Map<String, Map<String, Object?>> entries;
+          try {
+            entries = McpNativeReader(fs).read(location);
+          } on Object {
+            continue;
+          }
+          final TransferSourceObservation observation;
+          try {
+            observation = fingerprint.observe(location.path);
+          } on MambaException {
+            continue;
+          }
+          for (final entry in entries.entries) {
+            final name = entry.key;
+            final identity = McpRegistrationIdentity(
+              harness: mcpHarness,
+              scope: mcpScope,
+              location: location.path,
+              name: name,
+            );
+            final record = ledger[identity.storageKey];
+            final managed =
+                record != null &&
+                record.baselineDigest == mcpCanonicalDigest(entry.value);
+            occurrences.add(
+              TransferOccurrenceView(
+                occurrenceId: TransferOccurrenceView.identifierFor(
+                  scope: scope,
+                  harness: harness,
+                  kind: TransferResourceKind.mcp,
+                  nativeForm: 'mcp-entry:$name',
+                  path: location.path,
+                  fingerprint: observation.fingerprint,
+                ),
+                path: location.path,
+                scope: scope,
+                harness: harness,
+                kind: TransferResourceKind.mcp,
+                nativeForm: 'mcp-entry:$name',
+                placement: scope == LifecycleScope.project
+                    ? TransferPlacement.project
+                    : TransferPlacement.user,
+                fingerprint: observation.fingerprint,
+                name: name,
+                installationId: record?.identity.storageKey,
+                managed: managed,
+              ),
+            );
+          }
+        }
+      }
+    }
+  }
+
   List<TransferNamespaceAvailability> _namespaces(
     TransferDiscoveryInput input,
   ) {
@@ -226,9 +411,8 @@ final class TransferDiscoveryService {
     for (final scope in const [LifecycleScope.user, LifecycleScope.project]) {
       for (final harness in HarnessId.values) {
         final profile = TransferProfileCatalog.profileFor(harness);
-        final version = input.harnessVersions[harness.wireName];
         for (final kind in TransferResourceKind.values) {
-          final availability = profile.availabilityOf(kind, version: version);
+          final availability = profile.availabilityOf(kind);
           final namespace = TransferNamespace.parse(
             transferNamespaceId(scope, harness, kind),
           )!;
@@ -499,7 +683,6 @@ final class TransferDiscoveryService {
     required TransferSourceObservation Function(String) observe,
     required TransferDiscoveryInput input,
   }) async {
-    final version = input.harnessVersions[harness.wireName];
     final profile = TransferProfileCatalog.profileFor(harness);
     // Pi Prompt templates are regular files discovered from the dedicated
     // prompts root. A Skill directory with prompt-like frontmatter is not a
@@ -509,11 +692,7 @@ final class TransferDiscoveryService {
             fslib.FileSystemEntityType.file) {
       return;
     }
-    // Prompt recognition is version-gated like Prompt destinations: an
-    // unknown or unsupported profile never receives a fabricated Prompt view.
-    if (!profile
-        .availabilityOf(TransferResourceKind.prompt, version: version)
-        .available) {
+    if (!profile.availabilityOf(TransferResourceKind.prompt).available) {
       return;
     }
     final nativeForm = switch (profile.promptForm) {
@@ -586,12 +765,9 @@ final class TransferDiscoveryService {
     required List<InstallationRecord> records,
     required List<TransferOccurrenceView> occurrences,
     required TransferSourceObservation Function(String) observe,
-    required String? version,
   }) async {
     final profile = TransferProfileCatalog.profileFor(HarnessId.pi);
-    if (!profile
-        .availabilityOf(TransferResourceKind.prompt, version: version)
-        .available) {
+    if (!profile.availabilityOf(TransferResourceKind.prompt).available) {
       return;
     }
     final type = skillEntityType(root, followLinks: false, fs: fs);

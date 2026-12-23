@@ -135,25 +135,11 @@ void main() {
     );
   });
 
-  test('does not offer Antigravity Prompt destinations', () {
+  test('offers documented Antigravity Prompt destinations', () {
     final profile = TransferProfileCatalog.profileFor(HarnessId.antigravity);
-    final availability = profile.availabilityOf(
-      TransferResourceKind.prompt,
-      version: '1.0.0',
-    );
+    final availability = profile.availabilityOf(TransferResourceKind.prompt);
 
-    expect(profile.promptForm, TransferPromptForm.unsupported);
-    expect(availability.available, isFalse);
-  });
-
-  test('rejects malformed harness versions', () {
-    final profile = TransferProfileCatalog.profileFor(HarnessId.claude);
-    final availability = profile.availabilityOf(
-      TransferResourceKind.prompt,
-      version: 'stable',
-    );
-
-    expect(availability.available, isFalse);
-    expect(availability.reason, contains('malformed'));
+    expect(profile.promptForm, TransferPromptForm.skillBacked);
+    expect(availability.available, isTrue);
   });
 }

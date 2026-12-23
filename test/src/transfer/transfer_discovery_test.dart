@@ -55,10 +55,7 @@ void main() {
     skill('${home.path}/.agents/skills', 'user-shared');
 
     final inventory = await service().discover(
-      TransferDiscoveryInput(
-        options: options,
-        harnessVersions: const {'claude': '2.0.0'},
-      ),
+      TransferDiscoveryInput(options: options),
     );
 
     TransferOccurrenceView? find(String harness, String name) {
@@ -99,10 +96,7 @@ void main() {
         );
 
     final inventory = await service().discover(
-      TransferDiscoveryInput(
-        options: options,
-        harnessVersions: const {'claude': '2.0.0', 'pi': '1.0.0'},
-      ),
+      TransferDiscoveryInput(options: options),
     );
 
     final piPrompt = inventory.occurrences.where(
@@ -133,7 +127,7 @@ void main() {
     );
   });
 
-  test('does not discover Pi templates without a known version', () async {
+  test('discovers Pi prompt templates without a harness version', () async {
     final prompts = fs.directory('${project.path}/.pi/prompts')
       ..createSync(recursive: true);
     fs
@@ -150,7 +144,7 @@ void main() {
             view.harness == HarnessId.pi &&
             view.kind == TransferResourceKind.prompt,
       ),
-      isEmpty,
+      hasLength(1),
     );
   });
 
@@ -165,10 +159,7 @@ void main() {
         );
 
     final inventory = await service().discover(
-      TransferDiscoveryInput(
-        options: options,
-        harnessVersions: const {'pi': '1.0.0'},
-      ),
+      TransferDiscoveryInput(options: options),
     );
 
     expect(
@@ -189,49 +180,50 @@ void main() {
     );
   });
 
-  test('unknown harness versions yield no Prompt views', () async {
-    final dir = fs.directory('${project.path}/.claude/skills/manual')
-      ..createSync(recursive: true);
-    fs
-        .file('${dir.path}/SKILL.md')
-        .writeAsStringSync(
-          '---\nname: manual\ndescription: Manual only.\n'
-          'disable-model-invocation: true\n---\nBody.\n',
-        );
-    final inventory = await service().discover(
-      TransferDiscoveryInput(options: options),
-    );
-    expect(
-      inventory.occurrences.where(
-        (view) => view.kind == TransferResourceKind.prompt,
-      ),
-      isEmpty,
-    );
-    // Skill views are unaffected by version gating.
-    expect(
-      inventory.occurrences.where(
-        (view) => view.kind == TransferResourceKind.skill,
-      ),
-      isNotEmpty,
-    );
-  });
+  test(
+    'discovers skill-backed Prompt views without a harness version',
+    () async {
+      final dir = fs.directory('${project.path}/.claude/skills/manual')
+        ..createSync(recursive: true);
+      fs
+          .file('${dir.path}/SKILL.md')
+          .writeAsStringSync(
+            '---\nname: manual\ndescription: Manual only.\n'
+            'disable-model-invocation: true\n---\nBody.\n',
+          );
+      final inventory = await service().discover(
+        TransferDiscoveryInput(options: options),
+      );
+      expect(
+        inventory.occurrences.where(
+          (view) => view.kind == TransferResourceKind.prompt,
+        ),
+        hasLength(1),
+      );
+      // Skill views are unaffected by version gating.
+      expect(
+        inventory.occurrences.where(
+          (view) => view.kind == TransferResourceKind.skill,
+        ),
+        isNotEmpty,
+      );
+    },
+  );
 
   test('namespaces are literal scope/harness/kind with availability', () async {
     final inventory = await service().discover(
-      TransferDiscoveryInput(
-        options: options,
-        harnessVersions: const {'claude': '2.0.0'},
-      ),
+      TransferDiscoveryInput(options: options),
     );
     final byId = {
       for (final entry in inventory.namespaces) entry.namespace.wire: entry,
     };
-    expect(byId.keys, hasLength(2 * 4 * 2));
+    expect(byId.keys, hasLength(2 * 4 * 4));
     expect(byId['user/claude/skill']!.available, isTrue);
     expect(byId['user/claude/prompt']!.available, isTrue);
-    // Codex has no known version, so its Prompt namespace is refused.
-    expect(byId['user/codex/prompt']!.available, isFalse);
-    expect(byId['user/codex/prompt']!.reason, contains('unknown'));
-    expect(byId['project/pi/prompt']!.available, isFalse);
+    expect(byId['user/codex/prompt']!.available, isTrue);
+    expect(byId['project/pi/prompt']!.available, isTrue);
+    expect(byId['project/antigravity/prompt']!.available, isTrue);
+    expect(byId['user/claude/agent']!.available, isTrue);
+    expect(byId['user/claude/mcp']!.available, isTrue);
   });
 }

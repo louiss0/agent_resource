@@ -362,13 +362,10 @@ final class TransferOrchestrationService {
   /// Discovers the inventory and builds the reviewed plan for [requests].
   Future<TransferPlan> plan(
     List<TransferMoveRequest> requests, {
-    required Map<String, String> harnessVersions,
+    Map<String, String> harnessVersions = const <String, String>{},
   }) async {
     final inventory = await discovery.discover(
-      TransferDiscoveryInput(
-        options: options,
-        harnessVersions: harnessVersions,
-      ),
+      TransferDiscoveryInput(options: options),
     );
     return _buildPlan(inventory, requests, harnessVersions);
   }
@@ -495,11 +492,9 @@ final class TransferOrchestrationService {
     for (final entry in assignments.entries) {
       final view = byId[entry.key]!;
       for (final namespace in entry.value) {
-        final availability =
-            TransferProfileCatalog.profileFor(namespace.harness).availabilityOf(
-              namespace.kind,
-              version: harnessVersions[namespace.harness.wireName],
-            );
+        final availability = TransferProfileCatalog.profileFor(
+          namespace.harness,
+        ).availabilityOf(namespace.kind);
         if (!availability.available) {
           blocks.add(
             TransferPlanBlock(
@@ -1043,7 +1038,7 @@ final class TransferOrchestrationService {
   /// persists a `recovery-required` transaction as reviewed evidence.
   Future<TransferTransaction> commit(
     TransferPlan plan, {
-    required Map<String, String> harnessVersions,
+    Map<String, String> harnessVersions = const <String, String>{},
   }) async {
     if (!plan.ready) {
       throw MambaException(
@@ -1072,7 +1067,7 @@ final class TransferOrchestrationService {
   /// in one call while persisting the transaction evidence.
   Future<TransferCommitResult> commitRequests(
     List<TransferMoveRequest> requests, {
-    required Map<String, String> harnessVersions,
+    Map<String, String> harnessVersions = const <String, String>{},
   }) async {
     final built = await plan(requests, harnessVersions: harnessVersions);
     if (!built.ready) {

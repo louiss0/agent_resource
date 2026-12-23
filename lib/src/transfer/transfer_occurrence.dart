@@ -179,6 +179,8 @@ final class TransferNamespace {
     final kind = switch (parts[2]) {
       'skill' => TransferResourceKind.skill,
       'prompt' => TransferResourceKind.prompt,
+      'agent' => TransferResourceKind.agent,
+      'mcp' => TransferResourceKind.mcp,
       _ => null,
     };
     if (kind == null) return null;

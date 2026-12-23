@@ -70,6 +70,22 @@ the verified terminal private payload and keeps the evidence document as the
 audit record; the review explicitly discloses loss of payload-based restore.
 No recovery path deletes an editing draft or a user input file.
 
+## Transfer recovery
+
+```text
+agent-resource transfer recovery list
+agent-resource transfer recovery inspect --transaction-id <id>
+agent-resource transfer recovery rollback --transaction-id <id> [--apply]
+agent-resource transfer recovery complete --transaction-id <id> [--apply]
+```
+
+`list` and `inspect` are read-only and redact credential values. `rollback`
+and `complete` build a fresh reviewed recovery plan and mutate only when
+`--apply` is present; there is no `--yes` shortcut. Changed occupants, stale
+evidence, and terminal transactions are refused. Expanded evidence covers
+Skill/Prompt, Agent, managed-installation, and MCP transfers; historical
+Skill/Prompt schema-2 evidence remains readable.
+
 ## Boundaries
 
 This is local filesystem recovery, not native harness verification and not a

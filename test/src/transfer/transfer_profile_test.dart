@@ -28,7 +28,7 @@ void main() {
       );
       expect(
         TransferProfileCatalog.profileFor(HarnessId.antigravity).promptForm,
-        TransferPromptForm.unsupported,
+        TransferPromptForm.skillBacked,
       );
       expect(
         TransferProfileCatalog.profileFor(HarnessId.pi).promptForm,
@@ -36,36 +36,16 @@ void main() {
       );
     });
 
-    test('skill destinations are available without a known version', () {
+    test('every documented resource kind is available without a version', () {
       for (final id in HarnessId.values) {
         final profile = TransferProfileCatalog.profileFor(id);
-        expect(
-          profile.availabilityOf(TransferResourceKind.skill).available,
-          isTrue,
-        );
-      }
-    });
-
-    test('an unknown harness version never receives a Prompt form', () {
-      for (final id in HarnessId.values) {
-        final availability = TransferProfileCatalog.profileFor(id)
-            .availabilityOf(TransferResourceKind.prompt);
-        expect(availability.available, isFalse);
-        if (id != HarnessId.antigravity) {
-          expect(availability.reason, contains('unknown'));
+        for (final kind in TransferResourceKind.values) {
+          expect(
+            profile.availabilityOf(kind).available,
+            isTrue,
+            reason: '${id.wireName}/${kind.name}',
+          );
         }
-      }
-    });
-
-    test('a known version enables supported documented Prompt forms', () {
-      for (final id in HarnessId.values) {
-        final availability = TransferProfileCatalog.profileFor(id)
-            .availabilityOf(TransferResourceKind.prompt, version: '1.0.0');
-        expect(
-          availability.available,
-          id != HarnessId.antigravity,
-          reason: id.wireName,
-        );
       }
     });
   });

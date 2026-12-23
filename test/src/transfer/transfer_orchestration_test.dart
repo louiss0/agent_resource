@@ -17,12 +17,6 @@ void main() {
   late fslib.Directory home;
   late LifecycleOptions options;
 
-  const versions = <String, String>{
-    'claude': '2.0.0',
-    'codex': '1.0.0',
-    'pi': '1.0.0',
-  };
-
   setUp(() {
     fs = MemoryFileSystem(style: FileSystemStyle.posix);
     final sandbox = fs.directory('/sandbox')..createSync();
@@ -62,7 +56,7 @@ void main() {
     TransferResourceKind kind = TransferResourceKind.skill,
   }) async {
     final inventory = await service().discovery.discover(
-      TransferDiscoveryInput(options: options, harnessVersions: versions),
+      TransferDiscoveryInput(options: options),
     );
     for (final view in inventory.occurrences) {
       if (view.harness.wireName == harness &&
@@ -85,7 +79,7 @@ void main() {
           occurrenceId: view.occurrenceId,
           destinationNamespace: 'user/claude/skill',
         ),
-      ], harnessVersions: versions);
+      ]);
 
       expect(result.committed, isTrue, reason: result.plan.toJson().toString());
       expect(result.plan.ready, isTrue);
@@ -107,7 +101,7 @@ void main() {
         occurrenceId: view.occurrenceId,
         destinationNamespace: 'project/claude/prompt',
       ),
-    ], harnessVersions: versions);
+    ]);
 
     expect(result.committed, isTrue, reason: result.plan.toJson().toString());
     final skillMd = fs.file('${view.path}/SKILL.md').readAsStringSync();
@@ -133,7 +127,7 @@ void main() {
         occurrenceId: view.occurrenceId,
         destinationNamespace: 'project/pi/prompt',
       ),
-    ], harnessVersions: versions);
+    ]);
 
     expect(result.committed, isFalse);
     expect(result.plan.ready, isFalse);
@@ -156,7 +150,7 @@ void main() {
         occurrenceId: view.occurrenceId,
         destinationNamespace: 'user/codex/skill',
       ),
-    ], harnessVersions: versions);
+    ]);
 
     expect(result.ready, isTrue, reason: result.toJson().toString());
     expect(result.destinations, hasLength(2));
@@ -182,7 +176,7 @@ void main() {
         occurrenceId: view.occurrenceId,
         destinationNamespace: 'user/claude/skill',
       ),
-    ], harnessVersions: versions);
+    ]);
 
     expect(result.committed, isFalse);
     expect(
@@ -202,17 +196,14 @@ void main() {
           occurrenceId: view.occurrenceId,
           destinationNamespace: 'user/claude/skill',
         ),
-      ], harnessVersions: versions);
+      ]);
       fs
           .file('${view.path}/SKILL.md')
           .writeAsStringSync(
             '---\nname: drift\ndescription: Changed.\n---\nChanged.\n',
           );
 
-      await expectLater(
-        transfer.commit(plan, harnessVersions: versions),
-        throwsA(isA<MambaException>()),
-      );
+      await expectLater(transfer.commit(plan), throwsA(isA<MambaException>()));
       expect(fs.typeSync(view.path), fslib.FileSystemEntityType.directory);
     },
   );

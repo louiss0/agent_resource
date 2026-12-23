@@ -65,6 +65,29 @@ support has not been established. Do not put literal secrets in helper
 commands. Reference correctness is checked statically; working
 authentication is not verified.
 
+## Transfer
+
+```text
+agent-resource transfer mcp --name <name>...   --from <harness> --from-scope user|project|local   --to <harness> --to-scope user|project|local   [--omit-field <field>...] [--dry-run] [--unattended] [--format text|json]
+```
+
+MCP transfer moves one named entry between explicit harness and scope
+selectors. It is entry-only: unrelated entries and configuration survive, and
+a fresh observation of the containing file is required before publication and
+retirement. Transport is preserved unless a future documented conversion
+decision says otherwise; unrepresentable fields require an explicit
+`--omit-field`.
+
+Credential policy is transfer-specific and value-free: literal credentials,
+OAuth state, provider credential selection, credential-store choices, and
+stored authentication state are never copied. Reports disclose when target
+re-authentication or manual credential configuration may be required. MCP
+transfer does not require `--ack-mcp-risk`; this is a deliberate
+transfer-specific posture change and does not alter the ordinary `mcp
+register`, `mcp replace`, or `mcp recover` risk-acknowledgement rules. No
+server is launched, connected to, or authenticated. See
+[Resource transfer](transfer.md).
+
 ## Recovery
 
 ```text

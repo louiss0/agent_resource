@@ -35,6 +35,7 @@ import 'src/services/parent_config_service.dart';
 import 'src/services/prompt_read_service.dart';
 import 'src/crt_help_formatter.dart';
 import 'src/services/skill_lifecycle_service.dart';
+import 'src/transfer/transfer_interaction.dart';
 
 import 'context.dart';
 import 'context_inject.dart';
@@ -83,6 +84,8 @@ Executor createExecutor({
   ContextTemplateAuthoringService? contextAuthoring,
   PluginScaffoldCommand? pluginScaffold,
   TransferInteractiveLane? transferInteractiveLane,
+  TransferInteraction? transferInteraction,
+  TransferDecisionPrompt? transferDecisionPrompt,
   InstallationApprovalComponent? contextDeleteApproval,
   InstallationApprovalComponent? contextInjectApproval,
   ContextTemplateSelection? contextTemplateSelection,
@@ -230,6 +233,8 @@ registered surface of one group.''',
         fileSystem: fileSystem,
         hasTerminal: hasTerminal,
         interactiveLane: transferInteractiveLane,
+        interaction: transferInteraction,
+        decisionPrompt: transferDecisionPrompt,
         recordVerbosity: recordVerbosity,
       ),
       PackCommand(

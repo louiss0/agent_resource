@@ -49,7 +49,7 @@ agent-resource config effective                              # resolved settings
 agent-resource skill update <installation-id>                # replay the recorded route
 agent-resource skill migrate <installation-id> --method canonical
 agent-resource skill recover                                 # inspect recovery actions
-agent-resource transfer --unattended --format json           # inspect transfer inventory
+agent-resource transfer skill --name <name> --from claude --from-scope project --to codex --to-scope user --dry-run
 ```
 
 Interactive invocations on a usable terminal prompt for missing choices,
@@ -70,8 +70,9 @@ boundary disclosure.
   preview/confirm, derived Prompt templates.
 - [Prompts](docs/guides/prompts.md) — manual-only semantics, skill-backed
   Prompts, Pack `--type prompt`, deferred direct install/edit.
-- [Resource transfer](docs/specs/resource-transfer.md) — reviewed cross-harness
-  Skill/Prompt movement, strict conversion, and source-retirement safety.
+- [Resource transfer](docs/guides/transfer.md) — direct name-based Skill,
+  Prompt, Agent, and MCP transfer, strict conversion, board families, and
+  source-retirement safety.
 - [Agents](docs/guides/agents.md) — inventory, native profiles, copy-only
   installation, authoring/conversion, parent configuration.
 - [Packs](docs/guides/packs.md) — declared packs, review rules, type

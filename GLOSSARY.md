@@ -246,6 +246,12 @@ An explicit action that brings an existing unmanaged resource installation under
 **Resource transfer**:
 The reviewed movement of a resource from one harness, scope, or native occurrence to another, with target verification before source retirement. Conversion may be part of transfer, but transfer is distinct from copying, installation, adoption, and exposure management.
 
+**Whole-installation transfer**:
+A managed resource transfer whose unit is the complete managed installation: installation identity, content, exposures, derived artifacts, backups, lineage, and lifecycle records move together. Moving only one harness exposure is exposure management, not transfer.
+
+**Transfer-specific MCP exception**:
+The deliberate transfer-only boundary in which an MCP registration may move as a managed or unmanaged shared-file entry without prior adoption and without the ordinary risk acknowledgement, while entry-only preservation, validation, fresh-state checks, and credential redaction remain mandatory.
+
 **Agent definition**:
 Native configuration and instructions describing a specialized agent for a harness, distinct from a skill or persistent context file.
 
