@@ -2,6 +2,20 @@
 
 Agent Resource manages resources consumed by AI coding harnesses while preserving their native formats and compatibility differences.
 
+## Directories
+
+**Process working directory**:
+The actual current working directory of the Agent Resource process. It is invocation state, not an operation context that a command option can override.
+
+**Scan directory**:
+The directory from which resource inventory begins. In project scope it also begins the bounded ancestor chain used for project inventory; it is not necessarily the project root.
+
+**Operation directory**:
+The directory a command treats as the location of one inspection, authoring, configuration, pack, or lifecycle operation. Relative operation paths and, when applicable, the operation's project or state context are evaluated from it, but it does not change the process working directory.
+
+**Project directory**:
+The directory within a project whose context selects project discovery, project-scoped state, or native-configuration meaning. It need not be the project root, but an explicit project root must contain it.
+
 ## Diagnostics
 
 **Diagnostic side channel**:
@@ -23,6 +37,10 @@ An application-owned summary of a failure phase or outcome, used instead of arbi
 
 **Resource**:
 A skill, prompt, agent definition, MCP server configuration, plugin, or context file that a coding harness can consume.
+
+**Instruction resources**:
+The closed transfer family consisting of Skills, Prompts, and Agent definitions. The term excludes MCP registrations, Context files, Plugins, hooks, and other instruction-bearing content even when those resources contain instructions.
+_Avoid_: behavior resources, agentic resources
 
 **Portable Plugin**:
 A package conforming to a published Agent Plugins specification. It is distinct from a source Pack and from a harness-native plugin format.
@@ -225,6 +243,9 @@ An existing resource that Agent Resource may discover and inspect but has not cr
 **Adoption**:
 An explicit action that brings an existing unmanaged resource installation under Agent Resource's management.
 
+**Resource transfer**:
+The reviewed movement of a resource from one harness, scope, or native occurrence to another, with target verification before source retirement. Conversion may be part of transfer, but transfer is distinct from copying, installation, adoption, and exposure management.
+
 **Agent definition**:
 Native configuration and instructions describing a specialized agent for a harness, distinct from a skill or persistent context file.
 
@@ -259,7 +280,7 @@ The per-field evidence for Agent portability, recording represented, altered, in
 A named native configuration entry declaring one Model Context Protocol server for a consuming harness. It is configuration, not content: it lives inside a shared native file, can name a local executable or a remote endpoint, and can carry credential references. Managing it never implies launching or connecting to the server.
 
 **MCP server entry**:
-The managed unit of MCP support: one named server registration at one harness, one scope, one native configuration location, and one server name. A location without an ownership record is unmanaged and inspect-only until explicitly adopted.
+The managed unit of MCP support: one named server registration at one harness, one scope, one native configuration location, and one server name. A location without an ownership record is unmanaged.
 
 **MCP transport**:
 The declared way a server is reached: stdio through a command, or streamable HTTP through a URL. A registration selects exactly one transport, and validation rejects fields that do not belong to the selected transport.

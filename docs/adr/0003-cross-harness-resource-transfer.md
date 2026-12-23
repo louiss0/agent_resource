@@ -1,6 +1,6 @@
 # ADR 0003: Cross-harness resource transfer
 
-- Status: accepted
+- Status: accepted; partially superseded by ADR-0004
 - Date: 2026-12-22
 
 ## Context
