@@ -341,6 +341,14 @@ final class TransferFilePublisher {
         fs.directory(fs.path.dirname(target.path)).createSync(recursive: true);
         _moveEntity(staged, target.path);
         published.add(target.path);
+        final expected = stagedTargets[target.path]!;
+        if (!_matches(target.path, expected)) {
+          throw MambaException(
+            'The published destination changed during verification: '
+            '${target.path}',
+            exitCode: 6,
+          );
+        }
         persist('publishing');
       }
       persist('published');
