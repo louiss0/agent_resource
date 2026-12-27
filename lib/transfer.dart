@@ -307,6 +307,7 @@ final class TransferCommand extends GroupCommand {
       TransferRecoveryCommand(state: state, fileSystem: fileSystem),
     ];
     return TransferCommand._(
+      resolvedInteraction,
       state: state,
       interactiveLane: interactiveLane,
       hasTerminal: hasTerminal,
@@ -318,7 +319,8 @@ final class TransferCommand extends GroupCommand {
     );
   }
 
-  TransferCommand._({
+  TransferCommand._(
+    this._interaction, {
     required LifecycleStateService state,
     required TransferInteractiveLane? interactiveLane,
     required bool Function()? hasTerminal,
@@ -354,6 +356,7 @@ final class TransferCommand extends GroupCommand {
   final _TransferContextInputs _context;
   final _LegacyInputs _legacy;
   final BooleanFlag _legacyUnattended;
+  final TransferInteraction _interaction;
 
   @override
   String get name => 'transfer';
@@ -376,8 +379,10 @@ final class TransferCommand extends GroupCommand {
     final inventory = await discovery.discover(
       TransferDiscoveryInput(options: options),
     );
-    final lane = _interactiveLane ?? _defaultInteractiveLane;
-    final selected = await lane(inventory);
+    final lane = _interactiveLane;
+    final selected = lane != null
+        ? await lane(inventory)
+        : await _defaultInteractiveLane(inventory, options);
     if (selected == null) {
       throw MambaException('Transfer cancelled.', exitCode: 7);
     }
@@ -403,8 +408,14 @@ final class TransferCommand extends GroupCommand {
     }
     final committed = <String>[];
     for (final entry in byKind.entries) {
-      if (entry.key == TransferResourceKind.skill ||
-          entry.key == TransferResourceKind.prompt) {
+      final targetsAgent = entry.value.any(
+        (request) =>
+            TransferNamespace.parse(request.destinationNamespace)?.kind ==
+            TransferResourceKind.agent,
+      );
+      if ((entry.key == TransferResourceKind.skill ||
+              entry.key == TransferResourceKind.prompt) &&
+          !targetsAgent) {
         final service = TransferOrchestrationService(
           state: _state,
           options: options,
@@ -434,6 +445,7 @@ final class TransferCommand extends GroupCommand {
           state: _state,
           options: options,
           fs: _fileSystem,
+          interaction: _interaction,
         );
         final report = await coordinator.execute(
           TransferRequest(
@@ -443,8 +455,11 @@ final class TransferCommand extends GroupCommand {
             fromScope: TransferScope.fromWire(view.scope.name),
             to: namespace.harness,
             toScope: TransferScope.fromWire(namespace.scope.name),
-            asKind: namespace.kind,
-            unattended: true,
+            asKind: view.kind == TransferResourceKind.mcp
+                ? null
+                : namespace.kind,
+            agent: request.agent,
+            omitFields: request.omitFields,
           ),
         );
         if (report.failed) {
@@ -463,12 +478,241 @@ final class TransferCommand extends GroupCommand {
 
   Future<List<TransferMoveRequest>?> _defaultInteractiveLane(
     TransferInventory inventory,
+    LifecycleOptions options,
   ) async {
-    final forms = TransferInteractiveForm(
-      forms: NoctuaFormSessionAdapter(hasTerminal: _hasTerminal),
+    final formAdapter = NoctuaFormSessionAdapter(hasTerminal: _hasTerminal);
+    final forms = TransferInteractiveForm(forms: formAdapter);
+    final selection = await forms.run(inventory);
+    if (!selection.isComplete) return null;
+    final selected = selection.value ?? const <TransferMoveRequest>[];
+    if (selected.isEmpty) return selected;
+
+    final views = <String, TransferOccurrenceView>{
+      for (final view in inventory.occurrences) view.occurrenceId: view,
+    };
+    final prepared = <TransferMoveRequest>[];
+    final partition = <String>[];
+    final decisions = <String>{};
+    final validationDiagnostics = <String>[];
+    final credentialDisclosures = <String>{};
+    final transactionBoundaries = <String, int>{};
+
+    void collectDecisions(Object? node, Set<String> output) {
+      if (node is Map) {
+        final decision = node['decision'];
+        if (decision is String &&
+            RegExp(r'^(omit|map|inherit|widen|reference|field):')
+                .hasMatch(decision)) {
+          output.add(decision);
+        }
+        for (final value in node.values) {
+          collectDecisions(value, output);
+        }
+      } else if (node is List) {
+        for (final value in node) {
+          collectDecisions(value, output);
+        }
+      }
+    }
+
+    void collectRefusedMcpFields(Object? node, Set<String> output) {
+      if (node is Map) {
+        final sourcePath = node['sourcePath'];
+        if (sourcePath is String && node['outcome'] == 'refused') {
+          output.add(sourcePath);
+        }
+        for (final value in node.values) {
+          collectRefusedMcpFields(value, output);
+        }
+      } else if (node is List) {
+        for (final value in node) {
+          collectRefusedMcpFields(value, output);
+        }
+      }
+    }
+
+    bool containsCredentialDisclosure(Object? node) {
+      if (node is Map) {
+        if (node['reauthenticationRequired'] == true ||
+            node['code'] == 'REAUTHENTICATION_MAY_BE_REQUIRED') {
+          return true;
+        }
+        final refusals = node['credentialRefusals'];
+        if (refusals is List && refusals.isNotEmpty) return true;
+        return node.values.any(containsCredentialDisclosure);
+      }
+      if (node is List) return node.any(containsCredentialDisclosure);
+      return false;
+    }
+
+    TransferAgentInputs mergeAgentDecisions(
+      TransferAgentInputs inputs,
+      Iterable<String> additional,
+    ) => TransferAgentInputs(
+      model: inputs.model,
+      tools: inputs.tools,
+      effort: inputs.effort,
+      sets: inputs.sets,
+      decisions: <String>{...inputs.decisions, ...additional}.toList()..sort(),
+      references: inputs.references,
     );
-    final result = await forms.run(inventory);
-    return result.isComplete ? result.value : null;
+
+    for (final move in selected) {
+      final view = views[move.occurrenceId];
+      if (view == null) {
+        throw MambaException(
+          'The selected transfer occurrence is no longer in the inventory.',
+          exitCode: 4,
+        );
+      }
+      final namespace = TransferNamespace.parse(move.destinationNamespace);
+      if (namespace == null) {
+        throw MambaException(
+          'The selected destination namespace is invalid.',
+          exitCode: 4,
+        );
+      }
+      final coordinator = TransferCoordinator(
+        state: _state,
+        options: options,
+        fs: _fileSystem,
+        interaction: _interaction,
+      );
+      var reviewedOmitFields = move.omitFields;
+      TransferRequest previewRequest() => TransferRequest(
+        sourceKind: view.kind,
+        names: <String>[view.name],
+        from: view.harness,
+        fromScope: TransferScope.fromWire(view.scope.name),
+        to: namespace.harness,
+        toScope: TransferScope.fromWire(namespace.scope.name),
+        asKind: view.kind == TransferResourceKind.mcp ? null : namespace.kind,
+        agent: move.agent,
+        omitFields: reviewedOmitFields,
+        dryRun: true,
+      );
+      var preview = await coordinator.execute(previewRequest());
+      final isMcp = view.kind == TransferResourceKind.mcp;
+      for (
+        var attempt = 0;
+        preview.failed && isMcp && attempt < 12;
+        attempt++
+      ) {
+        final refused = <String>{};
+        collectRefusedMcpFields(preview.envelope(), refused);
+        final missing = refused
+            .where((field) => !reviewedOmitFields.contains(field))
+            .toList();
+        if (missing.isEmpty) break;
+        for (final field in missing) {
+          final answer = await requireTransferDecision(
+            field: field,
+            prompt:
+                'MCP field $field has no target equivalent. Type '
+                'omit:$field to omit it:',
+            interaction: _interaction,
+            nonInteractive: false,
+            command: 'transfer mcp',
+          );
+          final normalized = answer.trim();
+          final lower = normalized.toLowerCase();
+          if (lower != 'omit:$field'.toLowerCase() &&
+              lower != 'omit' &&
+              lower != 'o' &&
+              lower != 'yes' &&
+              lower != 'y') {
+            throw MambaException(
+              'MCP field $field requires an explicit omission decision.',
+              exitCode: 4,
+            );
+          }
+          reviewedOmitFields = <String>{...reviewedOmitFields, field}.toList()
+            ..sort();
+        }
+        preview = await coordinator.execute(previewRequest());
+      }
+      if (preview.failed) {
+        throw MambaException(
+          'Transfer review failed before submission.\n'
+          '${renderTransferReport(preview, TransferOutputFormat.text)}',
+          exitCode: 4,
+        );
+      }
+      final envelope = preview.envelope();
+      final foundDecisions = <String>{};
+      collectDecisions(envelope, foundDecisions);
+      decisions.addAll(foundDecisions);
+      final diagnosticValue = envelope['diagnostics'];
+      if (diagnosticValue is List) {
+        for (final raw in diagnosticValue) {
+          if (raw is! Map) continue;
+          final code = raw['code'] ?? 'DIAGNOSTIC';
+          final severity = raw['severity'] ?? 'info';
+          final message = raw['message'] ?? 'See the transfer report.';
+          validationDiagnostics.add('$severity $code: $message');
+        }
+      }
+      if (containsCredentialDisclosure(envelope)) {
+        credentialDisclosures.add(
+          '${view.name}: re-authentication or manual credential configuration '
+          'may be required at the target harness.',
+        );
+      }
+
+      final involvesAgent =
+          view.kind == TransferResourceKind.agent ||
+          namespace.kind == TransferResourceKind.agent;
+      if (isMcp) {
+        reviewedOmitFields = <String>{
+          ...reviewedOmitFields,
+          for (final decision in foundDecisions)
+            if (decision.startsWith('omit:'))
+              decision.substring('omit:'.length),
+        }.toList()..sort();
+      }
+      prepared.add(
+        TransferMoveRequest(
+          occurrenceId: move.occurrenceId,
+          destinationNamespace: move.destinationNamespace,
+          agent: involvesAgent
+              ? mergeAgentDecisions(move.agent, foundDecisions)
+              : move.agent,
+          omitFields: reviewedOmitFields,
+        ),
+      );
+      partition.add(
+        '${view.kind.name}/${view.name} -> ${move.destinationNamespace}',
+      );
+      final boundary = isMcp ? 'mcp' : view.kind.name;
+      transactionBoundaries[boundary] =
+          (transactionBoundaries[boundary] ?? 0) + 1;
+    }
+
+    final reviewValues = <String, Object?>{
+      'Transfer partition': List<String>.unmodifiable(partition),
+      'Transaction boundaries': <String>[
+        for (final entry in transactionBoundaries.entries)
+          '${entry.key}: ${entry.value} request(s); independent all-or-nothing transaction',
+      ],
+      'Conversion decisions': decisions.isEmpty
+          ? const <String>['none required']
+          : (decisions.toList()..sort()),
+      'Validation diagnostics': validationDiagnostics.isEmpty
+          ? const <String>['none']
+          : List<String>.unmodifiable(validationDiagnostics),
+      'MCP credential disclosures': credentialDisclosures.isEmpty
+          ? const <String>['none']
+          : (credentialDisclosures.toList()..sort()),
+      'Transaction consequences': const <String>[
+        'Targets are written only after this submit confirmation.',
+        'Sources are retired in their kind-specific transfer transaction.',
+        'MCP registrations remain separate from instruction-resource transfers.',
+      ],
+    };
+    final confirmation = await TransferReviewForm(values: reviewValues)
+        .run(formAdapter);
+    if (!confirmation.isComplete || confirmation.value != true) return null;
+    return List<TransferMoveRequest>.unmodifiable(prepared);
   }
 }
 

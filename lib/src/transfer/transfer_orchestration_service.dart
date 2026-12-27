@@ -20,6 +20,7 @@ import 'transfer_discovery.dart';
 import 'transfer_fingerprint.dart';
 import 'transfer_occurrence.dart';
 import 'transfer_profile.dart';
+import 'transfer_request.dart';
 
 /// One reviewed move request: an occurrence identifier and the literal
 /// destination namespace it is assigned to.
@@ -27,14 +28,32 @@ final class TransferMoveRequest {
   const TransferMoveRequest({
     required this.occurrenceId,
     required this.destinationNamespace,
+    this.agent = TransferAgentInputs.empty,
+    this.omitFields = const <String>[],
   });
 
   final String occurrenceId;
   final String destinationNamespace;
 
+  /// Agent conversion inputs collected interactively for this occurrence.
+  final TransferAgentInputs agent;
+
+  /// Reviewed MCP field omissions collected interactively for this entry.
+  final List<String> omitFields;
+
   Map<String, Object?> toJson() => <String, Object?>{
     'occurrenceId': occurrenceId,
     'destinationNamespace': destinationNamespace,
+    if (!agent.isEmpty)
+      'agent': <String, Object?>{
+        if (agent.model != null) 'model': agent.model,
+        if (agent.tools.isNotEmpty) 'tools': agent.tools,
+        if (agent.effort != null) 'effort': agent.effort,
+        if (agent.sets.isNotEmpty) 'sets': agent.sets,
+        if (agent.decisions.isNotEmpty) 'decisions': agent.decisions,
+        if (agent.references.isNotEmpty) 'references': agent.references,
+      },
+    if (omitFields.isNotEmpty) 'omitFields': omitFields,
   };
 }
 

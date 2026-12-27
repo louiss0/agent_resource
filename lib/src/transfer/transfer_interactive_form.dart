@@ -1,4 +1,5 @@
-import 'package:nocterm/nocterm.dart' show Component;
+import 'package:nocterm/nocterm.dart'
+    show Column, Component, CrossAxisAlignment;
 import 'package:noctua/noctua.dart';
 
 import '../plugin/interaction/noctua_form_session_adapter.dart';
@@ -96,7 +97,7 @@ final class TransferInteractiveForm {
         onSuccess: onSuccess,
         review: const PaginatedFormReview(
           presentation: PaginatedFormReviewPresentation.editable,
-          submitLabel: 'Review transfer',
+          submitLabel: 'Review selection',
         ),
         fieldSets: fieldSets,
       ),
@@ -145,4 +146,43 @@ final class TransferInteractiveForm {
     }
     return order;
   }
+}
+
+/// The stable label of the final transfer submission confirmation.
+const transferSubmitConfirmLabel = 'Submit transfer';
+
+/// A value-conscious fixed review followed by an isolated default-no submit
+/// confirmation. Conversion preview facts are rendered outside the live form,
+/// while the only captured value is the explicit final submit decision.
+final class TransferReviewForm {
+  const TransferReviewForm({required this.values});
+
+  /// Redacted, value-conscious review facts keyed by row label.
+  final Map<String, Object?> values;
+
+  Component build({
+    required SubmissionSuccessHandler<Map<String, Object?>> onSuccess,
+  }) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: <Component>[
+      FormReview.fixed(values: values, heading: 'Review transfer'),
+      SingleForm(
+        onSuccess: onSuccess,
+        submitLabel: 'Finish review',
+        children: <Component>[
+          ConfirmField(
+            label: transferSubmitConfirmLabel,
+            initialValue: YesNo.no.name,
+          ),
+        ],
+      ),
+    ],
+  );
+
+  Future<FormSessionResult<bool>> run(NoctuaFormSessionAdapter adapter) =>
+      adapter.runPaginatedForm<bool>(
+        buildForm: (onSuccess) => build(onSuccess: onSuccess),
+        interpret: (submission) =>
+            submission[transferSubmitConfirmLabel] == YesNo.yes.name,
+      );
 }

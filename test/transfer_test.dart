@@ -331,46 +331,46 @@ void main() {
     );
   });
 
-  test('board inventory includes Agent and MCP entries in separate families', () async {
-    skill('${project.path}/.claude/skills', 'review');
-    fs
-        .file('${project.path}/.claude/agents/reviewer.md')
-        .parent
-        .createSync(recursive: true);
-    fs
-        .file('${project.path}/.claude/agents/reviewer.md')
-        .writeAsStringSync(
-          '---\nname: reviewer\ndescription: Reviews.\n---\nBody.\n',
-        );
-    fs
-        .file('${project.path}/.mcp.json')
-        .writeAsStringSync(
-          jsonEncode(<String, Object?>{
-            'mcpServers': <String, Object?>{
-              'svc': <String, Object?>{'type': 'stdio', 'command': 'node'},
-            },
-          }),
-        );
-    TransferInventory? captured;
-    final executor = createExecutor(
-      fileSystem: fs,
-      contextHasTerminal: () => false,
-      transferInteractiveLane: (inventory) async {
-        captured = inventory;
-        return null;
-      },
-    ).fake();
-    final result = await executor.execute([
-      'transfer',
-      ...context(),
-    ]);
-    expect(result, isA<MambaFailureResult>());
-    expect(captured, isNotNull);
-    final kinds = captured!.occurrences.map((view) => view.kind).toSet();
-    expect(kinds, contains(TransferResourceKind.skill));
-    expect(kinds, contains(TransferResourceKind.agent));
-    expect(kinds, contains(TransferResourceKind.mcp));
-  });
+  test(
+    'board inventory includes Agent and MCP entries in separate families',
+    () async {
+      skill('${project.path}/.claude/skills', 'review');
+      fs
+          .file('${project.path}/.claude/agents/reviewer.md')
+          .parent
+          .createSync(recursive: true);
+      fs
+          .file('${project.path}/.claude/agents/reviewer.md')
+          .writeAsStringSync(
+            '---\nname: reviewer\ndescription: Reviews.\n---\nBody.\n',
+          );
+      fs
+          .file('${project.path}/.mcp.json')
+          .writeAsStringSync(
+            jsonEncode(<String, Object?>{
+              'mcpServers': <String, Object?>{
+                'svc': <String, Object?>{'type': 'stdio', 'command': 'node'},
+              },
+            }),
+          );
+      TransferInventory? captured;
+      final executor = createExecutor(
+        fileSystem: fs,
+        contextHasTerminal: () => false,
+        transferInteractiveLane: (inventory) async {
+          captured = inventory;
+          return null;
+        },
+      ).fake();
+      final result = await executor.execute(['transfer', ...context()]);
+      expect(result, isA<MambaFailureResult>());
+      expect(captured, isNotNull);
+      final kinds = captured!.occurrences.map((view) => view.kind).toSet();
+      expect(kinds, contains(TransferResourceKind.skill));
+      expect(kinds, contains(TransferResourceKind.agent));
+      expect(kinds, contains(TransferResourceKind.mcp));
+    },
+  );
 
   test('board submission routes Agent requests to the coordinator', () async {
     fs
@@ -407,6 +407,126 @@ void main() {
       fs.file('${home.path}/.claude/agents/reviewer.md').existsSync(),
       isTrue,
     );
+  });
+
+  test('board asks and applies missing Agent conversion decisions', () async {
+    fs
+        .file('${project.path}/.claude/agents/reviewer.md')
+        .parent
+        .createSync(recursive: true);
+    fs
+        .file('${project.path}/.claude/agents/reviewer.md')
+        .writeAsStringSync(
+          '---\nname: reviewer\ndescription: Reviews.\ntools: [Read]\n---\nBody.\n',
+        );
+    var prompts = 0;
+    final executor = createExecutor(
+      fileSystem: fs,
+      contextHasTerminal: () => true,
+      transferDecisionPrompt: (prompt) async {
+        prompts++;
+        expect(prompt, contains('tools'));
+        return 'omit';
+      },
+      transferInteractiveLane: (inventory) async {
+        final view = inventory.occurrences.singleWhere(
+          (item) => item.kind == TransferResourceKind.agent,
+        );
+        return <TransferMoveRequest>[
+          TransferMoveRequest(
+            occurrenceId: view.occurrenceId,
+            destinationNamespace: 'user/claude/skill',
+          ),
+        ];
+      },
+    ).fake();
+    final result = await executor.execute(['transfer', ...context()]);
+    expect(
+      result,
+      isA<MambaSuccessResult>(),
+      reason: result is MambaFailureResult ? result.message : null,
+    );
+    expect(prompts, 1);
+    expect(
+      fs.file('${home.path}/.claude/skills/reviewer/SKILL.md').existsSync(),
+      isTrue,
+    );
+    expect(
+      fs.file('${project.path}/.claude/agents/reviewer.md').existsSync(),
+      isFalse,
+    );
+  });
+
+  test(
+    'board routes Skill to Agent conversion through the coordinator',
+    () async {
+      skill('${project.path}/.claude/skills', 'review');
+      final executor = createExecutor(
+        fileSystem: fs,
+        contextHasTerminal: () => false,
+        transferInteractiveLane: (inventory) async {
+          final view = inventory.occurrences.singleWhere(
+            (item) => item.kind == TransferResourceKind.skill,
+          );
+          return <TransferMoveRequest>[
+            TransferMoveRequest(
+              occurrenceId: view.occurrenceId,
+              destinationNamespace: 'user/claude/agent',
+            ),
+          ];
+        },
+      ).fake();
+      final result = await executor.execute(['transfer', ...context()]);
+      expect(
+        result,
+        isA<MambaSuccessResult>(),
+        reason: result is MambaFailureResult ? result.message : null,
+      );
+      expect(
+        fs.file('${home.path}/.claude/agents/review.md').existsSync(),
+        isTrue,
+      );
+    },
+  );
+
+  test('board carries reviewed MCP omission decisions', () async {
+    fs
+        .file('${project.path}/.codex/config.toml')
+        .parent
+        .createSync(recursive: true);
+    fs
+        .file('${project.path}/.codex/config.toml')
+        .writeAsStringSync('''
+[mcp_servers.svc]
+command = "node"
+enabled = true
+''');
+    final executor = createExecutor(
+      fileSystem: fs,
+      contextHasTerminal: () => false,
+      transferInteractiveLane: (inventory) async {
+        final view = inventory.occurrences.singleWhere(
+          (item) => item.kind == TransferResourceKind.mcp,
+        );
+        return <TransferMoveRequest>[
+          TransferMoveRequest(
+            occurrenceId: view.occurrenceId,
+            destinationNamespace: 'project/claude/mcp',
+            omitFields: const <String>['enabled'],
+          ),
+        ];
+      },
+    ).fake();
+    final result = await executor.execute(['transfer', ...context()]);
+    expect(
+      result,
+      isA<MambaSuccessResult>(),
+      reason: result is MambaFailureResult ? result.message : null,
+    );
+    final target = jsonDecode(
+      fs.file('${project.path}/.mcp.json').readAsStringSync(),
+    ) as Map<String, Object?>;
+    expect((target['mcpServers']! as Map).containsKey('svc'), isTrue);
   });
 
   test('lists transfer recovery evidence through the hierarchy', () async {
