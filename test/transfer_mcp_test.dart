@@ -400,4 +400,238 @@ enabled = true
     ]);
     expect(result, isA<MambaFailureResult>());
   });
+
+  group('interrupted transfer recovery', () {
+    fslib.File evidenceFile(String transactionId) {
+      for (final entity in fs.directory('/sandbox').listSync(recursive: true)) {
+        if (entity.path.endsWith('/$transactionId.json')) {
+          return fs.file(entity.path);
+        }
+      }
+      throw StateError('no evidence file for $transactionId');
+    }
+
+    void strandEvidenceAtPrepared(String transactionId) {
+      final file = evidenceFile(transactionId);
+      final map = jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+      map['phase'] = 'prepared';
+      file.writeAsStringSync(jsonEncode(map));
+    }
+
+    String evidencePhase(String transactionId) {
+      final map = jsonDecode(
+        evidenceFile(transactionId).readAsStringSync(),
+      ) as Map<String, Object?>;
+      return map['phase']! as String;
+    }
+
+    List<String> recoveryArgs(String action, String transactionId) => <String>[
+      'transfer',
+      'recovery',
+      action,
+      '--transaction-id',
+      transactionId,
+      '--apply',
+      '--format',
+      'json',
+      ...context(),
+    ];
+
+    const sourceJson = <String, Object?>{
+      'mcpServers': <String, Object?>{
+        'svc': <String, Object?>{'type': 'stdio', 'command': 'node'},
+      },
+      'unrelatedTopLevel': 'keep-me',
+    };
+
+    Future<String> transferSvc() async {
+      writeFile('${project.path}/.mcp.json', jsonEncode(sourceJson));
+      final report = jsonOf(
+        await exec(
+          mcpArgs(
+            name: 'svc',
+            from: 'claude',
+            fromScope: 'project',
+            to: 'codex',
+            toScope: 'project',
+          ),
+        ),
+      );
+      expect(report['outcome'], 'transferred', reason: report.toString());
+      return (report['data']! as Map)['transactionId']! as String;
+    }
+
+    test(
+      'rollback succeeds when prepared evidence is stranded after writes',
+      () async {
+        final transactionId = await transferSvc();
+        strandEvidenceAtPrepared(transactionId);
+        final recovered = jsonOf(
+          await exec(recoveryArgs('rollback', transactionId)),
+        );
+        expect(recovered['outcome'], 'recovered');
+        final source = jsonDecode(
+          fs.file('${project.path}/.mcp.json').readAsStringSync(),
+        ) as Map<String, Object?>;
+        expect((source['mcpServers']! as Map).containsKey('svc'), isTrue);
+        expect(source['unrelatedTopLevel'], 'keep-me');
+        final targetText = fs
+            .file('${project.path}/.codex/config.toml')
+            .readAsStringSync();
+        expect(targetText, isNot(contains('svc')));
+      },
+    );
+
+    test(
+      'complete succeeds when prepared evidence is stranded after writes',
+      () async {
+        final transactionId = await transferSvc();
+        strandEvidenceAtPrepared(transactionId);
+        final recovered = jsonOf(
+          await exec(recoveryArgs('complete', transactionId)),
+        );
+        expect(recovered['outcome'], 'recovered');
+        expect(evidencePhase(transactionId), 'committed');
+        final source = jsonDecode(
+          fs.file('${project.path}/.mcp.json').readAsStringSync(),
+        ) as Map<String, Object?>;
+        expect((source['mcpServers']! as Map).containsKey('svc'), isFalse);
+        final targetText = fs
+            .file('${project.path}/.codex/config.toml')
+            .readAsStringSync();
+        expect(targetText, contains('svc'));
+      },
+    );
+
+    test(
+      'rollback tolerates mixed per-file states after interruption',
+      () async {
+        final transactionId = await transferSvc();
+        // Simulate a crash after the target write but before the source
+        // write: the source file is byte-identical to the reviewed original
+        // while the target file holds the published entry.
+        writeFile('${project.path}/.mcp.json', jsonEncode(sourceJson));
+        strandEvidenceAtPrepared(transactionId);
+        final recovered = jsonOf(
+          await exec(recoveryArgs('rollback', transactionId)),
+        );
+        expect(recovered['outcome'], 'recovered');
+        expect(
+          fs.file('${project.path}/.mcp.json').readAsStringSync(),
+          jsonEncode(sourceJson),
+        );
+        final targetText = fs
+            .file('${project.path}/.codex/config.toml')
+            .readAsStringSync();
+        expect(targetText, isNot(contains('svc')));
+      },
+    );
+
+    test(
+      'complete finishes the pending source write in a mixed state',
+      () async {
+        final transactionId = await transferSvc();
+        writeFile('${project.path}/.mcp.json', jsonEncode(sourceJson));
+        strandEvidenceAtPrepared(transactionId);
+        final recovered = jsonOf(
+          await exec(recoveryArgs('complete', transactionId)),
+        );
+        expect(recovered['outcome'], 'recovered');
+        expect(evidencePhase(transactionId), 'committed');
+        final source = jsonDecode(
+          fs.file('${project.path}/.mcp.json').readAsStringSync(),
+        ) as Map<String, Object?>;
+        expect((source['mcpServers']! as Map).containsKey('svc'), isFalse);
+        expect(source['unrelatedTopLevel'], 'keep-me');
+        final targetText = fs
+            .file('${project.path}/.codex/config.toml')
+            .readAsStringSync();
+        expect(targetText, contains('svc'));
+      },
+    );
+
+    test(
+      'complete performs every pending write when nothing reached disk',
+      () async {
+        final transactionId = await transferSvc();
+        writeFile('${project.path}/.mcp.json', jsonEncode(sourceJson));
+        fs.file('${project.path}/.codex/config.toml').deleteSync();
+        strandEvidenceAtPrepared(transactionId);
+        final recovered = jsonOf(
+          await exec(recoveryArgs('complete', transactionId)),
+        );
+        expect(recovered['outcome'], 'recovered');
+        expect(evidencePhase(transactionId), 'committed');
+        final source = jsonDecode(
+          fs.file('${project.path}/.mcp.json').readAsStringSync(),
+        ) as Map<String, Object?>;
+        expect((source['mcpServers']! as Map).containsKey('svc'), isFalse);
+        final targetText = fs
+            .file('${project.path}/.codex/config.toml')
+            .readAsStringSync();
+        expect(targetText, contains('svc'));
+      },
+    );
+
+    test(
+      'rollback restores a same-file transfer interrupted after the write',
+      () async {
+        writeFile(
+          '${home.path}/.claude.json',
+          jsonEncode(<String, Object?>{
+            'mcpServers': <String, Object?>{
+              'svc': <String, Object?>{'type': 'stdio', 'command': 'node'},
+            },
+            'projects': <String, Object?>{
+              project.path: <String, Object?>{
+                'mcpServers': <String, Object?>{},
+              },
+            },
+          }),
+        );
+        final report = jsonOf(
+          await exec(
+            mcpArgs(
+              name: 'svc',
+              from: 'claude',
+              fromScope: 'user',
+              to: 'claude',
+              toScope: 'local',
+            ),
+          ),
+        );
+        expect(report['outcome'], 'transferred', reason: report.toString());
+        final transactionId =
+            (report['data']! as Map)['transactionId']! as String;
+        strandEvidenceAtPrepared(transactionId);
+        final recovered = jsonOf(
+          await exec(recoveryArgs('rollback', transactionId)),
+        );
+        expect(recovered['outcome'], 'recovered');
+        final target = jsonDecode(
+          fs.file('${home.path}/.claude.json').readAsStringSync(),
+        ) as Map<String, Object?>;
+        expect((target['mcpServers']! as Map).containsKey('svc'), isTrue);
+        final projectEntry = (target['projects']! as Map)[project.path]! as Map;
+        expect(
+          (projectEntry['mcpServers']! as Map).containsKey('svc'),
+          isFalse,
+        );
+      },
+    );
+
+    test(
+      'rollback still refuses genuine external drift in either file',
+      () async {
+        final transactionId = await transferSvc();
+        strandEvidenceAtPrepared(transactionId);
+        writeFile(
+          '${project.path}/.mcp.json',
+          '${fs.file('${project.path}/.mcp.json').readAsStringSync()}\n',
+        );
+        final result = await exec(recoveryArgs('rollback', transactionId));
+        expect(result, isA<MambaFailureResult>());
+      },
+    );
+  });
 }

@@ -499,6 +499,11 @@ final class TransferMcpAdapter {
     final transactionId =
         'trx_${sha256.convert(utf8.encode('${item.planId}:${DateTime.now().microsecondsSinceEpoch}')).toString().substring(0, 24)}';
     final createdAt = DateTime.now().toUtc().toIso8601String();
+    // The edited texts are deterministic and already computable in memory, so
+    // the post-write digests are persisted before any write begins. Recovery
+    // can then distinguish a pending write from an applied one even when an
+    // interruption strands the evidence at the prepared phase.
+    final newTexts = _editedTexts(item, workingTexts);
     final payload = <String, Object?>{
       'name': item.name,
       'source': <String, Object?>{
@@ -515,6 +520,12 @@ final class TransferMcpAdapter {
       'proposedEntry': item.proposed,
       'sourceEntryDigest': item.sourceDigest,
       'proposedEntryDigest': item.proposedDigest,
+      'sourceAfterTextDigest': _textDigest(
+        newTexts[item.sourceLocation.path] ?? '',
+      ),
+      'targetAfterTextDigest': _textDigest(
+        newTexts[item.targetLocation.path] ?? '',
+      ),
       'sameFile': item.sameFile,
       'managedSource': item.managedSource,
       'sourceRecord': item.source.record?.toJson(),
@@ -530,7 +541,6 @@ final class TransferMcpAdapter {
     );
     evidence.write(record);
     try {
-      final newTexts = _editedTexts(item, workingTexts);
       for (final entry in newTexts.entries) {
         fs.directory(fs.path.dirname(entry.key)).createSync(recursive: true);
         fs.file(entry.key).writeAsStringSync(entry.value);
@@ -542,15 +552,7 @@ final class TransferMcpAdapter {
         kind: 'mcp',
         phase: 'published',
         createdAt: createdAt,
-        payload: <String, Object?>{
-          ...payload,
-          'sourceAfterTextDigest': _textDigest(
-            newTexts[item.sourceLocation.path] ?? '',
-          ),
-          'targetAfterTextDigest': _textDigest(
-            newTexts[item.targetLocation.path] ?? '',
-          ),
-        },
+        payload: payload,
       );
       evidence.write(record);
       _updateLedger(item);
@@ -667,7 +669,12 @@ final class TransferMcpAdapter {
     };
   }
 
-  void _requireFreshSharedFiles(
+  /// Verifies each shared file against the durable digests and reports which
+  /// writes already reached disk. A file is fresh when its digest matches
+  /// either the reviewed pre-write digest (the write is still pending) or
+  /// the post-write digest persisted before the write began; anything else is
+  /// genuine external drift and refuses as stale evidence.
+  ({bool sourceWritten, bool targetWritten}) _requireFreshSharedFiles(
     TransferEvidenceRecord record,
     Map<String, Object?> source,
     Map<String, Object?> target,
@@ -675,38 +682,36 @@ final class TransferMcpAdapter {
     String targetText,
   ) {
     final payload = record.payload;
-    final sourceAfter = payload['sourceAfterTextDigest'];
-    final targetAfter = payload['targetAfterTextDigest'];
-    if (sourceAfter != null && _textDigest(sourceText) != sourceAfter) {
-      throw MambaException(
-        'The shared MCP source file changed since the transfer; recovery '
-        'refuses stale evidence.',
-        exitCode: 6,
-      );
-    }
-    if (targetAfter != null && _textDigest(targetText) != targetAfter) {
-      throw MambaException(
-        'The shared MCP target file changed since the transfer; recovery '
-        'refuses stale evidence.',
-        exitCode: 6,
-      );
-    }
-    if (sourceAfter == null &&
-        _textDigest(sourceText) != source['textDigest']) {
-      throw MambaException(
-        'The shared MCP source file changed since the reviewed plan; '
-        'recovery refuses stale evidence.',
-        exitCode: 6,
-      );
-    }
-    if (targetAfter == null &&
-        _textDigest(targetText) != target['textDigest']) {
-      throw MambaException(
-        'The shared MCP target file changed since the reviewed plan; '
-        'recovery refuses stale evidence.',
-        exitCode: 6,
-      );
-    }
+    return (
+      sourceWritten: _sharedFileWritten(
+        text: sourceText,
+        preDigest: source['textDigest'],
+        afterDigest: payload['sourceAfterTextDigest'],
+        label: 'source',
+      ),
+      targetWritten: _sharedFileWritten(
+        text: targetText,
+        preDigest: target['textDigest'],
+        afterDigest: payload['targetAfterTextDigest'],
+        label: 'target',
+      ),
+    );
+  }
+
+  bool _sharedFileWritten({
+    required String text,
+    required Object? preDigest,
+    required Object? afterDigest,
+    required String label,
+  }) {
+    final digest = _textDigest(text);
+    if (afterDigest is String && digest == afterDigest) return true;
+    if (digest == preDigest) return false;
+    throw MambaException(
+      'The shared MCP $label file changed since the reviewed plan; '
+      'recovery refuses stale evidence.',
+      exitCode: 6,
+    );
   }
 
   /// Builds a fresh read-only rollback plan and refuses stale evidence.
@@ -801,8 +806,6 @@ final class TransferMcpAdapter {
     );
     final name = payload['name']! as String;
     final proposedDigest = payload['proposedEntryDigest']! as String;
-    final sourceEntries = McpNativeReader(fs).read(sourceLocation);
-    final targetEntries = McpNativeReader(fs).read(targetLocation);
     if (const <String>{'committed', 'rolled-back'}.contains(record.phase)) {
       throw MambaException(
         'Transfer transaction ${record.transactionId} is already terminal.',
@@ -814,30 +817,35 @@ final class TransferMcpAdapter {
     final targetText = sameFile
         ? sourceText
         : (readMcpNativeText(fs, targetLocation.path) ?? '');
-    _requireFreshSharedFiles(record, source, target, sourceText, targetText);
-    if (sourceEntries.containsKey(name)) {
-      throw MambaException(
-        'The source MCP entry is still present; forward completion refuses.',
-        exitCode: 6,
-      );
-    }
-    final targetEntry = targetEntries[name];
-    if (targetEntry == null ||
-        mcpCanonicalDigest(targetEntry) != proposedDigest) {
-      throw MambaException(
-        'The target MCP entry does not match the reviewed proposal; '
-        'completion refuses.',
-        exitCode: 6,
-      );
-    }
+    // The whole-file digests determine the exact content of every shared
+    // file, so a file still matching its pre-write digest simply has a
+    // pending write that completion finishes; a file already matching its
+    // post-write digest is done.
+    final states = _requireFreshSharedFiles(
+      record,
+      source,
+      target,
+      sourceText,
+      targetText,
+    );
     return _CompleteState(
       sourceLocation: sourceLocation,
       targetLocation: targetLocation,
       name: name,
       proposedDigest: proposedDigest,
+      proposedEntry: Map<String, Object?>.from(
+        payload['proposedEntry']! as Map,
+      ),
       targetIdentity: McpRegistrationIdentity.fromJson(
         Map<String, Object?>.from(target['identity']! as Map),
       ),
+      sameFile: sameFile,
+      sourceText: sourceText,
+      targetText: targetText,
+      sourceWritten: states.sourceWritten,
+      targetWritten: states.targetWritten,
+      sourceAfterTextDigest: payload['sourceAfterTextDigest'] as String?,
+      targetAfterTextDigest: payload['targetAfterTextDigest'] as String?,
     );
   }
 
@@ -958,11 +966,80 @@ final class TransferMcpAdapter {
     return rolledBack;
   }
 
-  /// Completes one published MCP transfer after fresh-state verification.
+  /// Completes one published or interrupted MCP transfer after fresh-state
+  /// verification. Files still matching their pre-write digest have their
+  /// pending edit applied; files already matching their post-write digest
+  /// are done.
   TransferEvidenceRecord completeEvidence(TransferEvidenceRecord record) {
     final checked = _validateComplete(record);
     final payload = record.payload;
     final proposedDigest = checked.proposedDigest;
+    const editor = McpNativeEditor();
+    final writes = <String, String>{};
+    if (checked.sameFile) {
+      if (!checked.sourceWritten) {
+        var text = checked.sourceText;
+        text = editor.apply(
+          format: checked.sourceLocation.format,
+          name: checked.name,
+          text: text,
+          mutation: const McpRemoveEntry(),
+          section: checked.sourceLocation.section,
+          projectKey: checked.sourceLocation.projectKey,
+        );
+        text = editor.apply(
+          format: checked.targetLocation.format,
+          name: checked.name,
+          text: text,
+          mutation: McpInsertEntry(checked.proposedEntry),
+          section: checked.targetLocation.section,
+          projectKey: checked.targetLocation.projectKey,
+        );
+        _verifyCompletedText(
+          text,
+          checked.sourceAfterTextDigest,
+          checked.sourceLocation.path,
+        );
+        writes[checked.sourceLocation.path] = text;
+      }
+    } else {
+      if (!checked.targetWritten) {
+        final text = editor.apply(
+          format: checked.targetLocation.format,
+          name: checked.name,
+          text: checked.targetText,
+          mutation: McpInsertEntry(checked.proposedEntry),
+          section: checked.targetLocation.section,
+          projectKey: checked.targetLocation.projectKey,
+        );
+        _verifyCompletedText(
+          text,
+          checked.targetAfterTextDigest,
+          checked.targetLocation.path,
+        );
+        writes[checked.targetLocation.path] = text;
+      }
+      if (!checked.sourceWritten) {
+        final text = editor.apply(
+          format: checked.sourceLocation.format,
+          name: checked.name,
+          text: checked.sourceText,
+          mutation: const McpRemoveEntry(),
+          section: checked.sourceLocation.section,
+          projectKey: checked.sourceLocation.projectKey,
+        );
+        _verifyCompletedText(
+          text,
+          checked.sourceAfterTextDigest,
+          checked.sourceLocation.path,
+        );
+        writes[checked.sourceLocation.path] = text;
+      }
+    }
+    for (final entry in writes.entries) {
+      fs.directory(fs.path.dirname(entry.key)).createSync(recursive: true);
+      fs.file(entry.key).writeAsStringSync(entry.value);
+    }
     if (payload['managedSource'] == true) {
       final context = McpNativeResolver.resolveLifecycleContext(
         fs,
@@ -1139,6 +1216,19 @@ McpNativeLocation _locationFromJson(Map<String, Object?> json) =>
 
 String _textDigest(String text) => sha256.convert(utf8.encode(text)).toString();
 
+/// The completed edit is deterministic, so it must reproduce the post-write
+/// digest persisted before the original write began; a mismatch means the
+/// evidence and the editor disagree and completion refuses before writing.
+void _verifyCompletedText(String text, String? afterDigest, String path) {
+  if (afterDigest != null && _textDigest(text) != afterDigest) {
+    throw MambaException(
+      'The completed MCP edit does not match the reviewed outcome; '
+      'completion refuses: $path',
+      exitCode: 6,
+    );
+  }
+}
+
 bool _hasCredentialState(Map<String, Object?> entry) {
   for (final key in entry.keys) {
     if (mcpCredentialPolicyFields.contains(key)) return true;
@@ -1195,12 +1285,28 @@ final class _CompleteState {
     required this.targetLocation,
     required this.name,
     required this.proposedDigest,
+    required this.proposedEntry,
     required this.targetIdentity,
+    required this.sameFile,
+    required this.sourceText,
+    required this.targetText,
+    required this.sourceWritten,
+    required this.targetWritten,
+    required this.sourceAfterTextDigest,
+    required this.targetAfterTextDigest,
   });
 
   final McpNativeLocation sourceLocation;
   final McpNativeLocation targetLocation;
   final String name;
   final String proposedDigest;
+  final Map<String, Object?> proposedEntry;
   final McpRegistrationIdentity targetIdentity;
+  final bool sameFile;
+  final String sourceText;
+  final String targetText;
+  final bool sourceWritten;
+  final bool targetWritten;
+  final String? sourceAfterTextDigest;
+  final String? targetAfterTextDigest;
 }
