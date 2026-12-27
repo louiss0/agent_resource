@@ -508,6 +508,74 @@ config_file = "roles/release-bound.toml"
       isFalse,
     );
   });
+
+  test('moves two roles sharing one Codex config in one batch', () async {
+    final codex = fs.directory('${project.path}/.codex')
+      ..createSync(recursive: true);
+    writeAgent('${codex.path}/config.toml', '''
+model = "o3"
+
+[agents.role-a]
+description = "Role A."
+config_file = "roles/role-a.toml"
+
+[agents.role-b]
+description = "Role B."
+config_file = "roles/role-b.toml"
+''');
+    for (final role in const ['role-a', 'role-b']) {
+      writeAgent(
+        '${codex.path}/roles/$role.toml',
+        'name = "$role"\n'
+            'description = "Bound $role fixture."\n'
+            'developer_instructions = "$role instructions."\n',
+      );
+    }
+    writeAgent('${home.path}/.codex/config.toml', 'model = "keep-me"\n');
+
+    final result = await exec([
+      'transfer',
+      'agent',
+      '--name',
+      'role-a',
+      '--name',
+      'role-b',
+      '--from',
+      'codex',
+      '--from-scope',
+      'project',
+      '--to',
+      'codex',
+      '--to-scope',
+      'user',
+      '--format',
+      'json',
+      ...context(),
+    ]);
+
+    final report = jsonOf(result);
+    expect(report['outcome'], 'transferred', reason: report.toString());
+    expect((report['data']! as Map)['transactionId'], isA<String>());
+    final sourceConfig = fs
+        .file('${codex.path}/config.toml')
+        .readAsStringSync();
+    expect(sourceConfig, contains('model = "o3"'));
+    expect(sourceConfig, isNot(contains('[agents.role-a]')));
+    expect(sourceConfig, isNot(contains('[agents.role-b]')));
+    final targetConfig = fs
+        .file('${home.path}/.codex/config.toml')
+        .readAsStringSync();
+    expect(targetConfig, contains('model = "keep-me"'));
+    expect(targetConfig, contains('[agents.role-a]'));
+    expect(targetConfig, contains('[agents.role-b]'));
+    for (final role in const ['role-a', 'role-b']) {
+      expect(
+        fs.file('${home.path}/.codex/roles/$role.toml').existsSync(),
+        isTrue,
+      );
+      expect(fs.file('${codex.path}/roles/$role.toml').existsSync(), isFalse);
+    }
+  });
 }
 
 final class _AutoDecisionInteraction implements TransferInteraction {

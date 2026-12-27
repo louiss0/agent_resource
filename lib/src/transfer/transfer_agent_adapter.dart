@@ -184,6 +184,7 @@ final class TransferAgentAdapter {
     final items = <Map<String, Object?>>[];
     final diagnostics = <Map<String, Object?>>[];
     final mutations = <_PreparedMutation>[];
+    final boundRoles = _BoundRoleBatchState(fs);
     for (final item in prepared) {
       final occurrence = item.occurrence;
       final binding = occurrence['binding'];
@@ -199,6 +200,7 @@ final class TransferAgentAdapter {
           targetHarness,
           isBound: isBound,
           binding: bindingMap,
+          boundRoles: boundRoles,
         );
         diagnostics.addAll(result.blocks);
         if (result.blocks.isNotEmpty) {
@@ -269,6 +271,7 @@ final class TransferAgentAdapter {
           item,
           isBound: isBound,
           binding: bindingMap,
+          boundRoles: boundRoles,
         );
         mutations.add(
           _PreparedMutation(
@@ -309,7 +312,11 @@ final class TransferAgentAdapter {
         data: _data(request, items, transactionId: null),
       );
     }
-    final published = await _publishAll(request, mutations);
+    final published = await _publishAll(
+      request,
+      mutations,
+      boundRoles: boundRoles,
+    );
     return TransferReport(
       command: command,
       outcome: 'transferred',
@@ -681,6 +688,7 @@ final class TransferAgentAdapter {
     AgentHarness targetHarness, {
     required bool isBound,
     required Map<String, Object?>? binding,
+    required _BoundRoleBatchState boundRoles,
   }) async {
     final occurrence = item.occurrence;
     final targetPath = fs.path.join(
@@ -703,7 +711,13 @@ final class TransferAgentAdapter {
     }
     if (request.from == request.to) {
       if (isBound) {
-        return _planBoundRoleMove(item, request, targetContext, targetPath);
+        return _planBoundRoleMove(
+          item,
+          request,
+          targetContext,
+          targetPath,
+          boundRoles,
+        );
       }
       final sourcePath = occurrence['path']! as String;
       if (fs.path.equals(sourcePath, targetPath)) {
@@ -753,7 +767,13 @@ final class TransferAgentAdapter {
         ),
       );
     }
-    return _planAgentConversion(item, request, targetContext, targetPath);
+    return _planAgentConversion(
+      item,
+      request,
+      targetContext,
+      targetPath,
+      boundRoles,
+    );
   }
 
   Future<
@@ -768,13 +788,14 @@ final class TransferAgentAdapter {
     TransferRequest request,
     LifecycleContext targetContext,
     String targetDefinitionPath,
+    _BoundRoleBatchState boundRoles,
   ) async {
     final binding = Map<String, Object?>.from(
       item.occurrence['binding']! as Map,
     );
     final configFile = binding['configFile']! as String;
     final roleKey = binding['roleKey']! as String;
-    final sourceConfigText = fs.file(configFile).readAsStringSync();
+    final sourceConfigText = boundRoles.read(configFile);
     final sourceConfig = TomlDocument.parse(sourceConfigText).toMap();
     final agents = sourceConfig['agents'];
     final declaration = agents is Map ? agents[roleKey] : null;
@@ -812,10 +833,7 @@ final class TransferAgentAdapter {
         mutation: null,
       );
     }
-    final targetConfigText =
-        fs.typeSync(targetConfigPath) == FileSystemEntityType.notFound
-        ? ''
-        : fs.file(targetConfigPath).readAsStringSync();
+    final targetConfigText = boundRoles.read(targetConfigPath);
     final targetConfig = targetConfigText.trim().isEmpty
         ? <String, Object?>{}
         : TomlDocument.parse(targetConfigText).toMap();
@@ -882,6 +900,8 @@ final class TransferAgentAdapter {
       );
     }
     targetConfigNew = targetEditor.text;
+    boundRoles.write(configFile, sourceConfigNew);
+    boundRoles.write(targetConfigPath, targetConfigNew);
     targets.insert(
       0,
       TransferFileTarget(
@@ -947,6 +967,7 @@ final class TransferAgentAdapter {
     TransferRequest request,
     LifecycleContext targetContext,
     String targetPath,
+    _BoundRoleBatchState boundRoles,
   ) async {
     final occurrence = item.occurrence;
     final binding = occurrence['binding'];
@@ -1086,6 +1107,7 @@ final class TransferAgentAdapter {
       item,
       isBound: binding is Map && binding['configFile'] is String,
       binding: binding is Map ? Map<String, Object?>.from(binding) : null,
+      boundRoles: boundRoles,
     );
     return (
       item: <String, Object?>{
@@ -1121,16 +1143,20 @@ final class TransferAgentAdapter {
     _PreparedAgent item, {
     required bool isBound,
     required Map<String, Object?>? binding,
+    _BoundRoleBatchState? boundRoles,
   }) {
     final occurrence = item.occurrence;
     final sources = <TransferFileSource>[];
     if (isBound && binding != null) {
       final configFile = binding['configFile']! as String;
       final roleKey = binding['roleKey']! as String;
-      final text = fs.file(configFile).readAsStringSync();
+      final text =
+          boundRoles?.read(configFile) ??
+          fs.file(configFile).readAsStringSync();
       final replacement = NarrowTomlEditor(text)
           .removeSection(<String>['agents', roleKey])
           .text;
+      boundRoles?.write(configFile, replacement);
       sources.add(
         TransferFileSource(
           path: configFile,
@@ -1480,27 +1506,123 @@ final class TransferAgentAdapter {
 
   Future<List<TransferFileMutationResult>> _publishAll(
     TransferRequest request,
-    List<_PreparedMutation> mutations,
-  ) async {
-    final publisher = TransferFilePublisher(fs: fs, evidence: evidence);
-    final results = <TransferFileMutationResult>[];
-    for (var index = 0; index < mutations.length; index++) {
-      final mutation = mutations[index];
-      final planId =
-          'transfer-${request.sourceKind.name}-${request.names.join(',')}-$index';
-      final result = await publisher.publish(
-        kind: request.sourceKind.name,
-        planId: planId,
-        sources: mutation.sources,
-        targets: mutation.targets,
-        payload: <String, Object?>{
-          'item': mutation.itemName,
-          'conversion': mutation.conversion,
-        },
-      );
-      results.add(result);
+    List<_PreparedMutation> mutations, {
+    _BoundRoleBatchState? boundRoles,
+  }) async {
+    if (mutations.isEmpty) {
+      throw StateError('A transfer batch must contain at least one mutation.');
     }
-    return results;
+    bool sameFiles(Map<String, String> left, Map<String, String> right) {
+      if (left.length != right.length) return false;
+      for (final entry in left.entries) {
+        if (!right.containsKey(entry.key) || right[entry.key] != entry.value) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    final sourcesByPath = <String, TransferFileSource>{};
+    final targetsByPath = <String, TransferFileTarget>{};
+    for (final mutation in mutations) {
+      for (final source in mutation.sources) {
+        var replacement = source.replacement;
+        if (source.action == TransferSourceAction.replace) {
+          replacement = boundRoles?.finalText(source.path) ?? replacement;
+        }
+        final normalized = TransferFileSource(
+          path: source.path,
+          observation: source.observation,
+          action: source.action,
+          replacement: replacement,
+        );
+        final key = fs.path.normalize(source.path);
+        final existing = sourcesByPath[key];
+        if (existing == null) {
+          sourcesByPath[key] = normalized;
+        } else if (existing.action != normalized.action ||
+            existing.replacement != normalized.replacement) {
+          throw MambaException(
+            'The transfer batch has inconsistent source actions for '
+            '${source.path}; nothing was written.',
+            exitCode: 4,
+          );
+        }
+      }
+      for (final target in mutation.targets) {
+        var files = target.files;
+        final finalText = boundRoles?.finalText(target.path);
+        if (target.replaceExisting && finalText != null) {
+          files = <String, String>{'': finalText};
+        }
+        final normalized = TransferFileTarget(
+          path: target.path,
+          files: files,
+          replaceExisting: target.replaceExisting,
+        );
+        final key = fs.path.normalize(target.path);
+        final existing = targetsByPath[key];
+        if (existing == null) {
+          targetsByPath[key] = normalized;
+          continue;
+        }
+        if (existing.replaceExisting == normalized.replaceExisting &&
+            sameFiles(existing.files, normalized.files)) {
+          continue;
+        }
+        if (existing.replaceExisting &&
+            normalized.replaceExisting &&
+            finalText != null) {
+          targetsByPath[key] = normalized;
+          continue;
+        }
+        throw MambaException(
+          'The transfer batch has conflicting target writes for '
+          '${target.path}; nothing was written.',
+          exitCode: 4,
+        );
+      }
+    }
+    for (final entry in targetsByPath.entries) {
+      final source = sourcesByPath[entry.key];
+      if (source == null) continue;
+      if (source.action == TransferSourceAction.retire) {
+        throw MambaException(
+          'The transfer batch cannot retire and write the same path '
+          '${entry.value.path}; nothing was written.',
+          exitCode: 4,
+        );
+      }
+      final targetText = entry.value.files.length == 1
+          ? entry.value.files['']
+          : null;
+      if (targetText == null || source.replacement != targetText) {
+        throw MambaException(
+          'The transfer batch has inconsistent shared-file writes for '
+          '${entry.value.path}; nothing was written.',
+          exitCode: 4,
+        );
+      }
+    }
+
+    final publisher = TransferFilePublisher(fs: fs, evidence: evidence);
+    final result = await publisher.publish(
+      kind: request.sourceKind.name,
+      planId:
+          'transfer-${request.sourceKind.name}-${request.names.join(',')}-batch',
+      sources: sourcesByPath.values.toList(),
+      targets: targetsByPath.values.toList(),
+      payload: <String, Object?>{
+        'items': <Map<String, Object?>>[
+          for (final mutation in mutations)
+            <String, Object?>{
+              'item': mutation.itemName,
+              'conversion': mutation.conversion,
+            },
+        ],
+      },
+    );
+    return <TransferFileMutationResult>[result];
   }
 
   Map<String, Object?> _data(
@@ -1562,6 +1684,30 @@ String? _occurrenceName(Map<String, Object?> occurrence) {
   final targetName = occurrence['targetName'];
   if (targetName is String && targetName.isNotEmpty) return targetName;
   return null;
+}
+
+/// The accumulated shared-config text for one reviewed bound-role batch.
+final class _BoundRoleBatchState {
+  _BoundRoleBatchState(this.fs);
+
+  final fslib.FileSystem fs;
+  final Map<String, String> _workingTexts = <String, String>{};
+
+  String read(String path) {
+    final key = fs.path.normalize(path);
+    return _workingTexts.putIfAbsent(
+      key,
+      () => fs.typeSync(path) == FileSystemEntityType.file
+          ? fs.file(path).readAsStringSync()
+          : '',
+    );
+  }
+
+  void write(String path, String text) {
+    _workingTexts[fs.path.normalize(path)] = text;
+  }
+
+  String? finalText(String path) => _workingTexts[fs.path.normalize(path)];
 }
 
 final class _SelectedAgent {
