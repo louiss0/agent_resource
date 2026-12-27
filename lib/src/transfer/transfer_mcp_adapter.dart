@@ -432,9 +432,42 @@ final class TransferMcpAdapter {
       workingTexts[item.sourceLocation.path] = item.sourceText;
       workingTexts[item.targetLocation.path] = item.targetText;
     }
-    for (final item in planned) {
-      final record = _commitItem(request, item, workingTexts);
-      transactions.add(record.transactionId);
+    // The batch is all-or-nothing: every item is written and validated
+    // before any item commits, and a failure anywhere rolls the already
+    // written items back to the exact reviewed bytes. Multi-file writes can
+    // never be truly atomic, so the guarantee is honest best-effort: either
+    // the command reports every item transferred, or it restores every
+    // shared file it touched and only recovery-required evidence remains
+    // when the restoration itself fails.
+    final preExisting = <String, bool>{
+      for (final path in workingTexts.keys)
+        path:
+            fs.typeSync(path, followLinks: false) ==
+            fslib.FileSystemEntityType.file,
+    };
+    final staged = <_StagedMcpWrite>[];
+    try {
+      for (final item in planned) {
+        _writeItem(item, workingTexts, staged);
+      }
+      for (final write in staged) {
+        _finalizeItem(write);
+        transactions.add(write.record.transactionId);
+      }
+    } on Exception catch (error) {
+      if (staged.isEmpty) rethrow;
+      if (_rollbackBatch(staged, preExisting)) {
+        throw MambaException(
+          'The MCP transfer failed and the reviewed shared-file state was '
+          'restored; evidence was persisted: $error',
+          exitCode: 5,
+        );
+      }
+      throw MambaException(
+        'The MCP transfer failed and recovery is required; evidence was '
+        'persisted: $error',
+        exitCode: 6,
+      );
     }
     return TransferReport(
       command: command,
@@ -460,10 +493,14 @@ final class TransferMcpAdapter {
         : McpOwnership.ownershipUnverified;
   }
 
-  TransferEvidenceRecord _commitItem(
-    TransferRequest request,
+  /// Validates one item against the chained batch state, persists the
+  /// prepared evidence, writes the shared files, and advances the evidence
+  /// to published. The item joins [staged] as soon as its evidence exists,
+  /// before any file write, so a failing batch can roll it back.
+  void _writeItem(
     _PlannedMcpTransfer item,
     Map<String, String> workingTexts,
+    List<_StagedMcpWrite> staged,
   ) {
     // Re-observe every shared file and ownership baseline immediately before
     // the write; external drift invalidates the reviewed plan. Texts already
@@ -531,7 +568,7 @@ final class TransferMcpAdapter {
       'sourceRecord': item.source.record?.toJson(),
       'reauthenticationRequired': item.reauthenticationRequired,
     };
-    var record = TransferEvidenceRecord(
+    final prepared = TransferEvidenceRecord(
       transactionId: transactionId,
       planId: item.planId,
       kind: 'mcp',
@@ -539,59 +576,116 @@ final class TransferMcpAdapter {
       createdAt: createdAt,
       payload: payload,
     );
-    evidence.write(record);
-    try {
-      for (final entry in newTexts.entries) {
-        fs.directory(fs.path.dirname(entry.key)).createSync(recursive: true);
-        fs.file(entry.key).writeAsStringSync(entry.value);
-        workingTexts[entry.key] = entry.value;
-      }
-      record = TransferEvidenceRecord(
-        transactionId: transactionId,
-        planId: item.planId,
-        kind: 'mcp',
-        phase: 'published',
-        createdAt: createdAt,
-        payload: payload,
-      );
-      evidence.write(record);
-      _updateLedger(item);
-      record = TransferEvidenceRecord(
-        transactionId: transactionId,
-        planId: item.planId,
-        kind: 'mcp',
-        phase: 'committed',
-        createdAt: createdAt,
-        payload: record.payload,
-      );
-      evidence.write(record);
-      return record;
-    } on Exception catch (error) {
-      try {
-        rollbackEvidence(record);
-      } on Exception {
-        final recovery = TransferEvidenceRecord(
-          transactionId: transactionId,
-          planId: item.planId,
-          kind: 'mcp',
-          phase: 'recovery-required',
-          createdAt: createdAt,
-          payload: record.payload,
-          error: error.toString(),
-        );
-        evidence.write(recovery);
-        throw MambaException(
-          'The MCP transfer failed and recovery is required; evidence was '
-          'persisted ($transactionId): $error',
-          exitCode: 6,
-        );
-      }
-      throw MambaException(
-        'The MCP transfer failed and the reviewed shared-file state was '
-        'restored; evidence was persisted ($transactionId): $error',
-        exitCode: 5,
-      );
+    evidence.write(prepared);
+    final write = _StagedMcpWrite(
+      item: item,
+      record: prepared,
+      previousTexts: <String, String>{
+        for (final path in newTexts.keys) path: workingTexts[path] ?? '',
+      },
+      newTexts: newTexts,
+    );
+    staged.add(write);
+    for (final entry in newTexts.entries) {
+      fs.directory(fs.path.dirname(entry.key)).createSync(recursive: true);
+      fs.file(entry.key).writeAsStringSync(entry.value);
+      workingTexts[entry.key] = entry.value;
     }
+    write.record = TransferEvidenceRecord(
+      transactionId: transactionId,
+      planId: item.planId,
+      kind: 'mcp',
+      phase: 'published',
+      createdAt: createdAt,
+      payload: payload,
+    );
+    evidence.write(write.record);
+  }
+
+  /// Commits one fully written item: managed ownership evidence moves and
+  /// the durable record reaches its terminal committed phase.
+  void _finalizeItem(_StagedMcpWrite write) {
+    _updateLedger(write.item);
+    write.record = TransferEvidenceRecord(
+      transactionId: write.record.transactionId,
+      planId: write.record.planId,
+      kind: 'mcp',
+      phase: 'committed',
+      createdAt: write.record.createdAt,
+      payload: write.record.payload,
+    );
+    evidence.write(write.record);
+  }
+
+  /// Rolls a failed batch back to the exact reviewed bytes in reverse write
+  /// order. Entry-level inverse edits are not byte-for-byte reversible, so
+  /// each item's pre-write chained text is restored from memory before its
+  /// evidence rollback runs; the rollback then validates byte-for-byte,
+  /// mutates nothing, reverses managed ownership, and reaches the terminal
+  /// rolled-back phase. A file matching no digest the batch itself produced
+  /// drifted externally and is never clobbered; its items require recovery.
+  bool _rollbackBatch(
+    List<_StagedMcpWrite> staged,
+    Map<String, bool> preExisting,
+  ) {
+    final known = <String, Set<String>>{};
+    for (final write in staged) {
+      for (final entry in write.newTexts.entries) {
+        (known[entry.key] ??= <String>{})
+          ..add(_textDigest(write.previousTexts[entry.key] ?? ''))
+          ..add(_textDigest(entry.value));
+      }
+    }
+    var restored = true;
+    for (final write in staged.reversed) {
+      try {
+        for (final entry in write.previousTexts.entries) {
+          final path = entry.key;
+          final current = readMcpNativeText(fs, path) ?? '';
+          if (!(known[path] ?? const <String>{}).contains(
+            _textDigest(current),
+          )) {
+            throw MambaException(
+              'The shared MCP file changed during the transfer; rollback '
+              'refuses to clobber it: $path',
+              exitCode: 6,
+            );
+          }
+        }
+        for (final entry in write.previousTexts.entries) {
+          final path = entry.key;
+          if (entry.value.isEmpty && preExisting[path] == false) {
+            if (fs.typeSync(path, followLinks: false) ==
+                fslib.FileSystemEntityType.file) {
+              fs.file(path).deleteSync();
+            }
+          } else {
+            fs.directory(fs.path.dirname(path)).createSync(recursive: true);
+            fs.file(path).writeAsStringSync(entry.value);
+          }
+        }
+        rollbackEvidence(write.record);
+      } on Exception catch (error) {
+        restored = false;
+        try {
+          evidence.write(
+            TransferEvidenceRecord(
+              transactionId: write.record.transactionId,
+              planId: write.record.planId,
+              kind: 'mcp',
+              phase: 'recovery-required',
+              createdAt: write.record.createdAt,
+              payload: write.record.payload,
+              error: error.toString(),
+            ),
+          );
+        } on Exception {
+          // The evidence store itself is unavailable; the original batch
+          // failure already carries everything there is to report.
+        }
+      }
+    }
+    return restored;
   }
 
   void _updateLedger(_PlannedMcpTransfer item) {
@@ -1135,6 +1229,24 @@ final class _McpCandidate {
   final Map<String, Object?> entry;
   final McpRegistrationRecord? record;
   final bool present;
+}
+
+/// One batch item whose evidence exists and whose shared-file writes are
+/// either pending, partial, or complete. [previousTexts] holds the exact
+/// chained pre-write bytes of every touched file so a batch rollback can
+/// restore them byte-for-byte.
+final class _StagedMcpWrite {
+  _StagedMcpWrite({
+    required this.item,
+    required this.record,
+    required this.previousTexts,
+    required this.newTexts,
+  });
+
+  final _PlannedMcpTransfer item;
+  TransferEvidenceRecord record;
+  final Map<String, String> previousTexts;
+  final Map<String, String> newTexts;
 }
 
 final class _PlannedMcpTransfer {

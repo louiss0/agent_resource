@@ -1,9 +1,16 @@
 import 'dart:convert';
+import 'dart:io' show FileMode, FileSystemException;
 
 import 'package:agent_resource/agent_resource.dart';
+import 'package:agent_resource/src/harness/harness_id.dart';
 import 'package:agent_resource/src/mcp/mcp_native.dart';
 import 'package:agent_resource/src/mcp/mcp_ownership_ledger.dart';
 import 'package:agent_resource/src/mcp/mcp_types.dart';
+import 'package:agent_resource/src/services/lifecycle_state_service.dart';
+import 'package:agent_resource/src/transfer/transfer_mcp_adapter.dart';
+import 'package:agent_resource/src/transfer/transfer_profile.dart';
+import 'package:agent_resource/src/transfer/transfer_request.dart';
+import 'package:file/chroot.dart';
 import 'package:file/file.dart' as fslib;
 import 'package:file/memory.dart';
 import 'package:mamba/executor.dart';
@@ -634,4 +641,212 @@ enabled = true
       },
     );
   });
+
+  group('atomic batches', () {
+    List<String> batchArgs(List<String> names) => <String>[
+      'transfer',
+      'mcp',
+      for (final name in names) ...<String>['--name', name],
+      '--from',
+      'claude',
+      '--from-scope',
+      'project',
+      '--to',
+      'codex',
+      '--to-scope',
+      'project',
+      '--format',
+      'json',
+      ...context(),
+    ];
+
+    void writeTwoServers() {
+      writeFile(
+        '${project.path}/.mcp.json',
+        jsonEncode(<String, Object?>{
+          'mcpServers': <String, Object?>{
+            'alpha': <String, Object?>{'type': 'stdio', 'command': 'node'},
+            'beta': <String, Object?>{'type': 'stdio', 'command': 'deno'},
+          },
+          'unrelatedTopLevel': 'keep-me',
+        }),
+      );
+    }
+
+    test('transfers every item of a multi-name batch', () async {
+      writeTwoServers();
+      final report = jsonOf(await exec(batchArgs(<String>['alpha', 'beta'])));
+      expect(report['outcome'], 'transferred', reason: report.toString());
+      final transactionId = (report['data']! as Map)['transactionId'];
+      expect(transactionId, isA<List<Object?>>());
+      expect((transactionId! as List<Object?>).length, 2);
+      final source = jsonDecode(
+        fs.file('${project.path}/.mcp.json').readAsStringSync(),
+      ) as Map<String, Object?>;
+      expect((source['mcpServers']! as Map).containsKey('alpha'), isFalse);
+      expect((source['mcpServers']! as Map).containsKey('beta'), isFalse);
+      expect(source['unrelatedTopLevel'], 'keep-me');
+      final targetText = fs
+          .file('${project.path}/.codex/config.toml')
+          .readAsStringSync();
+      expect(targetText, contains('alpha'));
+      expect(targetText, contains('beta'));
+    });
+
+    test('a failure at the second item rolls the first item back', () async {
+      const original =
+          '{"mcpServers":{"alpha":{"type":"stdio","command":"node"},'
+          '"beta":{"type":"stdio","command":"deno"}},'
+          '"unrelatedTopLevel":"keep-me"}';
+      writeFile('${project.path}/.mcp.json', original);
+      // The injected filesystem fails the second write to the shared
+      // target file, so the batch dies inside the second item after the
+      // first item already wrote both of its edits. The batch must
+      // restore the exact reviewed bytes of every file it touched and
+      // leave only rolled-back evidence.
+      final faultFs = _WriteFaultFileSystem(
+        fs,
+        '/',
+        faultPath: '${project.path}/.codex/config.toml',
+        failingWrite: 2,
+      );
+      final options = LifecycleOptions(
+        processWorkingDirectory: project.path,
+        scope: LifecycleScope.project,
+        cwd: project.path,
+        projectRoot: project.path,
+        home: home.path,
+        stateDir: stateDir.path,
+        approved: true,
+      );
+      final adapter = TransferMcpAdapter(options: options, fs: faultFs);
+      await expectLater(
+        adapter.execute(
+          const TransferRequest(
+            sourceKind: TransferResourceKind.mcp,
+            names: <String>['alpha', 'beta'],
+            from: HarnessId.claude,
+            fromScope: TransferScope.project,
+            to: HarnessId.codex,
+            toScope: TransferScope.project,
+          ),
+        ),
+        throwsA(
+          isA<Exception>().having(
+            (error) => error.toString(),
+            'message',
+            contains('reviewed shared-file state was restored'),
+          ),
+        ),
+      );
+      expect(fs.file('${project.path}/.mcp.json').readAsStringSync(), original);
+      expect(
+        fs.file('${project.path}/.codex/config.toml').existsSync(),
+        isFalse,
+      );
+      final phases = <String>[
+        for (final entity in fs.directory('/sandbox').listSync(recursive: true))
+          if (entity.path.contains('/trx_'))
+            (jsonDecode(fs.file(entity.path).readAsStringSync())
+                    as Map<String, Object?>)['phase']!
+                as String,
+      ];
+      expect(phases, hasLength(2));
+      expect(phases, everyElement('rolled-back'));
+    });
+
+    test(
+      'a batch validation failure before any write leaves no evidence',
+      () async {
+        writeTwoServers();
+        writeFile(
+          '${project.path}/.codex/config.toml',
+          '[mcp_servers.beta]\ncommand = "deno"\n',
+        );
+        final result = await exec(batchArgs(<String>['alpha', 'beta']));
+        expect(result, isA<MambaFailureResult>());
+        expect(
+          (result as MambaFailureResult).message,
+          contains('TARGET_OCCUPIED'),
+        );
+        final source = jsonDecode(
+          fs.file('${project.path}/.mcp.json').readAsStringSync(),
+        ) as Map<String, Object?>;
+        expect((source['mcpServers']! as Map).containsKey('alpha'), isTrue);
+        expect((source['mcpServers']! as Map).containsKey('beta'), isTrue);
+      },
+    );
+  });
+}
+
+/// A filesystem that fails one numbered write to a single path so a batch
+/// dies mid-write after earlier items already wrote their shared-file edits.
+final class _WriteFaultFileSystem extends ChrootFileSystem {
+  _WriteFaultFileSystem(
+    super.delegate,
+    super.root, {
+    required this.faultPath,
+    required this.failingWrite,
+  });
+
+  final String faultPath;
+  final int failingWrite;
+  var writes = 0;
+
+  @override
+  fslib.File file(dynamic path) {
+    final inner = super.file(path);
+    if (path is String && path == faultPath) {
+      return _WriteFaultFile(inner, this);
+    }
+    return inner;
+  }
+}
+
+/// Delegates every operation except [writeAsStringSync], which throws once
+/// the configured write number reaches the shared file.
+final class _WriteFaultFile implements fslib.File {
+  _WriteFaultFile(this._delegate, this._fault);
+
+  final fslib.File _delegate;
+  final _WriteFaultFileSystem _fault;
+
+  @override
+  String get path => _delegate.path;
+
+  @override
+  void writeAsStringSync(
+    String contents, {
+    FileMode mode = FileMode.write,
+    Encoding encoding = utf8,
+    bool flush = false,
+  }) {
+    if (++_fault.writes == _fault.failingWrite) {
+      throw const FileSystemException('injected write failure');
+    }
+    _delegate.writeAsStringSync(
+      contents,
+      mode: mode,
+      encoding: encoding,
+      flush: flush,
+    );
+  }
+
+  @override
+  fslib.RandomAccessFile openSync({FileMode mode = FileMode.read}) =>
+      _delegate.openSync(mode: mode);
+
+  @override
+  String readAsStringSync({Encoding encoding = utf8}) =>
+      _delegate.readAsStringSync(encoding: encoding);
+
+  @override
+  bool existsSync() => _delegate.existsSync();
+
+  @override
+  void deleteSync({bool recursive = false}) =>
+      _delegate.deleteSync(recursive: recursive);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
