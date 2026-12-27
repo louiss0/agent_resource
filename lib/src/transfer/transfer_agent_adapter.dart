@@ -4,7 +4,6 @@ import 'package:file/file.dart' as fslib;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 import 'package:toml/toml.dart';
-import 'package:yaml/yaml.dart';
 
 import '../agent_inspection.dart';
 import '../agent_inventory.dart';
@@ -18,6 +17,7 @@ import 'transfer_agent_conversion.dart';
 import 'transfer_discovery.dart';
 import 'transfer_file_mutation.dart';
 import 'transfer_managed_mover.dart';
+import 'transfer_managed_payload.dart';
 import 'transfer_fingerprint.dart';
 import 'transfer_interaction.dart';
 import 'transfer_occurrence.dart';
@@ -215,37 +215,12 @@ final class TransferAgentAdapter {
         mutations.add(result.mutation!);
         consumptions[item.name] = result.consumption;
       } else {
-        final decisions = <String>[...request.agent.decisions];
-        TransferConversionOutcome conversion;
-        for (var attempt = 0; ; attempt++) {
-          conversion = TransferAgentConversionEngine.agentToInstruction(
-            inspection: item.inspection,
-            targetKind: request.targetKind,
-            targetHarness: request.to,
-            name: item.name,
-            inputs: request.agent,
-            decisions: decisions,
-          );
-          if (!conversion.blocked ||
-              request.nonInteractive ||
-              !interaction.available ||
-              attempt >= 12) {
-            break;
-          }
-          final missing = conversion.blocks
-              .where(
-                (block) =>
-                    block['code'] == 'CONVERSION_DECISION_REQUIRED' &&
-                    block['field'] is String,
-              )
-              .toList();
-          if (missing.isEmpty) break;
-          for (final block in missing) {
-            decisions.add(
-              await _askDecision(block['field']! as String, command, request),
-            );
-          }
-        }
+        final conversion = await _agentToInstructionWithInteraction(
+          inspection: item.inspection,
+          itemName: item.name,
+          request: request,
+          command: command,
+        );
         if (conversion.blocked) {
           diagnostics.addAll(conversion.blocks);
           items.add(<String, Object?>{
@@ -331,7 +306,7 @@ final class TransferAgentAdapter {
       boundRoles: boundRoles,
     );
     return _reportForRequest(
-        request,
+      request,
       command: command,
       outcome: 'transferred',
       data: _data(
@@ -350,39 +325,6 @@ final class TransferAgentAdapter {
     List<_SelectedAgent> selected,
     LifecycleContext sourceContext,
   ) async {
-    if (request.hasAgentInputs) {
-      return _blocked(command, request, <Map<String, Object?>>[
-        <String, Object?>{
-          'code': 'UNUSED_CONVERSION_INPUT',
-          'severity': 'error',
-          'message':
-              'Managed Agent installations move as whole same-kind units and '
-              'cannot consume Agent conversion inputs.',
-        },
-      ]);
-    }
-    if (request.targetKind != TransferResourceKind.agent) {
-      return _blocked(command, request, <Map<String, Object?>>[
-        <String, Object?>{
-          'code': 'MANAGED_CONVERSION_UNSUPPORTED',
-          'severity': 'error',
-          'message':
-              'Managed Agent installations transfer as whole same-kind '
-              'units; convert the installation before changing its kind.',
-        },
-      ]);
-    }
-    if (request.from != request.to) {
-      return _blocked(command, request, <Map<String, Object?>>[
-        <String, Object?>{
-          'code': 'MANAGED_CONVERSION_UNSUPPORTED',
-          'severity': 'error',
-          'message':
-              'Managed Agent installations transfer only to the same harness '
-              'without conversion.',
-        },
-      ]);
-    }
     final targetContext = LifecycleContext.resolve(
       options.copyWith(
         scope: request.toScope.lifecycleScope,
@@ -393,19 +335,26 @@ final class TransferAgentAdapter {
     final targetHarness = AgentHarness.values.singleWhere(
       (value) => value.name == request.to.wireName,
     );
-    final spec = HarnessCatalog.instance.agentSpecById(request.to);
+    final agentSpec = HarnessCatalog.instance.agentSpecById(request.to);
     final targetRoot = lifecycle.installRoot(targetContext, targetHarness);
     final blocks = <Map<String, Object?>>[];
-    final plans = <({String name, ManagedTransferSpec spec})>[];
+    final items = <Map<String, Object?>>[];
+    final plans = <_ManagedAgentPlan>[];
+    final consumptions = <String, TransferInputConsumption>{};
     for (final item in selected) {
       final occurrence = item.occurrence;
       final installationId = occurrence['installationId'] as String?;
       if (installationId == null) {
-        blocks.add(<String, Object?>{
+        final block = <String, Object?>{
           'code': 'OWNERSHIP_UNVERIFIED',
           'severity': 'error',
           'name': item.name,
           'message': 'The managed Agent identity is unverified.',
+        };
+        blocks.add(block);
+        items.add(<String, Object?>{
+          'name': item.name,
+          'blocks': <Object?>[block],
         });
         continue;
       }
@@ -413,80 +362,440 @@ final class TransferAgentAdapter {
       try {
         record = state.recordById(sourceContext, installationId);
       } on Exception {
-        blocks.add(<String, Object?>{
+        final block = <String, Object?>{
           'code': 'OWNERSHIP_UNVERIFIED',
           'severity': 'error',
           'name': item.name,
           'message': 'The managed Agent record could not be read.',
+        };
+        blocks.add(block);
+        items.add(<String, Object?>{
+          'name': item.name,
+          'blocks': <Object?>[block],
         });
         continue;
       }
       if (record.kind != ArtifactKind.agentFile ||
           record.nativeDestination == 'codex-bound') {
-        blocks.add(<String, Object?>{
+        final block = <String, Object?>{
           'code': 'MANAGED_AGENT_FORM_UNSUPPORTED',
           'severity': 'error',
           'name': item.name,
           'message':
               'Managed config-bound Agent roles are not transferable as a '
               'whole installation in this surface.',
+        };
+        blocks.add(block);
+        items.add(<String, Object?>{
+          'name': item.name,
+          'blocks': <Object?>[block],
         });
         continue;
       }
-      final targetLocation = fs.path.join(
-        targetRoot,
-        spec.installationFileName(
-          '${record.name}${spec.definitionExtension}',
-          record.name,
-          fs.path,
-        ),
-      );
-      final targetNativeDestination =
-          record.nativeDestination == 'shared' &&
-              request.to == HarnessId.pi &&
-              request.toScope == TransferScope.project
-          ? 'shared'
-          : 'native';
-      final managedSpec = ManagedTransferSpec(
-        sourceRecord: record,
-        kindLabel: 'agent',
-        targetScope: request.toScope.lifecycleScope!,
-        targetLocation: targetLocation,
-        targetNativeRoot: fs.path.normalize(targetRoot),
-        targetNativeDestination: targetNativeDestination,
-        targetNativeForm: '${targetHarness.wireName}-agent-file',
-        targetNativeProfile: targetHarness.wireName,
-        targetValidatedProfiles: <String>[targetHarness.wireName],
-        targetKnownConsumers: <String>[targetHarness.wireName],
-        sourceStateRoot: sourceContext.stateRoot(),
-        targetStateRoot: targetContext.stateRoot(),
-      );
+      final isSameKindRelocation =
+          request.targetKind == TransferResourceKind.agent &&
+          request.from == request.to;
+      if (isSameKindRelocation) {
+        if (request.hasAgentInputs) {
+          final block = <String, Object?>{
+            'code': 'UNUSED_CONVERSION_INPUT',
+            'severity': 'error',
+            'name': item.name,
+            'message':
+                'Managed Agent installations move as whole same-kind units '
+                'and cannot consume Agent conversion inputs.',
+          };
+          blocks.add(block);
+          items.add(<String, Object?>{
+            'name': item.name,
+            'blocks': <Object?>[block],
+          });
+          consumptions[item.name] = TransferInputConsumption.empty;
+          continue;
+        }
+        final targetLocation = fs.path.join(
+          targetRoot,
+          agentSpec.installationFileName(
+            '${record.name}${agentSpec.definitionExtension}',
+            record.name,
+            fs.path,
+          ),
+        );
+        final targetNativeDestination =
+            record.nativeDestination == 'shared' &&
+                request.to == HarnessId.pi &&
+                request.toScope == TransferScope.project
+            ? 'shared'
+            : 'native';
+        final managedSpec = ManagedTransferSpec(
+          sourceRecord: record,
+          kindLabel: 'agent',
+          targetScope: request.toScope.lifecycleScope!,
+          targetLocation: targetLocation,
+          targetNativeRoot: fs.path.normalize(targetRoot),
+          targetNativeDestination: targetNativeDestination,
+          targetNativeForm: '${targetHarness.wireName}-agent-file',
+          targetNativeProfile: targetHarness.wireName,
+          targetValidatedProfiles: <String>[targetHarness.wireName],
+          targetKnownConsumers: <String>[targetHarness.wireName],
+          sourceStateRoot: sourceContext.stateRoot(),
+          targetStateRoot: targetContext.stateRoot(),
+        );
+        try {
+          _mover.validate(managedSpec);
+          final reportItem = <String, Object?>{
+            'name': item.name,
+            'installationId': record.installationId,
+            'sourceLocation': record.location,
+            'targetLocation': targetLocation,
+            'backupIds': record.backupIds,
+            'runtimeEquivalence': 'notVerified',
+          };
+          items.add(reportItem);
+          plans.add(
+            _ManagedAgentPlan(
+              name: item.name,
+              spec: managedSpec,
+              item: reportItem,
+            ),
+          );
+          consumptions[item.name] = TransferInputConsumption.empty;
+        } on MambaException catch (error) {
+          final block = <String, Object?>{
+            'code': 'MANAGED_TRANSFER_REFUSED',
+            'severity': 'error',
+            'name': item.name,
+            'message': error.message,
+          };
+          blocks.add(block);
+          items.add(<String, Object?>{
+            'name': item.name,
+            'blocks': <Object?>[block],
+          });
+          consumptions[item.name] = TransferInputConsumption.empty;
+        }
+        continue;
+      }
+
+      final AgentInspectionReport inspection;
       try {
-        _mover.validate(managedSpec);
-        plans.add((name: item.name, spec: managedSpec));
+        inspection = _inspectOccurrence(
+          occurrence,
+          request.from,
+          sourceContext,
+        );
       } on MambaException catch (error) {
-        blocks.add(<String, Object?>{
+        final block = <String, Object?>{
+          'code': 'SOURCE_UNREADABLE',
+          'severity': 'error',
+          'name': item.name,
+          'message': error.message,
+        };
+        blocks.add(block);
+        items.add(<String, Object?>{
+          'name': item.name,
+          'blocks': <Object?>[block],
+        });
+        continue;
+      }
+      if (inspection.hasErrors || !inspection.ready) {
+        final block = <String, Object?>{
+          'code': 'SOURCE_VALIDATION_FAILED',
+          'severity': 'error',
+          'name': item.name,
+          'message':
+              'The source must pass native inspection before conversion.',
+          'diagnostics': <Map<String, Object?>>[
+            for (final diagnostic in inspection.diagnostics)
+              diagnostic.toJson(),
+          ],
+        };
+        blocks.add(block);
+        items.add(<String, Object?>{
+          'name': item.name,
+          'blocks': <Object?>[block],
+        });
+        continue;
+      }
+
+      if (request.targetKind == TransferResourceKind.agent) {
+        if (request.agent.effort != null && agentSpec.effortKey == null) {
+          final block = <String, Object?>{
+            'code': 'UNREPRESENTABLE_FIELD',
+            'severity': 'error',
+            'name': item.name,
+            'field': 'effort',
+            'message':
+                'The ${request.to.wireName} Agent target has no effort field '
+                'for --effort.',
+          };
+          blocks.add(block);
+          items.add(<String, Object?>{
+            'name': item.name,
+            'blocks': <Object?>[block],
+          });
+          consumptions[item.name] = TransferInputConsumption.empty;
+          continue;
+        }
+        final targetPath = fs.path.join(
+          targetRoot,
+          agentSpec.installationFileName(
+            '${record.name}${agentSpec.definitionExtension}',
+            record.name,
+            fs.path,
+          ),
+        );
+        final planned = await _planAgentConversionWithInteraction(
+          source: <String, Object?>{
+            'kind': 'native-file',
+            'path': record.location,
+            'harness': request.from.wireName,
+          },
+          targetPath: targetPath,
+          targetContext: targetContext,
+          request: request,
+          inspection: inspection,
+          command: command,
+        );
+        final data = planned.planned.result.data;
+        final fields = (data['fields'] as List<Object?>? ?? const <Object?>[])
+            .cast<Map<String, Object?>>();
+        if (data['ready'] != true) {
+          final conversionBlocks = <Map<String, Object?>>[];
+          for (final diagnostic in planned.planned.result.diagnostics) {
+            if (diagnostic['severity'] != 'error') continue;
+            conversionBlocks.add(<String, Object?>{
+              'code': diagnostic['code'] ?? 'CONVERSION_BLOCKED',
+              'severity': 'error',
+              'name': item.name,
+              'message': diagnostic['message'] ?? 'Conversion is not ready.',
+              if (diagnostic['field'] != null) 'field': diagnostic['field'],
+            });
+          }
+          if (conversionBlocks.isEmpty) {
+            conversionBlocks.add(<String, Object?>{
+              'code': 'CONVERSION_BLOCKED',
+              'severity': 'error',
+              'name': item.name,
+              'message': 'Agent conversion is not ready.',
+            });
+          }
+          blocks.addAll(conversionBlocks);
+          items.add(<String, Object?>{
+            'name': item.name,
+            'fields': fields,
+            'planId': data['planId'],
+            'blocks': conversionBlocks,
+          });
+          consumptions[item.name] = transferAgentConversionConsumption(
+            inspection: inspection,
+            inputs: request.agent,
+            decisions: planned.decisions,
+            fields: fields,
+          );
+          continue;
+        }
+        final consumption = transferAgentConversionConsumption(
+          inspection: inspection,
+          inputs: request.agent,
+          decisions: planned.decisions,
+          fields: fields,
+        );
+        final conversionInfo = <String, Object?>{
+          'resourceKind': request.sourceKind.name,
+          'targetResourceKind': request.targetKind.name,
+          'entries': fields,
+          'planId': data['planId'],
+          'sourceProfile': data['sourceProfile'],
+          'targetProfile': data['targetProfile'],
+          'runtimeEquivalence': 'notVerified',
+        };
+        final targetNativeDestination =
+            record.nativeDestination == 'shared' &&
+                request.to == HarnessId.pi &&
+                request.toScope == TransferScope.project
+            ? 'shared'
+            : 'native';
+        final managedSpec = ManagedTransferSpec(
+          sourceRecord: record,
+          kindLabel: 'agent',
+          targetScope: request.toScope.lifecycleScope!,
+          targetLocation: targetPath,
+          targetNativeRoot: fs.path.normalize(targetRoot),
+          targetNativeDestination: targetNativeDestination,
+          targetNativeForm: '${targetHarness.wireName}-agent-file',
+          targetNativeProfile: targetHarness.wireName,
+          targetValidatedProfiles: <String>[targetHarness.wireName],
+          targetKnownConsumers: <String>[targetHarness.wireName],
+          sourceStateRoot: sourceContext.stateRoot(),
+          targetStateRoot: targetContext.stateRoot(),
+          targetKind: ArtifactKind.agentFile,
+          targetPayload: <String, String>{
+            '': planned.planned.authoring.content,
+          },
+          conversion: conversionInfo,
+        );
+        try {
+          _mover.validate(managedSpec);
+          final reportItem = <String, Object?>{
+            'name': item.name,
+            'installationId': record.installationId,
+            'sourceLocation': record.location,
+            'targetLocation': targetPath,
+            'outputPath': targetPath,
+            'targetArtifactKind': ArtifactKind.agentFile.wireName,
+            'backupIds': record.backupIds,
+            'fields': fields,
+            'planId': data['planId'],
+            'sourceProfile': data['sourceProfile'],
+            'targetProfile': data['targetProfile'],
+            'conversion': conversionInfo,
+            'runtimeEquivalence': 'notVerified',
+          };
+          items.add(reportItem);
+          plans.add(
+            _ManagedAgentPlan(
+              name: item.name,
+              spec: managedSpec,
+              item: reportItem,
+              conversion: conversionInfo,
+            ),
+          );
+          consumptions[item.name] = consumption;
+        } on MambaException catch (error) {
+          final block = <String, Object?>{
+            'code': 'MANAGED_TRANSFER_REFUSED',
+            'severity': 'error',
+            'name': item.name,
+            'message': error.message,
+          };
+          blocks.add(block);
+          items.add(<String, Object?>{
+            'name': item.name,
+            'fields': fields,
+            'planId': data['planId'],
+            'blocks': <Object?>[block],
+          });
+          consumptions[item.name] = consumption;
+        }
+        continue;
+      }
+
+      final conversion = await _agentToInstructionWithInteraction(
+        inspection: inspection,
+        itemName: item.name,
+        request: request,
+        command: command,
+      );
+      if (conversion.blocked) {
+        blocks.addAll(<Map<String, Object?>>[
+          for (final block in conversion.blocks)
+            <String, Object?>{...block, 'name': item.name},
+        ]);
+        items.add(<String, Object?>{
+          'name': item.name,
+          'fields': conversion.entries,
+          'blocks': conversion.blocks,
+        });
+        consumptions[item.name] = conversion.consumption;
+        continue;
+      }
+      try {
+        final target = resolveManagedInstructionTarget(
+          fs: fs,
+          context: targetContext,
+          harness: request.to,
+          scope: request.toScope.lifecycleScope!,
+          targetKind: request.targetKind,
+          name: item.name,
+        );
+        final Map<String, String> payload;
+        if (target.isFile) {
+          payload = <String, String>{
+            '': singleManagedFileTargetContent(conversion.files),
+          };
+        } else {
+          payload = Map<String, String>.from(conversion.files);
+        }
+        final conversionInfo = <String, Object?>{
+          'resourceKind': request.sourceKind.name,
+          'targetResourceKind': request.targetKind.name,
+          'entries': conversion.entries,
+          'runtimeEquivalence': 'notVerified',
+        };
+        final managedSpec = ManagedTransferSpec(
+          sourceRecord: record,
+          kindLabel: request.sourceKind.name,
+          targetScope: request.toScope.lifecycleScope!,
+          targetLocation: target.location,
+          targetNativeRoot: target.nativeRoot,
+          targetNativeDestination: target.nativeDestination,
+          targetNativeForm: target.nativeForm,
+          targetNativeProfile: target.nativeProfile,
+          targetValidatedProfiles: target.validatedProfiles,
+          targetKnownConsumers: target.knownConsumers,
+          sourceStateRoot: sourceContext.stateRoot(),
+          targetStateRoot: targetContext.stateRoot(),
+          targetKind: target.kind,
+          targetPayload: payload,
+          conversion: conversionInfo,
+        );
+        _mover.validate(managedSpec);
+        final reportItem = <String, Object?>{
+          'name': item.name,
+          'installationId': record.installationId,
+          'sourceLocation': record.location,
+          'targetLocation': target.location,
+          'outputPath': target.location,
+          'targetArtifactKind': target.kind.wireName,
+          'backupIds': record.backupIds,
+          'fields': conversion.entries,
+          'conversion': conversionInfo,
+          'runtimeEquivalence': 'notVerified',
+        };
+        items.add(reportItem);
+        plans.add(
+          _ManagedAgentPlan(
+            name: item.name,
+            spec: managedSpec,
+            item: reportItem,
+            conversion: conversionInfo,
+          ),
+        );
+        consumptions[item.name] = conversion.consumption;
+      } on MambaException catch (error) {
+        final block = <String, Object?>{
           'code': 'MANAGED_TRANSFER_REFUSED',
           'severity': 'error',
           'name': item.name,
           'message': error.message,
+        };
+        blocks.add(block);
+        items.add(<String, Object?>{
+          'name': item.name,
+          'fields': conversion.entries,
+          'blocks': <Object?>[block],
         });
+        consumptions[item.name] = conversion.consumption;
       }
     }
     if (blocks.isNotEmpty) {
-      return _blocked(command, request, blocks);
+      return _blocked(
+        command,
+        request,
+        blocks,
+        data: <String, Object?>{'items': items},
+      );
     }
-    final items = <Map<String, Object?>>[
-      for (final plan in plans)
-        <String, Object?>{
-          'name': plan.name,
-          'installationId': plan.spec.sourceRecord.installationId,
-          'sourceLocation': plan.spec.sourceRecord.location,
-          'targetLocation': plan.spec.targetLocation,
-          'backupIds': plan.spec.sourceRecord.backupIds,
-          'runtimeEquivalence': 'notVerified',
-        },
-    ];
+    final inputBlocks = _sharedInputConsumptionBlocks(request, consumptions);
+    if (inputBlocks.isNotEmpty) {
+      return _blocked(
+        command,
+        request,
+        inputBlocks,
+        data: <String, Object?>{'items': items},
+      );
+    }
     if (request.dryRun) {
       return _reportForRequest(
         request,
@@ -496,19 +805,30 @@ final class TransferAgentAdapter {
       );
     }
     final transactions = <String>[];
-    for (var index = 0; index < plans.length; index++) {
+    for (final plan in plans) {
       final evidenceRecord = _mover.move(
-        plans[index].spec,
+        plan.spec,
         evidence: evidence,
         planId:
-            'managed-agent-${plans[index].name}-${request.from.wireName}-${request.fromScope.name}-${request.to.wireName}-${request.toScope.name}',
+            'managed-agent-${plan.name}-${request.from.wireName}-${request.fromScope.name}-${request.to.wireName}-${request.toScope.name}',
       );
       transactions.add(evidenceRecord.transactionId);
-      items[index]['transactionId'] = evidenceRecord.transactionId;
-      items[index]['phase'] = evidenceRecord.phase;
+      plan.item['transactionId'] = evidenceRecord.transactionId;
+      plan.item['phase'] = evidenceRecord.phase;
+      final movedConversion = evidenceRecord.payload['conversion'];
+      if (movedConversion is Map) {
+        plan.item['conversion'] = <String, Object?>{
+          ...plan.conversion,
+          ...Map<String, Object?>.from(movedConversion),
+        };
+      }
+      final movedTargetKind = evidenceRecord.payload['targetArtifactKind'];
+      if (movedTargetKind is String) {
+        plan.item['targetArtifactKind'] = movedTargetKind;
+      }
     }
     return _reportForRequest(
-        request,
+      request,
       command: command,
       outcome: 'transferred',
       data: _data(
@@ -534,19 +854,13 @@ final class TransferAgentAdapter {
     if (resolution.blocks.isNotEmpty) {
       return _blocked(command, request, resolution.blocks);
     }
-    final managed = resolution.selected.where((item) => item.view.managed);
-    if (managed.isNotEmpty) {
-      return _blocked(command, request, <Map<String, Object?>>[
-        <String, Object?>{
-          'code': 'MANAGED_TRANSFER_UNSUPPORTED',
-          'severity': 'error',
-          'name': managed.first.name,
-          'message':
-              'Managed Skill/Prompt to Agent transfer requires the '
-              'whole-installation coordinator and is not yet wired.',
-        },
-      ]);
-    }
+    final sourceContext = LifecycleContext.resolve(
+      options.copyWith(
+        scope: fromScope,
+        clearProjectRoot: fromScope == LifecycleScope.user,
+      ),
+      fileSystem: fs,
+    );
     final targetContext = LifecycleContext.resolve(
       options.copyWith(
         scope: request.toScope.lifecycleScope,
@@ -562,13 +876,19 @@ final class TransferAgentAdapter {
       (value) => value.name == request.to.wireName,
     );
     final agentSpec = HarnessCatalog.instance.agentSpecById(request.to);
+    final targetRoot = lifecycle.installRoot(targetContext, targetHarness);
     final items = <Map<String, Object?>>[];
     final diagnostics = <Map<String, Object?>>[];
     final mutations = <_PreparedMutation>[];
+    final managedPlans = <_ManagedAgentPlan>[];
     final consumptions = <String, TransferInputConsumption>{};
     for (final selected in resolution.selected) {
       final view = selected.view;
-      final document = _readInstructionDocument(view);
+      final document = readTransferInstructionDocument(
+        fs: fs,
+        path: view.path,
+        nativeForm: view.nativeForm,
+      );
       if (document == null) {
         final block = <String, Object?>{
           'code': 'SOURCE_MALFORMED',
@@ -586,48 +906,23 @@ final class TransferAgentAdapter {
         continue;
       }
       final outputPath = fs.path.join(
-        lifecycle.installRoot(targetContext, targetHarness),
+        targetRoot,
         agentSpec.installationFileName(
           '${selected.name}${agentSpec.definitionExtension}',
           selected.name,
           fs.path,
         ),
       );
-      final decisions = <String>[...request.agent.decisions];
-      TransferConversionOutcome conversion;
-      for (var attempt = 0; ; attempt++) {
-        conversion = await TransferAgentConversionEngine.instructionToAgent(
-          sourceFields: document.fields,
-          sourceBody: document.body,
-          sourceKind: request.sourceKind,
-          name: selected.name,
-          targetHarness: request.to,
-          inputs: request.agent,
-          decisions: decisions,
-          options: targetOptions,
-          authoring: authoring,
-          outputPath: outputPath,
-        );
-        if (!conversion.blocked ||
-            request.nonInteractive ||
-            !interaction.available ||
-            attempt >= 12) {
-          break;
-        }
-        final missing = conversion.blocks
-            .where(
-              (block) =>
-                  block['code'] == 'CONVERSION_DECISION_REQUIRED' &&
-                  block['field'] is String,
-            )
-            .toList();
-        if (missing.isEmpty) break;
-        for (final block in missing) {
-          decisions.add(
-            await _askDecision(block['field']! as String, command, request),
-          );
-        }
-      }
+      final conversion = await _instructionToAgentWithInteraction(
+        sourceFields: document.fields,
+        sourceBody: document.body,
+        sourceKind: request.sourceKind,
+        name: selected.name,
+        request: request,
+        targetOptions: targetOptions,
+        outputPath: outputPath,
+        command: command,
+      );
       if (conversion.blocked) {
         diagnostics.addAll(conversion.blocks);
         items.add(<String, Object?>{
@@ -635,6 +930,157 @@ final class TransferAgentAdapter {
           'fields': conversion.entries,
           'blocks': conversion.blocks,
         });
+        consumptions[selected.name] = conversion.consumption;
+        continue;
+      }
+      if (view.managed) {
+        final installationId = view.installationId;
+        if (installationId == null) {
+          final block = <String, Object?>{
+            'code': 'OWNERSHIP_UNVERIFIED',
+            'severity': 'error',
+            'name': selected.name,
+            'message':
+                'The selected occurrence has management evidence without a '
+                'verifiable installation identity; transfer refuses rather '
+                'than guessing managed or unmanaged ownership.',
+          };
+          diagnostics.add(block);
+          items.add(<String, Object?>{
+            'name': selected.name,
+            'fields': conversion.entries,
+            'blocks': <Object?>[block],
+          });
+          consumptions[selected.name] = conversion.consumption;
+          continue;
+        }
+        final InstallationRecord record;
+        try {
+          record = state.recordById(sourceContext, installationId);
+        } on Exception {
+          final block = <String, Object?>{
+            'code': 'OWNERSHIP_UNVERIFIED',
+            'severity': 'error',
+            'name': selected.name,
+            'message':
+                'The managed installation record could not be read; ownership '
+                'is unverified and transfer refuses.',
+          };
+          diagnostics.add(block);
+          items.add(<String, Object?>{
+            'name': selected.name,
+            'fields': conversion.entries,
+            'blocks': <Object?>[block],
+          });
+          consumptions[selected.name] = conversion.consumption;
+          continue;
+        }
+        if (record.kind == ArtifactKind.skillLink || view.isLink) {
+          final block = <String, Object?>{
+            'code': 'LINK_CONVERSION_UNSUPPORTED',
+            'severity': 'error',
+            'name': selected.name,
+            'message':
+                'Linked managed installations may only relocate without '
+                'changing kind or native form.',
+          };
+          diagnostics.add(block);
+          items.add(<String, Object?>{
+            'name': selected.name,
+            'fields': conversion.entries,
+            'blocks': <Object?>[block],
+          });
+          consumptions[selected.name] = conversion.consumption;
+          continue;
+        }
+        if (fs.typeSync(view.path, followLinks: false) ==
+            FileSystemEntityType.directory) {
+          final extras = await allTransferInstructionEntries(
+            fs: fs,
+            path: view.path,
+          );
+          if (extras.isNotEmpty) {
+            final block = <String, Object?>{
+              'code': 'UNREPRESENTABLE_RESOURCE',
+              'severity': 'error',
+              'name': selected.name,
+              'entries': extras,
+              'message':
+                  'The managed source bundles resources an Agent file cannot '
+                  'represent: ${extras.join(', ')}.',
+            };
+            diagnostics.add(block);
+            items.add(<String, Object?>{
+              'name': selected.name,
+              'fields': conversion.entries,
+              'blocks': <Object?>[block],
+            });
+            consumptions[selected.name] = conversion.consumption;
+            continue;
+          }
+        }
+        final conversionInfo = <String, Object?>{
+          'resourceKind': request.sourceKind.name,
+          'targetResourceKind': request.targetKind.name,
+          'entries': conversion.entries,
+          'planId': conversion.planId,
+          'runtimeEquivalence': 'notVerified',
+        };
+        final managedSpec = ManagedTransferSpec(
+          sourceRecord: record,
+          kindLabel: request.sourceKind.name,
+          targetScope: request.toScope.lifecycleScope!,
+          targetLocation: outputPath,
+          targetNativeRoot: fs.path.normalize(targetRoot),
+          targetNativeDestination: 'native',
+          targetNativeForm: '${targetHarness.wireName}-agent-file',
+          targetNativeProfile: targetHarness.wireName,
+          targetValidatedProfiles: <String>[targetHarness.wireName],
+          targetKnownConsumers: <String>[targetHarness.wireName],
+          sourceStateRoot: sourceContext.stateRoot(),
+          targetStateRoot: targetContext.stateRoot(),
+          targetKind: ArtifactKind.agentFile,
+          targetPayload: <String, String>{'': conversion.files['']!},
+          conversion: conversionInfo,
+        );
+        try {
+          _mover.validate(managedSpec);
+          final reportItem = <String, Object?>{
+            'name': selected.name,
+            'sourcePath': view.path,
+            'outputPath': outputPath,
+            'installationId': record.installationId,
+            'targetArtifactKind': ArtifactKind.agentFile.wireName,
+            'fields': conversion.entries,
+            'planId': conversion.planId,
+            'conversion': conversionInfo,
+            'runtimeEquivalence': 'notVerified',
+          };
+          items.add(reportItem);
+          managedPlans.add(
+            _ManagedAgentPlan(
+              name: selected.name,
+              spec: managedSpec,
+              item: reportItem,
+              conversion: conversionInfo,
+            ),
+          );
+          consumptions[selected.name] = conversion.consumption;
+        } on MambaException catch (error) {
+          final block = <String, Object?>{
+            'code': 'MANAGED_TRANSFER_REFUSED',
+            'severity': 'error',
+            'name': selected.name,
+            'message': error.message,
+          };
+          diagnostics.add(block);
+          items.add(<String, Object?>{
+            'name': selected.name,
+            'fields': conversion.entries,
+            'blocks': <Object?>[block],
+          });
+          consumptions[selected.name] = conversion.consumption;
+        }
         continue;
       }
       final collision = _targetCollision(outputPath);
@@ -700,19 +1146,241 @@ final class TransferAgentAdapter {
         data: _data(request, items, transactionId: null),
       );
     }
-    final published = await _publishAll(request, mutations);
+    final published = mutations.isEmpty
+        ? const <TransferFileMutationResult>[]
+        : await _publishAll(request, mutations);
+    final transactions = <String>[
+      for (final result in published) result.transactionId,
+    ];
+    for (final plan in managedPlans) {
+      final evidenceRecord = _mover.move(
+        plan.spec,
+        evidence: evidence,
+        planId:
+            'managed-${request.sourceKind.name}-${plan.name}-${request.from.wireName}-${request.fromScope.name}-${request.to.wireName}-${request.toScope.name}',
+      );
+      transactions.add(evidenceRecord.transactionId);
+      plan.item['transactionId'] = evidenceRecord.transactionId;
+      plan.item['phase'] = evidenceRecord.phase;
+      final movedConversion = evidenceRecord.payload['conversion'];
+      if (movedConversion is Map) {
+        plan.item['conversion'] = <String, Object?>{
+          ...plan.conversion,
+          ...Map<String, Object?>.from(movedConversion),
+        };
+      }
+      final movedTargetKind = evidenceRecord.payload['targetArtifactKind'];
+      if (movedTargetKind is String) {
+        plan.item['targetArtifactKind'] = movedTargetKind;
+      }
+    }
     return _reportForRequest(
-        request,
+      request,
       command: command,
       outcome: 'transferred',
       data: _data(
         request,
         items,
-        transactionId: published.length == 1
-            ? published.single.transactionId
-            : published.map((item) => item.transactionId).toList(),
+        transactionId: transactions.length == 1
+            ? transactions.single
+            : transactions,
       ),
     );
+  }
+
+  Future<TransferConversionOutcome> _agentToInstructionWithInteraction({
+    required AgentInspectionReport inspection,
+    required String itemName,
+    required TransferRequest request,
+    required String command,
+  }) async {
+    final decisions = <String>[...request.agent.decisions];
+    TransferConversionOutcome conversion;
+    for (var attempt = 0; ; attempt++) {
+      conversion = TransferAgentConversionEngine.agentToInstruction(
+        inspection: inspection,
+        targetKind: request.targetKind,
+        targetHarness: request.to,
+        name: itemName,
+        inputs: request.agent,
+        decisions: decisions,
+      );
+      if (!conversion.blocked ||
+          request.nonInteractive ||
+          !interaction.available ||
+          attempt >= 12) {
+        break;
+      }
+      final missing = conversion.blocks
+          .where(
+            (block) =>
+                block['code'] == 'CONVERSION_DECISION_REQUIRED' &&
+                block['field'] is String,
+          )
+          .toList();
+      if (missing.isEmpty) break;
+      for (final block in missing) {
+        decisions.add(
+          await _askDecision(block['field']! as String, command, request),
+        );
+      }
+    }
+    return conversion;
+  }
+
+  Future<TransferConversionOutcome> _instructionToAgentWithInteraction({
+    required Map<String, Object?> sourceFields,
+    required String sourceBody,
+    required TransferResourceKind sourceKind,
+    required String name,
+    required TransferRequest request,
+    required LifecycleOptions targetOptions,
+    required String outputPath,
+    required String command,
+  }) async {
+    final decisions = <String>[...request.agent.decisions];
+    TransferConversionOutcome conversion;
+    for (var attempt = 0; ; attempt++) {
+      conversion = await TransferAgentConversionEngine.instructionToAgent(
+        sourceFields: sourceFields,
+        sourceBody: sourceBody,
+        sourceKind: sourceKind,
+        name: name,
+        targetHarness: request.to,
+        inputs: request.agent,
+        decisions: decisions,
+        options: targetOptions,
+        authoring: authoring,
+        outputPath: outputPath,
+      );
+      if (!conversion.blocked ||
+          request.nonInteractive ||
+          !interaction.available ||
+          attempt >= 12) {
+        break;
+      }
+      final missing = conversion.blocks
+          .where(
+            (block) =>
+                block['code'] == 'CONVERSION_DECISION_REQUIRED' &&
+                block['field'] is String,
+          )
+          .toList();
+      if (missing.isEmpty) break;
+      for (final block in missing) {
+        decisions.add(
+          await _askDecision(block['field']! as String, command, request),
+        );
+      }
+    }
+    return conversion;
+  }
+
+  Future<({ConversionPlan planned, Set<String> decisions})>
+  _planAgentConversionWithInteraction({
+    required Map<String, Object?> source,
+    required String targetPath,
+    required LifecycleContext targetContext,
+    required TransferRequest request,
+    required AgentInspectionReport inspection,
+    required String command,
+  }) async {
+    final definition = <String, Object?>{};
+    if (request.agent.model != null) definition['model'] = request.agent.model;
+    if (request.agent.tools.isNotEmpty) {
+      definition['tools'] = request.agent.tools;
+    }
+    if (request.agent.effort != null) {
+      final key = HarnessCatalog.instance.agentSpecById(request.to).effortKey;
+      if (key != null) definition[key] = request.agent.effort;
+    }
+    definition.addAll(request.agent.sets);
+    final decisions = <String>{...request.agent.decisions};
+    decisions.addAll(
+      expandTransferWildcardDecisions(
+        request.agent.decisions,
+        inspection.nativeFields.keys,
+      ),
+    );
+    if (request.agent.model != null) decisions.add('map:model');
+    if (request.agent.tools.isNotEmpty) decisions.add('map:tools');
+    if (request.agent.effort != null) decisions.add('map:effort');
+    final targetOptions = options.copyWith(
+      scope: request.toScope.lifecycleScope,
+      clearProjectRoot: request.toScope == TransferScope.user,
+    );
+    var currentDecisions = <String>{...decisions};
+    ConversionPlan planned;
+    for (var attempt = 0; ; attempt++) {
+      final conversionRequest = ConversionRequest(
+        source: source,
+        target: <String, Object?>{
+          'harness': request.to.wireName,
+          'output': targetPath,
+        },
+        context: targetContext.cwd,
+        definition: definition,
+        decisions: currentDecisions,
+        references: request.agent.references,
+      );
+      planned = await conversion.plan(
+        conversionRequest,
+        targetOptions,
+        showInstructions: false,
+      );
+      if (planned.result.data['ready'] == true ||
+          request.nonInteractive ||
+          !interaction.available ||
+          attempt >= 12) {
+        break;
+      }
+      final missing = planned.result.diagnostics
+          .where(
+            (diagnostic) =>
+                diagnostic['code'] == 'CONVERSION_DECISION_REQUIRED' &&
+                diagnostic['field'] is String,
+          )
+          .map((diagnostic) => diagnostic['field']! as String)
+          .toSet()
+          .toList();
+      if (missing.isEmpty) break;
+      final effortKey = HarnessCatalog.instance
+          .agentSpecById(request.to)
+          .effortKey;
+      for (final field in missing) {
+        final raw = await requireTransferDecision(
+          field: field,
+          prompt: 'Target value for $field (or omit:$field):',
+          interaction: interaction,
+          nonInteractive: request.nonInteractive,
+          command: command,
+        );
+        final answer = raw.trim();
+        if (RegExp(r'^(omit|map|inherit|widen|field|reference):')
+            .hasMatch(answer)) {
+          currentDecisions.add(answer);
+          continue;
+        }
+        if (field == 'model') {
+          definition['model'] = answer;
+          currentDecisions.add('map:model');
+        } else if (field == 'effort' ||
+            (effortKey != null && field == effortKey)) {
+          definition[effortKey ?? 'effort'] = answer;
+          currentDecisions.add('map:effort');
+        } else if (field == 'tools') {
+          definition['tools'] = answer
+              .split(',')
+              .map((item) => item.trim())
+              .where((item) => item.isNotEmpty)
+              .toList();
+          currentDecisions.add('map:tools');
+        } else {
+          currentDecisions.add('map:$field');
+        }
+      }
+    }
+    return (planned: planned, decisions: currentDecisions);
   }
 
   Future<
@@ -1056,101 +1724,16 @@ final class TransferAgentAdapter {
         consumption: TransferInputConsumption.empty,
       );
     }
-    final definition = <String, Object?>{};
-    if (request.agent.model != null) definition['model'] = request.agent.model;
-    if (request.agent.tools.isNotEmpty) {
-      definition['tools'] = request.agent.tools;
-    }
-    if (request.agent.effort != null) {
-      final key = HarnessCatalog.instance.agentSpecById(request.to).effortKey;
-      if (key != null) definition[key] = request.agent.effort;
-    }
-    definition.addAll(request.agent.sets);
-    final decisions = <String>{...request.agent.decisions};
-    decisions.addAll(
-      expandTransferWildcardDecisions(
-        request.agent.decisions,
-        item.inspection.nativeFields.keys,
-      ),
+    final plannedResult = await _planAgentConversionWithInteraction(
+      source: source,
+      targetPath: targetPath,
+      targetContext: targetContext,
+      request: request,
+      inspection: item.inspection,
+      command: 'transfer ${request.sourceKind.name}',
     );
-    if (request.agent.model != null) decisions.add('map:model');
-    if (request.agent.tools.isNotEmpty) decisions.add('map:tools');
-    if (request.agent.effort != null) decisions.add('map:effort');
-    final targetOptions = options.copyWith(
-      scope: request.toScope.lifecycleScope,
-      clearProjectRoot: request.toScope == TransferScope.user,
-    );
-    var currentDecisions = <String>{...decisions};
-    ConversionPlan planned;
-    for (var attempt = 0; ; attempt++) {
-      final conversionRequest = ConversionRequest(
-        source: source,
-        target: <String, Object?>{
-          'harness': request.to.wireName,
-          'output': targetPath,
-        },
-        context: targetContext.cwd,
-        definition: definition,
-        decisions: currentDecisions,
-        references: request.agent.references,
-      );
-      planned = await conversion.plan(
-        conversionRequest,
-        targetOptions,
-        showInstructions: false,
-      );
-      if (planned.result.data['ready'] == true ||
-          request.nonInteractive ||
-          !interaction.available ||
-          attempt >= 12) {
-        break;
-      }
-      final missing = planned.result.diagnostics
-          .where(
-            (diagnostic) =>
-                diagnostic['code'] == 'CONVERSION_DECISION_REQUIRED' &&
-                diagnostic['field'] is String,
-          )
-          .map((diagnostic) => diagnostic['field']! as String)
-          .toSet()
-          .toList();
-      if (missing.isEmpty) break;
-      final effortKey = HarnessCatalog.instance
-          .agentSpecById(request.to)
-          .effortKey;
-      for (final field in missing) {
-        final raw = await requireTransferDecision(
-          field: field,
-          prompt: 'Target value for $field (or omit:$field):',
-          interaction: interaction,
-          nonInteractive: request.nonInteractive,
-          command: 'transfer ${request.sourceKind.name}',
-        );
-        final answer = raw.trim();
-        if (RegExp(r'^(omit|map|inherit|widen|field|reference):')
-            .hasMatch(answer)) {
-          currentDecisions.add(answer);
-          continue;
-        }
-        if (field == 'model') {
-          definition['model'] = answer;
-          currentDecisions.add('map:model');
-        } else if (field == 'effort' ||
-            (effortKey != null && field == effortKey)) {
-          definition[effortKey ?? 'effort'] = answer;
-          currentDecisions.add('map:effort');
-        } else if (field == 'tools') {
-          definition['tools'] = answer
-              .split(',')
-              .map((item) => item.trim())
-              .where((item) => item.isNotEmpty)
-              .toList();
-          currentDecisions.add('map:tools');
-        } else {
-          currentDecisions.add('map:$field');
-        }
-      }
-    }
+    final planned = plannedResult.planned;
+    final currentDecisions = plannedResult.decisions;
     final data = planned.result.data;
     final ready = data['ready'] == true;
     final fields = (data['fields'] as List<Object?>? ?? const <Object?>[])
@@ -1299,49 +1882,6 @@ final class TransferAgentAdapter {
       operation: AgentOperation.inspect,
       fileSystem: fs,
     );
-  }
-
-  _InstructionDocument? _readInstructionDocument(TransferOccurrenceView view) {
-    final path = view.nativeForm == 'prompt-template'
-        ? view.path
-        : fs.path.join(view.path, 'SKILL.md');
-    if (fs.typeSync(path, followLinks: false) != FileSystemEntityType.file) {
-      return null;
-    }
-    final String text;
-    try {
-      if (fs.file(path).lengthSync() > 1024 * 1024) return null;
-      text = fs.file(path).readAsStringSync();
-    } on Exception {
-      return null;
-    }
-    var fields = <String, Object?>{};
-    var body = text;
-    final lines = text.split('\n');
-    final hasFrontmatter = lines.isNotEmpty && lines.first.trimRight() == '---';
-    if (!hasFrontmatter && view.nativeForm != 'prompt-template') {
-      return null;
-    }
-    if (hasFrontmatter) {
-      var end = 1;
-      while (end < lines.length && lines[end].trimRight() != '---') {
-        end++;
-      }
-      if (end == lines.length) return null;
-      final yamlText = lines.sublist(1, end).join('\n');
-      try {
-        final loaded = loadYaml(yamlText);
-        if (loaded is! YamlMap) return null;
-        fields = <String, Object?>{
-          for (final entry in loaded.entries)
-            entry.key.toString(): _freezeYaml(entry.value),
-        };
-      } on Exception {
-        return null;
-      }
-      body = lines.sublist(end + 1).join('\n');
-    }
-    return _InstructionDocument(fields, body);
   }
 
   Future<AgentInventoryReport> _agentInventory() async {
@@ -1921,7 +2461,7 @@ final class TransferAgentAdapter {
       );
     }
     return _reportForRequest(
-        request,
+      request,
       command: command,
       outcome: 'blocked',
       data: <String, Object?>{
@@ -2101,6 +2641,20 @@ final class _SelectedInstruction {
   final TransferOccurrenceView view;
 }
 
+final class _ManagedAgentPlan {
+  const _ManagedAgentPlan({
+    required this.name,
+    required this.spec,
+    required this.item,
+    this.conversion = const <String, Object?>{},
+  });
+
+  final String name;
+  final ManagedTransferSpec spec;
+  final Map<String, Object?> item;
+  final Map<String, Object?> conversion;
+}
+
 final class _PreparedMutation {
   _PreparedMutation({
     required this.itemName,
@@ -2116,24 +2670,4 @@ final class _PreparedMutation {
   final List<TransferFileTarget> targets;
   final List<TransferFileSource> sources;
   final Map<String, Object?> conversion;
-}
-
-Object? _freezeYaml(Object? value) {
-  if (value is YamlMap) {
-    return <String, Object?>{
-      for (final entry in value.entries)
-        entry.key.toString(): _freezeYaml(entry.value),
-    };
-  }
-  if (value is YamlList) {
-    return <Object?>[for (final item in value) _freezeYaml(item)];
-  }
-  return value;
-}
-
-final class _InstructionDocument {
-  const _InstructionDocument(this.fields, this.body);
-
-  final Map<String, Object?> fields;
-  final String body;
 }

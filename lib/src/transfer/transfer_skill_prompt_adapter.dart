@@ -6,9 +6,11 @@ import '../conversion/derived_prompt.dart';
 import '../harness/harness_catalog.dart';
 import '../services/lifecycle_state_service.dart';
 import '../services/skill_lifecycle_service.dart';
+import 'transfer_conversion.dart';
 import 'transfer_discovery.dart';
 import 'transfer_file_mutation.dart';
 import 'transfer_managed_mover.dart';
+import 'transfer_managed_payload.dart';
 import 'transfer_occurrence.dart';
 import 'transfer_orchestration_service.dart';
 import 'transfer_profile.dart';
@@ -136,36 +138,18 @@ final class TransferSkillPromptAdapter {
         });
         continue;
       }
-      if (request.targetKind != request.sourceKind) {
-        blocks.add(<String, Object?>{
-          'code': 'MANAGED_CONVERSION_UNSUPPORTED',
-          'severity': 'error',
-          'name': selected.name,
-          'message':
-              'Managed installations transfer as whole same-kind units; '
-              'convert the installation before transferring its kind.',
-        });
+      final planned = await _planManaged(
+        selected,
+        record,
+        request,
+        sourceContext: sourceContext,
+        targetContext: targetContext,
+      );
+      if (planned.blocks.isNotEmpty) {
+        blocks.addAll(planned.blocks);
         continue;
       }
-      try {
-        final spec = _managedSpec(
-          record,
-          request,
-          sourceContext: sourceContext,
-          targetContext: targetContext,
-        );
-        _mover.validate(spec);
-        managed.add(_ManagedPlan(name: selected.name, spec: spec));
-      } on MambaException catch (error) {
-        blocks.add(<String, Object?>{
-          'code': error.exitCode == 4
-              ? 'MANAGED_TRANSFER_REFUSED'
-              : 'OWNERSHIP_UNVERIFIED',
-          'severity': 'error',
-          'name': selected.name,
-          'message': error.message,
-        });
-      }
+      managed.add(planned.plan!);
     }
 
     TransferPlan? plan;
@@ -201,15 +185,14 @@ final class TransferSkillPromptAdapter {
         request,
         blocks,
         data: <String, Object?>{
-          if (plan != null)
-            ...<String, Object?>{
-              'planId': plan.planId,
-              'requests': [for (final item in plan.requests) item.toJson()],
-              'groups': [for (final item in plan.groups) item.toJson()],
-              'destinations': [
-                for (final item in plan.destinations) item.toJson(),
-              ],
-            },
+          if (plan != null) ...<String, Object?>{
+            'planId': plan.planId,
+            'requests': [for (final item in plan.requests) item.toJson()],
+            'groups': [for (final item in plan.groups) item.toJson()],
+            'destinations': [
+              for (final item in plan.destinations) item.toJson(),
+            ],
+          },
           'dryRun': request.dryRun,
         },
       );
@@ -220,11 +203,16 @@ final class TransferSkillPromptAdapter {
           'name': item.name,
           'installationId': item.spec.sourceRecord.installationId,
           'kind': item.spec.sourceRecord.kind.wireName,
+          if (item.spec.targetKind != null)
+            'targetArtifactKind': item.spec.targetKind!.wireName,
           'sourceLocation': item.spec.sourceRecord.location,
           'targetLocation': item.spec.targetLocation,
           'backupIds': item.spec.sourceRecord.backupIds,
           'exposures': item.spec.sourceRecord.exposures.length,
           'derivedPrompts': item.spec.sourceRecord.derivedPrompts.length,
+          if (item.conversionEntries.isNotEmpty)
+            'fields': item.conversionEntries,
+          if (item.conversion.isNotEmpty) 'conversion': item.conversion,
           'runtimeEquivalence': 'notVerified',
         },
     ];
@@ -251,6 +239,17 @@ final class TransferSkillPromptAdapter {
       managedTransactions.add(evidence.transactionId);
       managedData[index]['transactionId'] = evidence.transactionId;
       managedData[index]['phase'] = evidence.phase;
+      final movedConversion = evidence.payload['conversion'];
+      if (movedConversion is Map) {
+        managedData[index]['conversion'] = <String, Object?>{
+          ...item.conversion,
+          ...Map<String, Object?>.from(movedConversion),
+        };
+      }
+      final movedTargetKind = evidence.payload['targetArtifactKind'];
+      if (movedTargetKind is String) {
+        managedData[index]['targetArtifactKind'] = movedTargetKind;
+      }
     }
     return SkillPromptTransferReport(
       command: command,
@@ -263,6 +262,185 @@ final class TransferSkillPromptAdapter {
         managedTransactions: managedTransactions,
       ),
     );
+  }
+
+  Future<({List<Map<String, Object?>> blocks, _ManagedPlan? plan})>
+  _planManaged(
+    _SelectedOccurrence selected,
+    InstallationRecord record,
+    TransferRequest request, {
+    required LifecycleContext sourceContext,
+    required LifecycleContext targetContext,
+  }) async {
+    final view = selected.view;
+    final sourceKind = request.sourceKind;
+    final targetKind = request.targetKind;
+    final targetProfile = TransferProfileCatalog.profileFor(request.to);
+    final targetForm = targetKind == TransferResourceKind.prompt
+        ? targetProfile.promptForm
+        : null;
+    final sourceForm = view.nativeForm;
+    final verbatimSameKind =
+        sourceKind == targetKind &&
+        ((sourceKind == TransferResourceKind.skill && sourceForm == 'skill') ||
+            (sourceKind == TransferResourceKind.prompt &&
+                sourceForm == 'prompt-template' &&
+                targetForm == TransferPromptForm.template));
+    if (!verbatimSameKind &&
+        (record.kind == ArtifactKind.skillLink || view.isLink)) {
+      return (
+        blocks: <Map<String, Object?>>[
+          <String, Object?>{
+            'code': 'LINK_CONVERSION_UNSUPPORTED',
+            'severity': 'error',
+            'name': selected.name,
+            'occurrenceId': view.occurrenceId,
+            'message':
+                'Linked managed installations may only relocate without '
+                'changing kind or native form.',
+          },
+        ],
+        plan: null,
+      );
+    }
+    final document = readTransferInstructionDocument(
+      fs: fs,
+      path: view.path,
+      nativeForm: sourceForm,
+    );
+    if (document == null) {
+      return (
+        blocks: <Map<String, Object?>>[
+          <String, Object?>{
+            'code': 'SOURCE_MALFORMED',
+            'severity': 'error',
+            'name': selected.name,
+            'occurrenceId': view.occurrenceId,
+            'message':
+                'The managed source document has invalid or missing '
+                'frontmatter: ${view.path}',
+          },
+        ],
+        plan: null,
+      );
+    }
+    final semantics = await inspectTransferSourceSemantics(
+      fs: fs,
+      path: view.path,
+      nativeForm: sourceForm,
+      kind: sourceKind,
+      harness: request.from,
+      body: document.body,
+    );
+    final conversion = TransferConversionEngine.assess(
+      sourceKind: sourceKind,
+      targetKind: targetKind,
+      sourceHarness: request.from,
+      targetHarness: request.to,
+      sourceForm: sourceForm,
+      sourceFields: document.fields,
+      sourceBody: document.body,
+      name: selected.name,
+      semantics: semantics,
+    );
+    if (conversion.blocked) {
+      return (
+        blocks: <Map<String, Object?>>[
+          for (final block in conversion.blocks)
+            <String, Object?>{
+              ...block.toJson(),
+              'severity': 'error',
+              'name': selected.name,
+              'occurrenceId': view.occurrenceId,
+            },
+        ],
+        plan: null,
+      );
+    }
+    final entries = <Map<String, Object?>>[
+      for (final entry in conversion.entries) entry.toJson(),
+    ];
+    final needsRendering =
+        conversion.renderedFiles.isNotEmpty ||
+        conversion.removedEntries.isNotEmpty ||
+        !verbatimSameKind;
+    try {
+      final ManagedTransferSpec spec;
+      final conversionInfo = needsRendering
+          ? <String, Object?>{
+              'resourceKind': request.sourceKind.name,
+              'targetResourceKind': targetKind.name,
+              'entries': entries,
+              'runtimeEquivalence': 'notVerified',
+            }
+          : const <String, Object?>{};
+      if (!needsRendering) {
+        spec = _managedSpec(
+          record,
+          request,
+          sourceContext: sourceContext,
+          targetContext: targetContext,
+        );
+      } else {
+        final target = resolveManagedInstructionTarget(
+          fs: fs,
+          context: targetContext,
+          harness: request.to,
+          scope: request.toScope.lifecycleScope!,
+          targetKind: targetKind,
+          name: selected.name,
+        );
+        final payload = buildManagedConversionPayload(
+          fs: fs,
+          sourcePath: view.path,
+          targetIsFile: target.isFile,
+          renderedFiles: conversion.renderedFiles,
+          removedEntries: conversion.removedEntries,
+        );
+        spec = ManagedTransferSpec(
+          sourceRecord: record,
+          kindLabel: request.sourceKind.name,
+          targetScope: request.toScope.lifecycleScope!,
+          targetLocation: target.location,
+          targetNativeRoot: target.nativeRoot,
+          targetNativeDestination: target.nativeDestination,
+          targetNativeForm: target.nativeForm,
+          targetNativeProfile: target.nativeProfile,
+          targetValidatedProfiles: target.validatedProfiles,
+          targetKnownConsumers: target.knownConsumers,
+          sourceStateRoot: sourceContext.stateRoot(),
+          targetStateRoot: targetContext.stateRoot(),
+          targetKind: target.kind,
+          targetPayload: payload,
+          conversion: conversionInfo,
+        );
+      }
+      _mover.validate(spec);
+      return (
+        blocks: const <Map<String, Object?>>[],
+        plan: _ManagedPlan(
+          name: selected.name,
+          spec: spec,
+          conversionEntries: entries,
+          conversion: conversionInfo,
+        ),
+      );
+    } on MambaException catch (error) {
+      return (
+        blocks: <Map<String, Object?>>[
+          <String, Object?>{
+            'code': error.exitCode == 4
+                ? 'MANAGED_TRANSFER_REFUSED'
+                : 'OWNERSHIP_UNVERIFIED',
+            'severity': 'error',
+            'name': selected.name,
+            'occurrenceId': view.occurrenceId,
+            'message': error.message,
+          },
+        ],
+        plan: null,
+      );
+    }
   }
 
   ManagedTransferSpec _managedSpec(
@@ -538,8 +716,15 @@ final class _SelectedOccurrence {
 }
 
 final class _ManagedPlan {
-  const _ManagedPlan({required this.name, required this.spec});
+  const _ManagedPlan({
+    required this.name,
+    required this.spec,
+    this.conversionEntries = const <Map<String, Object?>>[],
+    this.conversion = const <String, Object?>{},
+  });
 
   final String name;
   final ManagedTransferSpec spec;
+  final List<Map<String, Object?>> conversionEntries;
+  final Map<String, Object?> conversion;
 }

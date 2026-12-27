@@ -29,6 +29,9 @@ final class ManagedTransferSpec {
     this.exposureRoot,
     this.derivedHarness,
     this.derivedRoot,
+    this.targetKind,
+    this.targetPayload,
+    this.conversion,
   });
 
   final InstallationRecord sourceRecord;
@@ -46,6 +49,17 @@ final class ManagedTransferSpec {
   final String? Function(String harness)? exposureRoot;
   final String? Function(String path)? derivedHarness;
   final String? Function(String harness)? derivedRoot;
+
+  /// The artifact kind of the converted target; null keeps the source kind.
+  final ArtifactKind? targetKind;
+
+  /// Pre-rendered target content for a cross-kind conversion. A file target
+  /// carries the single document under the empty key; a directory target
+  /// carries slash-separated relative paths. Null copies the source verbatim.
+  final Map<String, String>? targetPayload;
+
+  /// The conversion account recorded in evidence and lineage.
+  final Map<String, Object?>? conversion;
 }
 
 /// Moves a managed installation as one whole lifecycle unit.
@@ -63,9 +77,19 @@ final class TransferManagedInstallationMover {
   final fslib.FileSystem fs;
   final LedgerStore ledger;
 
+  ArtifactKind _targetKind(ManagedTransferSpec spec) =>
+      spec.targetKind ?? spec.sourceRecord.kind;
+
+  bool _isConversion(ManagedTransferSpec spec) => spec.targetPayload != null;
+
+  bool _targetIsFile(ArtifactKind kind) =>
+      kind == ArtifactKind.agentFile || kind == ArtifactKind.promptTemplate;
+
   /// Read-only preflight for one whole-installation transfer.
   void validate(ManagedTransferSpec spec) {
     final source = spec.sourceRecord;
+    final targetKind = _targetKind(spec);
+    final converting = _isConversion(spec);
     if (source.lifecycle != 'live') {
       throw MambaException(
         'The selected managed installation is not live.',
@@ -79,7 +103,26 @@ final class TransferManagedInstallationMover {
         exitCode: 4,
       );
     }
-    if (fs.typeSync(spec.targetLocation, followLinks: false) !=
+    if (converting) {
+      if (source.kind == ArtifactKind.skillLink ||
+          fs.typeSync(source.location, followLinks: false) ==
+              fslib.FileSystemEntityType.link) {
+        throw MambaException(
+          'Linked managed installations cannot convert kind.',
+          exitCode: 4,
+        );
+      }
+      _validateTargetPayload(spec, targetKind);
+    }
+    final inPlace = fs.path.equals(spec.targetLocation, source.location);
+    if (inPlace) {
+      if (!converting) {
+        throw MambaException(
+          'The destination already exists: ${spec.targetLocation}',
+          exitCode: 4,
+        );
+      }
+    } else if (fs.typeSync(spec.targetLocation, followLinks: false) !=
         fslib.FileSystemEntityType.notFound) {
       throw MambaException(
         'The destination already exists: ${spec.targetLocation}',
@@ -87,16 +130,41 @@ final class TransferManagedInstallationMover {
       );
     }
     final targetRecords = _readLedger(spec.targetStateRoot);
-    if (targetRecords.any(
-      (record) =>
-          record.lifecycle == 'live' &&
-          (fs.path.equals(record.location, spec.targetLocation) ||
-              record.installationId == source.installationId),
-    )) {
+    final sameState = fs.path.equals(
+      spec.sourceStateRoot,
+      spec.targetStateRoot,
+    );
+    if (targetRecords.any((record) {
+      if (record.lifecycle != 'live') return false;
+      if (sameState &&
+          record.installationId == source.installationId &&
+          fs.path.equals(record.location, source.location)) {
+        return false;
+      }
+      return fs.path.equals(record.location, spec.targetLocation) ||
+          record.installationId == source.installationId;
+    })) {
       throw MambaException(
         'The destination is already managed or its identity is in use.',
         exitCode: 4,
       );
+    }
+    if (converting) {
+      // A conversion retires the old kind's exposures and derived Prompts;
+      // their recorded baselines still have to be unchanged before removal.
+      for (final exposure in source.exposures) {
+        if (!state.verifyExposure(exposure)) {
+          throw MambaException(
+            'A recorded exposure changed; ownership is unverified: '
+            '${exposure.path}',
+            exitCode: 4,
+          );
+        }
+      }
+      for (final prompt in source.derivedPrompts) {
+        _verifyDerivedPrompt(prompt);
+      }
+      return;
     }
     for (final exposure in source.exposures) {
       final root = spec.exposureRoot?.call(exposure.target);
@@ -145,6 +213,57 @@ final class TransferManagedInstallationMover {
     }
   }
 
+  void _validateTargetPayload(
+    ManagedTransferSpec spec,
+    ArtifactKind targetKind,
+  ) {
+    final payload = spec.targetPayload!;
+    if (payload.isEmpty) {
+      throw MambaException(
+        'A converted target requires rendered content.',
+        exitCode: 4,
+      );
+    }
+    if (_targetIsFile(targetKind)) {
+      if (payload.length != 1 || !payload.containsKey('')) {
+        throw MambaException(
+          'A converted file target requires exactly one rendered file.',
+          exitCode: 4,
+        );
+      }
+      return;
+    }
+    for (final key in payload.keys) {
+      if (key.isEmpty ||
+          key.startsWith('/') ||
+          key.contains('\\') ||
+          key.split('/').contains('..')) {
+        throw MambaException(
+          'The converted target payload has an unsafe relative path: $key',
+          exitCode: 4,
+        );
+      }
+    }
+  }
+
+  void _verifyDerivedPrompt(DerivedPromptRecord prompt) {
+    try {
+      final actual = state.baselineFor(
+        prompt.path,
+        ArtifactKind.promptTemplate,
+      );
+      if (actual.digest != prompt.baseline.digest) {
+        throw const FormatException('Derived Prompt changed.');
+      }
+    } on Object {
+      throw MambaException(
+        'A recorded derived Prompt changed; ownership is unverified: '
+        '${prompt.path}',
+        exitCode: 4,
+      );
+    }
+  }
+
   TransferEvidenceRecord move(
     ManagedTransferSpec spec, {
     required TransferEvidenceStore evidence,
@@ -152,52 +271,9 @@ final class TransferManagedInstallationMover {
   }) {
     validate(spec);
     final source = spec.sourceRecord;
-    if (source.lifecycle != 'live') {
-      throw MambaException(
-        'The selected managed installation is not live.',
-        exitCode: 4,
-      );
-    }
-    if (state.verify(source) != ModificationStatus.unchanged) {
-      throw MambaException(
-        'The managed installation baseline is not unchanged; ownership is '
-        'unverified and transfer refuses.',
-        exitCode: 4,
-      );
-    }
-    if (fs.typeSync(spec.targetLocation, followLinks: false) !=
-        fslib.FileSystemEntityType.notFound) {
-      throw MambaException(
-        'The destination already exists: ${spec.targetLocation}',
-        exitCode: 4,
-      );
-    }
-    final targetRecordsBefore = _readLedger(spec.targetStateRoot);
-    if (targetRecordsBefore.any(
-      (record) =>
-          record.lifecycle == 'live' &&
-          (fs.path.equals(record.location, spec.targetLocation) ||
-              record.installationId == source.installationId),
-    )) {
-      throw MambaException(
-        'The destination is already managed or its identity is in use.',
-        exitCode: 4,
-      );
-    }
-    if (!fs.path.equals(spec.sourceStateRoot, spec.targetStateRoot)) {
-      final targetRecords = targetRecordsBefore;
-      if (targetRecords.any(
-        (record) =>
-            record.lifecycle == 'live' &&
-            record.installationId == source.installationId,
-      )) {
-        throw MambaException(
-          'The target state already records this installation identity.',
-          exitCode: 4,
-        );
-      }
-    }
-
+    final targetKind = _targetKind(spec);
+    final converting = _isConversion(spec);
+    final inPlace = fs.path.equals(spec.targetLocation, source.location);
     final transactionId =
         'trx_${sha256.convert(utf8.encode('$planId:${DateTime.now().microsecondsSinceEpoch}')).toString().substring(0, 24)}';
     final createdAt = DateTime.now().toUtc().toIso8601String();
@@ -215,11 +291,28 @@ final class TransferManagedInstallationMover {
         exitCode: 4,
       );
     }
+    final targetRecordsBefore = _readLedger(spec.targetStateRoot);
     final targetExposures = <ExposureRecord>[];
     final exposureMoves = <Map<String, Object?>>[];
     final derivedTargets = <DerivedPromptRecord>[];
     final derivedMoves = <Map<String, Object?>>[];
     final backupMoves = <Map<String, Object?>>[];
+    String? lineageId;
+    Map<String, Object?>? conversionInfo;
+    Map<String, Object?>? snapshot;
+    if (converting) {
+      lineageId =
+          'ln_${sha256.convert(utf8.encode('$transactionId:${source.installationId}:${source.kind.wireName}:${targetKind.wireName}:${spec.targetLocation}')).toString()}';
+      conversionInfo = <String, Object?>{
+        ...?spec.conversion,
+        'lineageId': lineageId,
+        'convertedFromInstallationId': source.installationId,
+        'sourceArtifactKind': source.kind.wireName,
+        'targetArtifactKind': targetKind.wireName,
+        'runtimeEquivalence': 'notVerified',
+      };
+      snapshot = _createSourceSnapshot(spec, evidence, transactionId);
+    }
     final payload = <String, Object?>{
       'managed': true,
       'resourceKind': spec.kindLabel,
@@ -228,12 +321,16 @@ final class TransferManagedInstallationMover {
       'targetStateRoot': spec.targetStateRoot,
       'sourceRecord': source.toJson(),
       'targetLocation': spec.targetLocation,
+      'targetArtifactKind': targetKind.wireName,
+      'inPlace': inPlace,
       'targetNativeRoot': spec.targetNativeRoot,
       'targetNativeDestination': spec.targetNativeDestination,
       'targetNativeForm': spec.targetNativeForm,
       'targetNativeProfile': spec.targetNativeProfile,
       'targetValidatedProfiles': spec.targetValidatedProfiles,
       'targetKnownConsumers': spec.targetKnownConsumers,
+      'conversion': ?conversionInfo,
+      'sourceSnapshot': ?snapshot,
       'exposures': exposureMoves,
       'derived': derivedMoves,
       'backups': backupMoves,
@@ -254,20 +351,38 @@ final class TransferManagedInstallationMover {
     final createdPaths = <String>[];
     final removedPaths = <String>[];
     try {
-      // Copy the installation content to the reviewed target.
-      fs
-          .directory(fs.path.dirname(spec.targetLocation))
-          .createSync(recursive: true);
-      _copyEntity(source.location, spec.targetLocation);
+      // Publish the reviewed target: a conversion renders the pre-rendered
+      // payload; a verbatim move copies the source entity.
+      if (converting) {
+        if (inPlace) _deleteEntity(source.location);
+        _renderTarget(spec, targetKind);
+      } else {
+        fs
+            .directory(fs.path.dirname(spec.targetLocation))
+            .createSync(recursive: true);
+        _copyEntity(source.location, spec.targetLocation);
+      }
       copiedTarget = true;
       createdPaths.add(spec.targetLocation);
-      final targetBaseline = state.baselineFor(
-        spec.targetLocation,
-        source.kind,
-      );
+      final targetBaseline = state.baselineFor(spec.targetLocation, targetKind);
+      final targetOrigin = converting
+          ? <String, Object?>{
+              ...source.origin,
+              'conversionTransactionId': transactionId,
+              'convertedFromInstallationId': source.installationId,
+              'convertedFromKind': source.kind.wireName,
+              'convertedFromNativeForm': source.nativeForm,
+              'convertedFromLocation': source.location,
+              'conversionLineageId': lineageId,
+              if (spec.conversion?['resourceKind'] is String)
+                'conversionSourceKind': spec.conversion!['resourceKind'],
+              if (spec.conversion?['targetResourceKind'] is String)
+                'conversionTargetKind': spec.conversion!['targetResourceKind'],
+            }
+          : source.origin;
       final targetRecord = InstallationRecord(
         installationId: source.installationId,
-        kind: source.kind,
+        kind: targetKind,
         scope: spec.targetScope,
         nativeDestination: spec.targetNativeDestination,
         nativeForm: spec.targetNativeForm,
@@ -279,12 +394,12 @@ final class TransferManagedInstallationMover {
         knownConsumers: spec.targetKnownConsumers,
         baseline: targetBaseline,
         lifecycle: 'live',
-        origin: source.origin,
+        origin: targetOrigin,
         backupIds: source.backupIds,
         transactionId: null,
         exposures: const <ExposureRecord>[],
         derivedPrompts: const <DerivedPromptRecord>[],
-        installationRoute: source.installationRoute == null
+        installationRoute: converting || source.installationRoute == null
             ? null
             : InstallationRoute(
                 source: source.installationRoute!.source,
@@ -301,107 +416,132 @@ final class TransferManagedInstallationMover {
               ),
       );
 
-      // Exposures: recreate each at the target scope root and verify.
-      for (final exposure in source.exposures) {
-        final root = spec.exposureRoot?.call(exposure.target);
-        if (root == null) {
-          throw MambaException(
-            'The target scope has no ${exposure.target} exposure root.',
-            exitCode: 4,
-          );
+      if (converting) {
+        // The old kind's exposures and derived Prompts are retired with the
+        // source; their evidence is retained for reviewed rollback.
+        for (final exposure in source.exposures) {
+          exposureMoves.add(<String, Object?>{
+            'old': exposure.path,
+            'new': null,
+            'target': exposure.target,
+            'retired': true,
+            'oldBaseline': exposure.baseline.toJson(),
+          });
         }
-        final newPath = fs.path.join(root, source.name);
-        if (fs.path.equals(newPath, exposure.path)) {
-          targetExposures.add(exposure);
+        for (final prompt in source.derivedPrompts) {
+          derivedMoves.add(<String, Object?>{
+            'old': prompt.path,
+            'new': null,
+            'retired': true,
+            'oldBaseline': prompt.baseline.toJson(),
+          });
+        }
+      } else {
+        // Exposures: recreate each at the target scope root and verify.
+        for (final exposure in source.exposures) {
+          final root = spec.exposureRoot?.call(exposure.target);
+          if (root == null) {
+            throw MambaException(
+              'The target scope has no ${exposure.target} exposure root.',
+              exitCode: 4,
+            );
+          }
+          final newPath = fs.path.join(root, source.name);
+          if (fs.path.equals(newPath, exposure.path)) {
+            targetExposures.add(exposure);
+            exposureMoves.add(<String, Object?>{
+              'old': exposure.path,
+              'new': newPath,
+              'target': exposure.target,
+              'unchanged': true,
+            });
+            continue;
+          }
+          if (!state.verifyExposure(exposure)) {
+            throw MambaException(
+              'A recorded exposure changed; ownership is unverified: '
+              '${exposure.path}',
+              exitCode: 4,
+            );
+          }
+          if (fs.typeSync(newPath, followLinks: false) !=
+              fslib.FileSystemEntityType.notFound) {
+            throw MambaException(
+              'The destination exposure already exists: $newPath',
+              exitCode: 4,
+            );
+          }
+          fs.directory(fs.path.dirname(newPath)).createSync(recursive: true);
+          _createLink(newPath, spec.targetLocation);
+          createdPaths.add(newPath);
+          final newBaseline = state.baselineFor(
+            newPath,
+            ArtifactKind.skillLink,
+          );
+          targetExposures.add(
+            ExposureRecord(
+              path: newPath,
+              target: exposure.target,
+              nativeKind: exposure.nativeKind,
+              baseline: newBaseline,
+            ),
+          );
           exposureMoves.add(<String, Object?>{
             'old': exposure.path,
             'new': newPath,
             'target': exposure.target,
-            'unchanged': true,
+            'oldBaseline': exposure.baseline.toJson(),
+            'newBaseline': newBaseline.toJson(),
+            'unchanged': false,
           });
-          continue;
         }
-        if (!state.verifyExposure(exposure)) {
-          throw MambaException(
-            'A recorded exposure changed; ownership is unverified: '
-            '${exposure.path}',
-            exitCode: 4,
-          );
-        }
-        if (fs.typeSync(newPath, followLinks: false) !=
-            fslib.FileSystemEntityType.notFound) {
-          throw MambaException(
-            'The destination exposure already exists: $newPath',
-            exitCode: 4,
-          );
-        }
-        fs.directory(fs.path.dirname(newPath)).createSync(recursive: true);
-        _createLink(newPath, spec.targetLocation);
-        createdPaths.add(newPath);
-        final newBaseline = state.baselineFor(newPath, ArtifactKind.skillLink);
-        targetExposures.add(
-          ExposureRecord(
-            path: newPath,
-            target: exposure.target,
-            nativeKind: exposure.nativeKind,
-            baseline: newBaseline,
-          ),
-        );
-        exposureMoves.add(<String, Object?>{
-          'old': exposure.path,
-          'new': newPath,
-          'target': exposure.target,
-          'oldBaseline': exposure.baseline.toJson(),
-          'newBaseline': newBaseline.toJson(),
-          'unchanged': false,
-        });
-      }
 
-      // Derived Prompts: move each with the installation.
-      for (final prompt in source.derivedPrompts) {
-        final harness = spec.derivedHarness?.call(prompt.path);
-        final root = harness == null ? null : spec.derivedRoot?.call(harness);
-        if (harness == null || root == null) {
-          throw MambaException(
-            'A derived Prompt target has no resolvable destination: '
-            '${prompt.path}',
-            exitCode: 4,
+        // Derived Prompts: move each with the installation.
+        for (final prompt in source.derivedPrompts) {
+          final harness = spec.derivedHarness?.call(prompt.path);
+          final root = harness == null ? null : spec.derivedRoot?.call(harness);
+          if (harness == null || root == null) {
+            throw MambaException(
+              'A derived Prompt target has no resolvable destination: '
+              '${prompt.path}',
+              exitCode: 4,
+            );
+          }
+          final newPath = fs.path.join(root, fs.path.basename(prompt.path));
+          if (fs.path.equals(newPath, prompt.path)) {
+            derivedTargets.add(prompt);
+            derivedMoves.add(<String, Object?>{
+              'old': prompt.path,
+              'new': newPath,
+              'unchanged': true,
+            });
+            continue;
+          }
+          if (fs.typeSync(newPath, followLinks: false) !=
+              fslib.FileSystemEntityType.notFound) {
+            throw MambaException(
+              'The destination derived Prompt already exists: $newPath',
+              exitCode: 4,
+            );
+          }
+          fs.directory(fs.path.dirname(newPath)).createSync(recursive: true);
+          fs.file(prompt.path).copySync(newPath);
+          createdPaths.add(newPath);
+          final newBaseline = state.baselineFor(
+            newPath,
+            ArtifactKind.promptTemplate,
           );
-        }
-        final newPath = fs.path.join(root, fs.path.basename(prompt.path));
-        if (fs.path.equals(newPath, prompt.path)) {
-          derivedTargets.add(prompt);
+          derivedTargets.add(
+            DerivedPromptRecord(path: newPath, baseline: newBaseline),
+          );
           derivedMoves.add(<String, Object?>{
             'old': prompt.path,
             'new': newPath,
-            'unchanged': true,
+            'oldBaseline': prompt.baseline.toJson(),
+            'newBaseline': newBaseline.toJson(),
+            'unchanged': false,
           });
-          continue;
         }
-        if (fs.typeSync(newPath, followLinks: false) !=
-            fslib.FileSystemEntityType.notFound) {
-          throw MambaException(
-            'The destination derived Prompt already exists: $newPath',
-            exitCode: 4,
-          );
-        }
-        fs.directory(fs.path.dirname(newPath)).createSync(recursive: true);
-        fs.file(prompt.path).copySync(newPath);
-        createdPaths.add(newPath);
-        final newBaseline = state.baselineFor(
-          newPath,
-          ArtifactKind.promptTemplate,
-        );
-        derivedTargets.add(
-          DerivedPromptRecord(path: newPath, baseline: newBaseline),
-        );
-        derivedMoves.add(<String, Object?>{
-          'old': prompt.path,
-          'new': newPath,
-          'oldBaseline': prompt.baseline.toJson(),
-          'newBaseline': newBaseline.toJson(),
-          'unchanged': false,
-        });
       }
 
       final finalTargetRecord = InstallationRecord(
@@ -473,16 +613,22 @@ final class TransferManagedInstallationMover {
       for (final move in exposureMoves) {
         if (move['unchanged'] == true) continue;
         final oldPath = move['old']! as String;
-        _deleteEntity(oldPath);
+        if (fs.typeSync(oldPath, followLinks: false) !=
+            fslib.FileSystemEntityType.notFound) {
+          _deleteEntity(oldPath);
+        }
         removedPaths.add(oldPath);
       }
       for (final move in derivedMoves) {
         if (move['unchanged'] == true) continue;
         final oldPath = move['old']! as String;
-        _deleteEntity(oldPath);
+        if (fs.typeSync(oldPath, followLinks: false) !=
+            fslib.FileSystemEntityType.notFound) {
+          _deleteEntity(oldPath);
+        }
         removedPaths.add(oldPath);
       }
-      _deleteEntity(source.location);
+      if (!inPlace) _deleteEntity(source.location);
 
       record = TransferEvidenceRecord(
         transactionId: transactionId,
@@ -515,6 +661,7 @@ final class TransferManagedInstallationMover {
           copiedTarget: copiedTarget,
           ledgerChanged: ledgerChanged,
           backupsChanged: backupsChanged,
+          snapshot: snapshot,
         );
         evidence.write(
           TransferEvidenceRecord(
@@ -586,8 +733,19 @@ final class TransferManagedInstallationMover {
     required bool copiedTarget,
     required bool ledgerChanged,
     required bool backupsChanged,
+    Map<String, Object?>? snapshot,
   }) {
-    if (copiedTarget) {
+    if (snapshot != null) {
+      _restoreFromSnapshot(
+        source,
+        snapshot,
+        createdPaths: createdPaths,
+        exposureMoves: exposureMoves,
+        derivedMoves: derivedMoves,
+      );
+      final root = snapshot['root'];
+      if (root is String) _deleteEntity(root);
+    } else if (copiedTarget) {
       // Restore any removed old exposures/derived from the target copies.
       for (final move in derivedMoves) {
         if (move['unchanged'] == true) continue;
@@ -651,7 +809,8 @@ final class TransferManagedInstallationMover {
         }
       }
     }
-    if (copiedTarget &&
+    if (snapshot == null &&
+        copiedTarget &&
         fs.typeSync(source.location) == fslib.FileSystemEntityType.notFound) {
       // The source was retired; restore it from the target copy if still
       // present before target cleanup.
@@ -662,6 +821,170 @@ final class TransferManagedInstallationMover {
           exitCode: 6,
         );
       }
+    }
+  }
+
+  void _restoreFromSnapshot(
+    InstallationRecord source,
+    Map<String, Object?> snapshot, {
+    required List<String> createdPaths,
+    required List<Map<String, Object?>> exposureMoves,
+    required List<Map<String, Object?>> derivedMoves,
+  }) {
+    for (final path in createdPaths.reversed) {
+      _deleteEntity(path);
+    }
+    final snapshotSource = snapshot['source'];
+    if (snapshotSource is! String ||
+        fs.typeSync(snapshotSource, followLinks: false) ==
+            fslib.FileSystemEntityType.notFound) {
+      throw MambaException(
+        'The managed source snapshot is missing; rollback refuses.',
+        exitCode: 6,
+      );
+    }
+    final actual = state.baselineFor(snapshotSource, source.kind);
+    if (actual.digest != source.baseline.digest) {
+      throw MambaException(
+        'The managed source snapshot changed; rollback refuses.',
+        exitCode: 6,
+      );
+    }
+    _deleteEntity(source.location);
+    _copyEntity(snapshotSource, source.location);
+    for (final move in exposureMoves) {
+      if (move['unchanged'] == true) continue;
+      final oldPath = move['old']! as String;
+      final newPath = move['new'];
+      if (newPath is String && !fs.path.equals(newPath, oldPath)) {
+        _deleteEntity(newPath);
+      }
+      final existingType = fs.typeSync(oldPath, followLinks: false);
+      if (existingType == fslib.FileSystemEntityType.notFound) {
+        fs.directory(fs.path.dirname(oldPath)).createSync(recursive: true);
+        _createLink(oldPath, source.location);
+      } else if (!_isLinkTo(oldPath, source.location)) {
+        throw MambaException(
+          'The original exposure path is occupied; rollback refuses: '
+          '$oldPath',
+          exitCode: 6,
+        );
+      }
+    }
+    final derivedSnapshots = snapshot['derived'];
+    if (derivedSnapshots is List) {
+      for (final raw in derivedSnapshots) {
+        if (raw is! Map) continue;
+        final entry = Map<String, Object?>.from(raw);
+        final oldPath = entry['path'];
+        final snapshotPath = entry['snapshot'];
+        if (oldPath is! String || snapshotPath is! String) continue;
+        final expected = entry['baseline'] is Map
+            ? ArtifactBaseline.fromJson(entry['baseline'])
+            : null;
+        final existingType = fs.typeSync(oldPath, followLinks: false);
+        if (existingType != fslib.FileSystemEntityType.notFound) {
+          final matches =
+              expected != null &&
+              existingType == fslib.FileSystemEntityType.file &&
+              state.baselineFor(oldPath, ArtifactKind.promptTemplate).digest ==
+                  expected.digest;
+          if (!matches) {
+            throw MambaException(
+              'The original derived Prompt path is occupied; rollback '
+              'refuses: $oldPath',
+              exitCode: 6,
+            );
+          }
+          continue;
+        }
+        if (fs.typeSync(snapshotPath, followLinks: false) !=
+            fslib.FileSystemEntityType.file) {
+          throw MambaException(
+            'The derived Prompt snapshot is missing; rollback refuses.',
+            exitCode: 6,
+          );
+        }
+        fs.directory(fs.path.dirname(oldPath)).createSync(recursive: true);
+        fs.file(snapshotPath).copySync(oldPath);
+      }
+    }
+    for (final move in derivedMoves) {
+      if (move['unchanged'] == true) continue;
+      final oldPath = move['old']! as String;
+      final newPath = move['new'];
+      if (newPath is String && !fs.path.equals(newPath, oldPath)) {
+        _deleteEntity(newPath);
+      }
+    }
+  }
+
+  bool _isLinkTo(String path, String target) {
+    if (fs.typeSync(path, followLinks: false) !=
+        fslib.FileSystemEntityType.link) {
+      return false;
+    }
+    final raw = fs.link(path).targetSync();
+    final resolved = fs.path.isAbsolute(raw)
+        ? fs.path.normalize(raw)
+        : fs.path.normalize(fs.path.join(fs.path.dirname(path), raw));
+    return fs.path.equals(resolved, fs.path.normalize(target));
+  }
+
+  Map<String, Object?> _createSourceSnapshot(
+    ManagedTransferSpec spec,
+    TransferEvidenceStore evidence,
+    String transactionId,
+  ) {
+    final source = spec.sourceRecord;
+    final root = fs.path.join(
+      evidence.stateRoot,
+      'transfers',
+      '$transactionId.source',
+    );
+    _deleteEntity(root);
+    fs.directory(root).createSync(recursive: true);
+    final sourceSnapshot = fs.path.join(root, 'source');
+    _copyEntity(source.location, sourceSnapshot);
+    final derived = <Map<String, Object?>>[];
+    for (var index = 0; index < source.derivedPrompts.length; index++) {
+      final prompt = source.derivedPrompts[index];
+      if (fs.typeSync(prompt.path, followLinks: false) !=
+          fslib.FileSystemEntityType.file) {
+        throw MambaException(
+          'The recorded derived Prompt is missing: ${prompt.path}',
+          exitCode: 4,
+        );
+      }
+      final snapshotPath = fs.path.join(root, 'derived-$index.md');
+      fs.file(prompt.path).copySync(snapshotPath);
+      derived.add(<String, Object?>{
+        'path': prompt.path,
+        'snapshot': snapshotPath,
+        'baseline': prompt.baseline.toJson(),
+      });
+    }
+    return <String, Object?>{
+      'root': root,
+      'source': sourceSnapshot,
+      'derived': derived,
+    };
+  }
+
+  void _renderTarget(ManagedTransferSpec spec, ArtifactKind targetKind) {
+    final payload = spec.targetPayload!;
+    if (_targetIsFile(targetKind)) {
+      fs
+          .directory(fs.path.dirname(spec.targetLocation))
+          .createSync(recursive: true);
+      fs.file(spec.targetLocation).writeAsStringSync(payload['']!);
+      return;
+    }
+    fs.directory(spec.targetLocation).createSync(recursive: true);
+    for (final entry in payload.entries) {
+      final target = fs.path.join(spec.targetLocation, entry.key);
+      fs.directory(fs.path.dirname(target)).createSync(recursive: true);
+      fs.file(target).writeAsStringSync(entry.value);
     }
   }
 
@@ -716,44 +1039,64 @@ final class TransferManagedInstallationMover {
 
     // Restore content and old exposures/derived copies before retiring the
     // target, so a failure cannot lose the installation.
-    if (fs.path.equals(targetLocation, sourceLocation)) {
-      // no-op
+    final snapshotRaw = payload['sourceSnapshot'];
+    final snapshot = snapshotRaw is Map
+        ? Map<String, Object?>.from(snapshotRaw)
+        : null;
+    List<Map<String, Object?>> moves(Object? raw) => raw is List
+        ? <Map<String, Object?>>[
+            for (final item in raw)
+              if (item is Map) Map<String, Object?>.from(item),
+          ]
+        : const <Map<String, Object?>>[];
+    if (snapshot != null) {
+      _restoreFromSnapshot(
+        sourceRecord,
+        snapshot,
+        createdPaths: <String>[targetLocation],
+        exposureMoves: moves(payload['exposures']),
+        derivedMoves: moves(payload['derived']),
+      );
     } else {
-      _deleteEntity(sourceLocation);
-      _copyEntity(targetLocation, sourceLocation);
-    }
-    final exposures = payload['exposures'];
-    if (exposures is List) {
-      for (final raw in exposures) {
-        if (raw is! Map) continue;
-        final move = Map<String, Object?>.from(raw);
-        if (move['unchanged'] == true) continue;
-        final oldPath = move['old']! as String;
-        final newPath = move['new']! as String;
-        _deleteEntity(newPath);
-        if (fs.typeSync(oldPath, followLinks: false) ==
-            fslib.FileSystemEntityType.notFound) {
-          fs.directory(fs.path.dirname(oldPath)).createSync(recursive: true);
-          _createLink(oldPath, sourceLocation);
+      if (fs.path.equals(targetLocation, sourceLocation)) {
+        // no-op
+      } else {
+        _deleteEntity(sourceLocation);
+        _copyEntity(targetLocation, sourceLocation);
+      }
+      final exposures = payload['exposures'];
+      if (exposures is List) {
+        for (final raw in exposures) {
+          if (raw is! Map) continue;
+          final move = Map<String, Object?>.from(raw);
+          if (move['unchanged'] == true) continue;
+          final oldPath = move['old']! as String;
+          final newPath = move['new']! as String;
+          _deleteEntity(newPath);
+          if (fs.typeSync(oldPath, followLinks: false) ==
+              fslib.FileSystemEntityType.notFound) {
+            fs.directory(fs.path.dirname(oldPath)).createSync(recursive: true);
+            _createLink(oldPath, sourceLocation);
+          }
         }
       }
-    }
-    final derived = payload['derived'];
-    if (derived is List) {
-      for (final raw in derived) {
-        if (raw is! Map) continue;
-        final move = Map<String, Object?>.from(raw);
-        if (move['unchanged'] == true) continue;
-        final oldPath = move['old']! as String;
-        final newPath = move['new']! as String;
-        if (fs.typeSync(newPath) == fslib.FileSystemEntityType.file) {
-          fs.directory(fs.path.dirname(oldPath)).createSync(recursive: true);
-          fs.file(newPath).copySync(oldPath);
+      final derived = payload['derived'];
+      if (derived is List) {
+        for (final raw in derived) {
+          if (raw is! Map) continue;
+          final move = Map<String, Object?>.from(raw);
+          if (move['unchanged'] == true) continue;
+          final oldPath = move['old']! as String;
+          final newPath = move['new']! as String;
+          if (fs.typeSync(newPath) == fslib.FileSystemEntityType.file) {
+            fs.directory(fs.path.dirname(oldPath)).createSync(recursive: true);
+            fs.file(newPath).copySync(oldPath);
+          }
+          _deleteEntity(newPath);
         }
-        _deleteEntity(newPath);
       }
+      _deleteEntity(targetLocation);
     }
-    _deleteEntity(targetLocation);
 
     // Restore ledgers.
     final sourceRecords = _readLedger(sourceStateRoot);
@@ -871,12 +1214,36 @@ final class TransferManagedInstallationMover {
         exitCode: 6,
       );
     }
-    if (fs.typeSync(sourceRecord.location, followLinks: false) !=
-        fslib.FileSystemEntityType.notFound) {
+    final inPlace = fs.path.equals(sourceRecord.location, targetLocation);
+    if (!inPlace &&
+        fs.typeSync(sourceRecord.location, followLinks: false) !=
+            fslib.FileSystemEntityType.notFound) {
       throw MambaException(
         'The original managed source is occupied; rollback refuses.',
         exitCode: 6,
       );
+    }
+    final snapshotRaw = payload['sourceSnapshot'];
+    if (snapshotRaw is Map) {
+      final snapshotSource = snapshotRaw['source'];
+      if (snapshotSource is! String ||
+          fs.typeSync(snapshotSource, followLinks: false) ==
+              fslib.FileSystemEntityType.notFound) {
+        throw MambaException(
+          'The managed source snapshot is missing; rollback refuses.',
+          exitCode: 6,
+        );
+      }
+      final snapshotBaseline = state.baselineFor(
+        snapshotSource,
+        sourceRecord.kind,
+      );
+      if (snapshotBaseline.digest != sourceRecord.baseline.digest) {
+        throw MambaException(
+          'The managed source snapshot changed; rollback refuses.',
+          exitCode: 6,
+        );
+      }
     }
   }
 
@@ -913,8 +1280,13 @@ final class TransferManagedInstallationMover {
       );
     }
     final sourceRecord = InstallationRecord.fromJson(payload['sourceRecord']);
-    if (fs.typeSync(sourceRecord.location, followLinks: false) !=
-        fslib.FileSystemEntityType.notFound) {
+    final inPlace = fs.path.equals(
+      sourceRecord.location,
+      targetRecord.location,
+    );
+    if (!inPlace &&
+        fs.typeSync(sourceRecord.location, followLinks: false) !=
+            fslib.FileSystemEntityType.notFound) {
       throw MambaException(
         'The managed source is still present; completion refuses.',
         exitCode: 6,
