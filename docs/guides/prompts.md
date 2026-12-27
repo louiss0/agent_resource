@@ -32,6 +32,26 @@ validity of that consumer; without it the report shows the differing views.
 The paths never disclose an instruction body, never write a management
 artifact, and never install a resource.
 
+## Support and verification
+
+Prompt recognition, native form support, installation support, and transfer
+support are distinct:
+
+| Harness | Prompt recognition | Prompt native form | Prompt installation | Prompt transfer destination | Runtime verification |
+| --- | --- | --- | --- | --- | --- |
+| claude | recognized | skill-backed | `pack install --type prompt` | skill-backed | notVerified |
+| codex | recognized | skill-backed | `pack install --type prompt` | skill-backed | notVerified |
+| pi | recognized | template | derived template via `pack install --prompt-target pi` | template | notVerified |
+| antigravity | refused (no Prompt facet) | — | — | skill-backed with `disable-model-invocation: true` | notVerified |
+
+Transfer profiles are latest-documentation-targeted and never claim runtime
+verification, activation, authentication, or behavioral equivalence. The
+Antigravity transfer destination is documentation-targeted: the official
+Antigravity plugin documentation describes `disable-model-invocation` and the
+`/<skill-name>` invocation surface, while the main Antigravity Skills page
+currently omits that field and no harness probe has been executed. See the
+[resource transfer guide](transfer.md#support-and-verification).
+
 ## Deferred operations
 
 There is no direct `prompt install`, `prompt edit`, or prompt lifecycle
@@ -41,8 +61,9 @@ Prompts live under Skill ownership records; update, migrate, replace,
 remove, and backup/restore act through the Skill selectors of the pack or
 the parent Skill record. Author a replacement with `prompt create` or edit
 the parent Skill. Antigravity exposes no native control that disables
-automatic model invocation, so it refuses Prompt views rather than
-fabricating one.
+automatic model invocation in the general Prompt surface, so it refuses
+Prompt views rather than fabricating one; transfer destinations remain a
+separate documentation-targeted profile described above.
 
 ## Authoring
 

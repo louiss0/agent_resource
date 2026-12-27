@@ -115,6 +115,23 @@ repository and do not promise compatibility with older harness releases.
 Runtime equivalence remains `notVerified`; installation, activation,
 authentication, and behavioral success are separate concerns.
 
+## Support and verification
+
+Prompt recognition, native form support, installation support, transfer
+support, and runtime verification are distinct surfaces:
+
+| Harness | Prompt recognition | Prompt native form | Prompt installation | Prompt transfer destination | Runtime verification |
+| --- | --- | --- | --- | --- | --- |
+| claude | recognized | skill-backed | `pack install --type prompt` | skill-backed | notVerified |
+| codex | recognized | skill-backed | `pack install --type prompt` | skill-backed | notVerified |
+| pi | recognized | template | derived template via `pack install --prompt-target pi` | template | notVerified |
+| antigravity | refused (no Prompt facet) | — | — | skill-backed with `disable-model-invocation: true` | notVerified |
+
+Every harness supports Skill, Agent, and MCP transfer destinations through its
+latest-documentation-targeted profile; the destination harness profile selects
+the native representation. No transfer profile claims runtime verification,
+activation, connectivity, credential success, or behavioral equivalence.
+
 Antigravity Prompt destinations are represented as skill-backed directories
 rendered with `disable-model-invocation: true`. The evidence basis is the
 official Antigravity plugin documentation for `disable-model-invocation`

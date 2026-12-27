@@ -183,8 +183,15 @@ Harness × resource support from the catalog:
 <!-- harness-matrix:end -->
 
 Pi Skills install to `.pi/skills` in project scope or the Pi agent skills
-root in user scope. Antigravity has no native control that disables
-automatic model invocation, so it has no Prompt form.
+root in user scope. Antigravity exposes no Prompt recognition or installation
+form in the general Prompt surface because it has no native frontmatter
+control that disables automatic model invocation. Transfer is a separate,
+latest-documentation-targeted profile: an Antigravity Prompt destination is a
+skill-backed directory rendered with `disable-model-invocation: true`. See
+the [resource transfer guide](docs/guides/transfer.md#support-and-verification)
+for the Prompt recognition, native form, installation, transfer support, and
+runtime verification matrix. Transfer never claims runtime verification;
+runtime equivalence remains `notVerified`.
 
 ## Safety boundaries
 
