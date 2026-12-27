@@ -576,6 +576,298 @@ config_file = "roles/role-b.toml"
       expect(fs.file('${codex.path}/roles/$role.toml').existsSync(), isFalse);
     }
   });
+
+  test('rejects contradictory conversion inputs before any write', () async {
+    writeAgent('${project.path}/.claude/agents/reviewer.md', claudeAgent());
+    final target = '${home.path}/.claude/agents/reviewer.md';
+    final base = <String>[
+      'transfer',
+      'agent',
+      '--name',
+      'reviewer',
+      '--from',
+      'claude',
+      '--from-scope',
+      'project',
+      '--to',
+      'claude',
+      '--to-scope',
+      'user',
+      '--format',
+      'json',
+    ];
+    for (final inputs in const [
+      <String>['--decision', 'omit:model', '--decision', 'map:model'],
+      <String>['--model', 'claude-opus', '--set', 'model="claude-opus"'],
+    ]) {
+      final result = await exec([...base, ...inputs, ...context()]);
+      expect(result, isA<MambaFailureResult>());
+      expect(
+        (result as MambaFailureResult).message,
+        contains('Contradictory Agent conversion inputs'),
+      );
+      expect(
+        fs.file('${project.path}/.claude/agents/reviewer.md').existsSync(),
+        isTrue,
+      );
+      expect(fs.file(target).existsSync(), isFalse);
+    }
+  });
+
+  test('rejects an unknown decision token before any write', () async {
+    writeAgent('${project.path}/.claude/agents/reviewer.md', claudeAgent());
+    final result = await exec([
+      'transfer',
+      'agent',
+      '--name',
+      'reviewer',
+      '--from',
+      'claude',
+      '--from-scope',
+      'project',
+      '--to',
+      'claude',
+      '--to-scope',
+      'user',
+      '--decision',
+      'bogus',
+      '--format',
+      'json',
+      ...context(),
+    ]);
+    expect(result, isA<MambaFailureResult>());
+    expect(
+      (result as MambaFailureResult).message,
+      contains('Unknown --decision token'),
+    );
+    expect(
+      fs.file('${project.path}/.claude/agents/reviewer.md').existsSync(),
+      isTrue,
+    );
+    expect(
+      fs.file('${home.path}/.claude/agents/reviewer.md').existsSync(),
+      isFalse,
+    );
+  });
+
+  test('rejects an unused decision before any write', () async {
+    writeAgent('${project.path}/.claude/agents/reviewer.md', claudeAgent());
+    final result = await exec([
+      'transfer',
+      'agent',
+      '--name',
+      'reviewer',
+      '--from',
+      'claude',
+      '--from-scope',
+      'project',
+      '--to',
+      'codex',
+      '--to-scope',
+      'project',
+      '--model',
+      'openai/gpt-5',
+      '--effort',
+      'high',
+      '--decision',
+      'omit:tools',
+      '--decision',
+      'omit:nonexistent',
+      '--format',
+      'json',
+      ...context(),
+    ]);
+    expect(result, isA<MambaFailureResult>());
+    expect(
+      (result as MambaFailureResult).message,
+      contains('UNUSED_CONVERSION_INPUT'),
+    );
+    expect(
+      fs.file('${project.path}/.claude/agents/reviewer.md').existsSync(),
+      isTrue,
+    );
+    expect(
+      fs.file('${project.path}/.codex/agents/reviewer.toml').existsSync(),
+      isFalse,
+    );
+  });
+
+  test('rejects a decision that does not apply to every batch item', () async {
+    writeAgent(
+      '${project.path}/.claude/agents/with-tools.md',
+      claudeAgent(name: 'with-tools'),
+    );
+    writeAgent(
+      '${project.path}/.claude/agents/without-tools.md',
+      claudeAgent(name: 'without-tools')
+          .replaceAll('tools: [Read, Grep]\n', ''),
+    );
+    final result = await exec([
+      'transfer',
+      'agent',
+      '--name',
+      'with-tools',
+      '--name',
+      'without-tools',
+      '--from',
+      'claude',
+      '--from-scope',
+      'project',
+      '--to',
+      'codex',
+      '--to-scope',
+      'project',
+      '--model',
+      'openai/gpt-5',
+      '--effort',
+      'high',
+      '--decision',
+      'omit:tools',
+      '--format',
+      'json',
+      ...context(),
+    ]);
+    expect(result, isA<MambaFailureResult>());
+    expect(
+      (result as MambaFailureResult).message,
+      contains('INAPPLICABLE_CONVERSION_INPUT'),
+    );
+    for (final name in const ['with-tools', 'without-tools']) {
+      expect(
+        fs.file('${project.path}/.claude/agents/$name.md').existsSync(),
+        isTrue,
+      );
+      expect(
+        fs.file('${project.path}/.codex/agents/$name.toml').existsSync(),
+        isFalse,
+      );
+    }
+  });
+
+  test('rejects effort for an Agent target without an effort field', () async {
+    writeAgent('${project.path}/.claude/agents/reviewer.md', '''---
+name: reviewer
+description: Reviews changes.
+---
+Review correctness.
+''');
+    final result = await exec([
+      'transfer',
+      'agent',
+      '--name',
+      'reviewer',
+      '--from',
+      'claude',
+      '--from-scope',
+      'project',
+      '--to',
+      'antigravity',
+      '--to-scope',
+      'project',
+      '--effort',
+      'high',
+      '--format',
+      'json',
+      ...context(),
+    ]);
+    expect(result, isA<MambaFailureResult>());
+    final message = (result as MambaFailureResult).message;
+    expect(message, contains('UNREPRESENTABLE_FIELD'));
+    expect(message, contains('no effort field'));
+    expect(
+      fs.file('${project.path}/.claude/agents/reviewer.md').existsSync(),
+      isTrue,
+    );
+  });
+
+  test('rejects an unrepresentable model for an instruction target', () async {
+    writeAgent('${project.path}/.claude/agents/reviewer.md', '''---
+name: reviewer
+description: Reviews changes.
+---
+Review correctness.
+''');
+    final result = await exec([
+      'transfer',
+      'agent',
+      '--name',
+      'reviewer',
+      '--from',
+      'claude',
+      '--from-scope',
+      'project',
+      '--to',
+      'claude',
+      '--to-scope',
+      'user',
+      '--as',
+      'skill',
+      '--model',
+      'claude-opus',
+      '--format',
+      'json',
+      ...context(),
+    ]);
+    expect(result, isA<MambaFailureResult>());
+    expect(
+      (result as MambaFailureResult).message,
+      contains('UNREPRESENTABLE_FIELD'),
+    );
+    expect(
+      fs.file('${project.path}/.claude/agents/reviewer.md').existsSync(),
+      isTrue,
+    );
+    expect(
+      fs.file('${home.path}/.claude/skills/reviewer/SKILL.md').existsSync(),
+      isFalse,
+    );
+  });
+
+  test(
+    'rejects reference mappings for Agent to instruction conversion',
+    () async {
+      writeAgent('${project.path}/.claude/agents/reviewer.md', '''---
+name: reviewer
+description: Reviews changes.
+---
+Review correctness.
+''');
+      final result = await exec([
+        'transfer',
+        'agent',
+        '--name',
+        'reviewer',
+        '--from',
+        'claude',
+        '--from-scope',
+        'project',
+        '--to',
+        'claude',
+        '--to-scope',
+        'user',
+        '--as',
+        'skill',
+        '--reference',
+        'skill:source=target',
+        '--format',
+        'json',
+        ...context(),
+      ]);
+      expect(result, isA<MambaFailureResult>());
+      expect(
+        (result as MambaFailureResult).message,
+        contains('UNSUPPORTED_CONVERSION_INPUT'),
+      );
+      expect(
+        fs.file('${project.path}/.claude/agents/reviewer.md').existsSync(),
+        isTrue,
+      );
+      expect(
+        fs.file('${home.path}/.claude/skills/reviewer/SKILL.md').existsSync(),
+        isFalse,
+      );
+    },
+  );
 }
 
 final class _AutoDecisionInteraction implements TransferInteraction {

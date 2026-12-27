@@ -184,6 +184,7 @@ final class TransferAgentAdapter {
     final items = <Map<String, Object?>>[];
     final diagnostics = <Map<String, Object?>>[];
     final mutations = <_PreparedMutation>[];
+    final consumptions = <String, TransferInputConsumption>{};
     final boundRoles = _BoundRoleBatchState(fs);
     for (final item in prepared) {
       final occurrence = item.occurrence;
@@ -212,6 +213,7 @@ final class TransferAgentAdapter {
         }
         items.add(result.item);
         mutations.add(result.mutation!);
+        consumptions[item.name] = result.consumption;
       } else {
         final decisions = <String>[...request.agent.decisions];
         TransferConversionOutcome conversion;
@@ -288,6 +290,7 @@ final class TransferAgentAdapter {
             },
           ),
         );
+        consumptions[item.name] = conversion.consumption;
         items.add(<String, Object?>{
           'name': item.name,
           'outputPath': targetPath,
@@ -302,6 +305,15 @@ final class TransferAgentAdapter {
         command,
         request,
         diagnostics,
+        data: <String, Object?>{'items': items},
+      );
+    }
+    final inputBlocks = _sharedInputConsumptionBlocks(request, consumptions);
+    if (inputBlocks.isNotEmpty) {
+      return _blocked(
+        command,
+        request,
+        inputBlocks,
         data: <String, Object?>{'items': items},
       );
     }
@@ -336,6 +348,17 @@ final class TransferAgentAdapter {
     List<_SelectedAgent> selected,
     LifecycleContext sourceContext,
   ) async {
+    if (request.hasAgentInputs) {
+      return _blocked(command, request, <Map<String, Object?>>[
+        <String, Object?>{
+          'code': 'UNUSED_CONVERSION_INPUT',
+          'severity': 'error',
+          'message':
+              'Managed Agent installations move as whole same-kind units and '
+              'cannot consume Agent conversion inputs.',
+        },
+      ]);
+    }
     if (request.targetKind != TransferResourceKind.agent) {
       return _blocked(command, request, <Map<String, Object?>>[
         <String, Object?>{
@@ -538,6 +561,7 @@ final class TransferAgentAdapter {
     final items = <Map<String, Object?>>[];
     final diagnostics = <Map<String, Object?>>[];
     final mutations = <_PreparedMutation>[];
+    final consumptions = <String, TransferInputConsumption>{};
     for (final selected in resolution.selected) {
       final view = selected.view;
       final document = _readInstructionDocument(view);
@@ -637,6 +661,7 @@ final class TransferAgentAdapter {
           },
         ),
       );
+      consumptions[selected.name] = conversion.consumption;
       items.add(<String, Object?>{
         'name': selected.name,
         'outputPath': outputPath,
@@ -650,6 +675,15 @@ final class TransferAgentAdapter {
         command,
         request,
         diagnostics,
+        data: <String, Object?>{'items': items},
+      );
+    }
+    final inputBlocks = _sharedInputConsumptionBlocks(request, consumptions);
+    if (inputBlocks.isNotEmpty) {
+      return _blocked(
+        command,
+        request,
+        inputBlocks,
         data: <String, Object?>{'items': items},
       );
     }
@@ -679,6 +713,7 @@ final class TransferAgentAdapter {
       Map<String, Object?> item,
       List<Map<String, Object?>> blocks,
       _PreparedMutation? mutation,
+      TransferInputConsumption consumption,
     })
   >
   _planAgentTarget(
@@ -707,6 +742,7 @@ final class TransferAgentAdapter {
         item: <String, Object?>{'name': item.name},
         blocks: <Map<String, Object?>>[collision],
         mutation: null,
+        consumption: TransferInputConsumption.empty,
       );
     }
     if (request.from == request.to) {
@@ -732,6 +768,7 @@ final class TransferAgentAdapter {
             },
           ],
           mutation: null,
+          consumption: TransferInputConsumption.empty,
         );
       }
       final content = fs.file(sourcePath).readAsStringSync();
@@ -765,6 +802,7 @@ final class TransferAgentAdapter {
             'runtimeEquivalence': 'notVerified',
           },
         ),
+        consumption: TransferInputConsumption.empty,
       );
     }
     return _planAgentConversion(
@@ -781,6 +819,7 @@ final class TransferAgentAdapter {
       Map<String, Object?> item,
       List<Map<String, Object?>> blocks,
       _PreparedMutation? mutation,
+      TransferInputConsumption consumption,
     })
   >
   _planBoundRoleMove(
@@ -811,6 +850,7 @@ final class TransferAgentAdapter {
           },
         ],
         mutation: null,
+        consumption: TransferInputConsumption.empty,
       );
     }
     final targetConfigPath = fs.path.join(
@@ -831,6 +871,7 @@ final class TransferAgentAdapter {
           },
         ],
         mutation: null,
+        consumption: TransferInputConsumption.empty,
       );
     }
     final targetConfigText = boundRoles.read(targetConfigPath);
@@ -852,6 +893,7 @@ final class TransferAgentAdapter {
           },
         ],
         mutation: null,
+        consumption: TransferInputConsumption.empty,
       );
     }
     final targets = <TransferFileTarget>[];
@@ -952,6 +994,7 @@ final class TransferAgentAdapter {
           'runtimeEquivalence': 'notVerified',
         },
       ),
+      consumption: TransferInputConsumption.empty,
     );
   }
 
@@ -960,6 +1003,7 @@ final class TransferAgentAdapter {
       Map<String, Object?> item,
       List<Map<String, Object?>> blocks,
       _PreparedMutation? mutation,
+      TransferInputConsumption consumption,
     })
   >
   _planAgentConversion(
@@ -982,6 +1026,29 @@ final class TransferAgentAdapter {
             'path': occurrence['path'],
             'harness': request.from.wireName,
           };
+    final targetEffortKey = HarnessCatalog.instance
+        .agentSpecById(request.to)
+        .effortKey;
+    if (request.agent.effort != null && targetEffortKey == null) {
+      final block = <String, Object?>{
+        'code': 'UNREPRESENTABLE_FIELD',
+        'severity': 'error',
+        'field': 'effort',
+        'message':
+            'The ${request.to.wireName} Agent target has no effort field '
+            'for --effort.',
+      };
+      return (
+        item: <String, Object?>{
+          'name': item.name,
+          'outputPath': targetPath,
+          'blocks': <Map<String, Object?>>[block],
+        },
+        blocks: <Map<String, Object?>>[block],
+        mutation: null,
+        consumption: TransferInputConsumption.empty,
+      );
+    }
     final definition = <String, Object?>{};
     if (request.agent.model != null) definition['model'] = request.agent.model;
     if (request.agent.tools.isNotEmpty)
@@ -992,6 +1059,12 @@ final class TransferAgentAdapter {
     }
     definition.addAll(request.agent.sets);
     final decisions = <String>{...request.agent.decisions};
+    decisions.addAll(
+      expandTransferWildcardDecisions(
+        request.agent.decisions,
+        item.inspection.nativeFields.keys,
+      ),
+    );
     if (request.agent.model != null) decisions.add('map:model');
     if (request.agent.tools.isNotEmpty) decisions.add('map:tools');
     if (request.agent.effort != null) decisions.add('map:effort');
@@ -1101,6 +1174,7 @@ final class TransferAgentAdapter {
         },
         blocks: blocks,
         mutation: null,
+        consumption: TransferInputConsumption.empty,
       );
     }
     final sources = _sourceActions(
@@ -1108,6 +1182,12 @@ final class TransferAgentAdapter {
       isBound: binding is Map && binding['configFile'] is String,
       binding: binding is Map ? Map<String, Object?>.from(binding) : null,
       boundRoles: boundRoles,
+    );
+    final consumption = transferAgentConversionConsumption(
+      inspection: item.inspection,
+      inputs: request.agent,
+      decisions: currentDecisions,
+      fields: fields,
     );
     return (
       item: <String, Object?>{
@@ -1136,6 +1216,7 @@ final class TransferAgentAdapter {
           'runtimeEquivalence': 'notVerified',
         },
       ),
+      consumption: consumption,
     );
   }
 
@@ -1502,6 +1583,68 @@ final class TransferAgentAdapter {
       }
     }
     return null;
+  }
+
+  List<Map<String, Object?>> _sharedInputConsumptionBlocks(
+    TransferRequest request,
+    Map<String, TransferInputConsumption> consumptions,
+  ) {
+    if (!request.hasAgentInputs) return const <Map<String, Object?>>[];
+    final blocks = <Map<String, Object?>>[];
+    void check(
+      String input,
+      bool Function(TransferInputConsumption consumption) consumed,
+    ) {
+      final missing = <String>[
+        for (final name in request.names)
+          if (!consumed(consumptions[name] ?? TransferInputConsumption.empty))
+            name,
+      ];
+      if (missing.isEmpty) return;
+      final unused = missing.length == request.names.length;
+      blocks.add(<String, Object?>{
+        'code': unused
+            ? 'UNUSED_CONVERSION_INPUT'
+            : 'INAPPLICABLE_CONVERSION_INPUT',
+        'severity': 'error',
+        'input': input,
+        'message': unused
+            ? 'The shared Agent conversion input $input was not consumed by '
+                  'any resource in the batch; remove it or split the batch.'
+            : 'The shared Agent conversion input $input is not applicable to '
+                  '${missing.join(', ')}; every shared input must apply to '
+                  'every resource in the batch.',
+        if (!unused) 'names': missing,
+      });
+    }
+
+    final seenDecisions = <String>{};
+    for (final token in request.agent.decisions) {
+      if (!seenDecisions.add(token)) continue;
+      check(
+        '--decision $token',
+        (consumption) => consumption.decisions.contains(token),
+      );
+    }
+    for (final field in request.agent.sets.keys) {
+      check('--set $field', (consumption) => consumption.sets.contains(field));
+    }
+    for (final key in request.agent.references.keys) {
+      check(
+        '--reference $key',
+        (consumption) => consumption.references.contains(key),
+      );
+    }
+    if (request.agent.model != null) {
+      check('--model', (consumption) => consumption.model);
+    }
+    if (request.agent.tools.isNotEmpty) {
+      check('--tools', (consumption) => consumption.tools);
+    }
+    if (request.agent.effort != null) {
+      check('--effort', (consumption) => consumption.effort);
+    }
+    return blocks;
   }
 
   Future<List<TransferFileMutationResult>> _publishAll(

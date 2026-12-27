@@ -240,6 +240,9 @@ void validateTransferRequest(TransferRequest request) {
       exitCode: 4,
     );
   }
+  if (request.hasAgentInputs) {
+    _validateTransferAgentInputs(request.agent);
+  }
   if (request.hasAgentInputs && !request.involvesAgent) {
     throw MambaException(
       'Agent conversion inputs are valid only when an Agent participates '
@@ -278,4 +281,240 @@ void validateTransferRequest(TransferRequest request) {
       );
     }
   }
+}
+
+final RegExp _decisionSubjectPattern = RegExp(r'^[^\s:=]+(?::[^\s:=]+)*$');
+
+/// One syntactically valid token from the closed `--decision` vocabulary.
+final class _TransferDecision {
+  const _TransferDecision({
+    required this.token,
+    required this.kind,
+    required this.subject,
+    this.target,
+  });
+
+  final String token;
+  final String kind;
+  final String subject;
+
+  /// The explicit target in `map:<field>=<target>` form, or the final
+  /// operation/target segment of a `reference:` decision.
+  final String? target;
+
+  static _TransferDecision? parse(String token) {
+    if (token.isEmpty || token.trim() != token) return null;
+    final separator = token.indexOf(':');
+    if (separator <= 0 || separator == token.length - 1) return null;
+    final kind = token.substring(0, separator);
+    final remainder = token.substring(separator + 1);
+    if (kind == 'reference') {
+      final parts = remainder.split(':');
+      if (parts.length != 3 ||
+          parts.any(
+            (part) => part.isEmpty || part.trim() != part || part.contains('='),
+          )) {
+        return null;
+      }
+      return _TransferDecision(
+        token: token,
+        kind: kind,
+        subject: '${parts[0]}:${parts[1]}',
+        target: parts[2],
+      );
+    }
+    if (!const <String>{
+      'omit',
+      'map',
+      'inherit',
+      'widen',
+      'field',
+    }.contains(kind)) {
+      return null;
+    }
+    final equals = remainder.indexOf('=');
+    final subject = equals < 0 ? remainder : remainder.substring(0, equals);
+    final target = equals < 0 ? null : remainder.substring(equals + 1);
+    if (subject.isEmpty || !_decisionSubjectPattern.hasMatch(subject)) {
+      return null;
+    }
+    if (subject == '*') {
+      if (!const <String>{'omit', 'inherit', 'widen'}.contains(kind) ||
+          target != null) {
+        return null;
+      }
+    } else if (subject.contains('*')) {
+      return null;
+    }
+    if ((kind == 'omit' || kind == 'field') && target != null) return null;
+    if ((kind == 'map' || kind == 'inherit' || kind == 'widen') &&
+        target != null &&
+        (target.isEmpty || !_decisionSubjectPattern.hasMatch(target))) {
+      return null;
+    }
+    return _TransferDecision(
+      token: token,
+      kind: kind,
+      subject: subject,
+      target: target,
+    );
+  }
+}
+
+void _validateTransferAgentInputs(TransferAgentInputs inputs) {
+  final decisions = <_TransferDecision>[];
+  final seen = <String>{};
+  for (final token in inputs.decisions) {
+    final decision = _TransferDecision.parse(token);
+    if (decision == null) {
+      throw MambaException(
+        'Unknown --decision token "$token". Use omit:<field>, map:<field>, '
+        'inherit:<field>, widen:<field>, field:<field>, '
+        'reference:<kind>:<source>:<target|add|remove>, or the omit:*, '
+        'inherit:*, and widen:* wildcard forms.',
+        exitCode: 4,
+      );
+    }
+    if (seen.add(token)) decisions.add(decision);
+  }
+  _validateDecisionContradictions(decisions);
+  _validateTypedInputContradictions(inputs, decisions);
+}
+
+void _validateDecisionContradictions(List<_TransferDecision> decisions) {
+  for (var leftIndex = 0; leftIndex < decisions.length; leftIndex++) {
+    final left = decisions[leftIndex];
+    for (
+      var rightIndex = leftIndex + 1;
+      rightIndex < decisions.length;
+      rightIndex++
+    ) {
+      final right = decisions[rightIndex];
+      if (left.kind == 'reference' || right.kind == 'reference') {
+        _validateReferencePair(left, right);
+        continue;
+      }
+      if (!_decisionSubjectsOverlap(left.subject, right.subject)) continue;
+      if (left.kind == right.kind) {
+        if (left.target != right.target) {
+          _contradiction(left.token, right.token);
+        }
+        continue;
+      }
+      final pair = <String>{left.kind, right.kind};
+      if (pair.contains('omit') ||
+          pair.containsAll(<String>{'map', 'inherit'}) ||
+          pair.containsAll(<String>{'inherit', 'widen'})) {
+        _contradiction(left.token, right.token);
+      }
+    }
+  }
+}
+
+void _validateReferencePair(_TransferDecision left, _TransferDecision right) {
+  if (left.kind != 'reference' || right.kind != 'reference') {
+    final reference = left.kind == 'reference' ? left : right;
+    final decision = left.kind == 'reference' ? right : left;
+    if (reference.target != 'remove' &&
+        reference.target != 'add' &&
+        decision.kind == 'omit' &&
+        _decisionSubjectsOverlap(reference.subject, decision.subject)) {
+      _contradiction(reference.token, decision.token);
+    }
+    return;
+  }
+  if (left.subject != right.subject || left.target == right.target) return;
+  final remaps =
+      left.target != 'add' &&
+      left.target != 'remove' &&
+      right.target != 'add' &&
+      right.target != 'remove';
+  if (left.target == 'remove' ||
+      right.target == 'remove' ||
+      remaps ||
+      left.target == 'add' ||
+      right.target == 'add') {
+    _contradiction(left.token, right.token);
+  }
+}
+
+void _validateTypedInputContradictions(
+  TransferAgentInputs inputs,
+  List<_TransferDecision> decisions,
+) {
+  String? conflictingDecision(String subject) {
+    for (final decision in decisions) {
+      if (decision.kind == 'reference') continue;
+      if ((decision.kind == 'omit' || decision.kind == 'inherit') &&
+          _decisionSubjectsOverlap(subject, decision.subject)) {
+        return decision.token;
+      }
+    }
+    return null;
+  }
+
+  void requireNoDecisionConflict(String label, String subject) {
+    final conflict = conflictingDecision(subject);
+    if (conflict != null) _contradiction(label, conflict);
+  }
+
+  if (inputs.model != null) {
+    requireNoDecisionConflict('--model', 'model');
+    if (inputs.sets.containsKey('model')) {
+      _contradiction('--model', '--set model');
+    }
+  }
+  if (inputs.tools.isNotEmpty) {
+    requireNoDecisionConflict('--tools', 'tools');
+    if (inputs.sets.containsKey('tools') ||
+        inputs.sets.containsKey('allowed-tools')) {
+      _contradiction('--tools', '--set tools/allowed-tools');
+    }
+  }
+  if (inputs.effort != null) {
+    requireNoDecisionConflict('--effort', 'effort');
+    if (inputs.sets.containsKey('effort') ||
+        inputs.sets.containsKey('model_reasoning_effort') ||
+        inputs.sets.containsKey('thinking')) {
+      _contradiction('--effort', '--set effort');
+    }
+  }
+  for (final field in inputs.sets.keys) {
+    final conflict = conflictingDecision(field);
+    if (conflict != null) _contradiction('--set $field', conflict);
+  }
+  for (final entry in inputs.references.entries) {
+    for (final decision in decisions) {
+      if (decision.kind == 'reference' && decision.subject == entry.key) {
+        if (decision.target == 'remove') {
+          _contradiction('--reference ${entry.key}', decision.token);
+        }
+        if (decision.target != 'add' && decision.target != entry.value) {
+          _contradiction('--reference ${entry.key}', decision.token);
+        }
+      }
+      if (decision.kind == 'omit' &&
+          _decisionSubjectsOverlap(entry.key, decision.subject)) {
+        _contradiction('--reference ${entry.key}', decision.token);
+      }
+    }
+  }
+}
+
+bool _decisionSubjectsOverlap(String left, String right) {
+  if (left == '*' || right == '*') return true;
+  return _canonicalDecisionSubject(left) == _canonicalDecisionSubject(right);
+}
+
+String _canonicalDecisionSubject(String subject) => switch (subject) {
+  'model_reasoning_effort' || 'thinking' => 'effort',
+  'allowed-tools' => 'tools',
+  _ => subject,
+};
+
+Never _contradiction(String left, String right) {
+  throw MambaException(
+    'Contradictory Agent conversion inputs: $left conflicts with $right.',
+    exitCode: 4,
+  );
 }

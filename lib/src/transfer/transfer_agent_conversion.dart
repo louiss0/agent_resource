@@ -9,6 +9,27 @@ import '../services/prompt_inspection_service.dart';
 import 'transfer_profile.dart';
 import 'transfer_request.dart';
 
+/// The conversion inputs that were meaningful for one resource.
+final class TransferInputConsumption {
+  const TransferInputConsumption({
+    this.decisions = const <String>{},
+    this.sets = const <String>{},
+    this.references = const <String>{},
+    this.model = false,
+    this.tools = false,
+    this.effort = false,
+  });
+
+  static const empty = TransferInputConsumption();
+
+  final Set<String> decisions;
+  final Set<String> sets;
+  final Set<String> references;
+  final bool model;
+  final bool tools;
+  final bool effort;
+}
+
 /// The strict conversion account and rendered output of one Agent-related
 /// transfer conversion.
 final class TransferConversionOutcome {
@@ -19,6 +40,7 @@ final class TransferConversionOutcome {
     this.outputPath,
     this.planId,
     this.extra = const <String, Object?>{},
+    this.consumption = TransferInputConsumption.empty,
   });
 
   final List<Map<String, Object?>> entries;
@@ -30,6 +52,7 @@ final class TransferConversionOutcome {
   final String? outputPath;
   final String? planId;
   final Map<String, Object?> extra;
+  final TransferInputConsumption consumption;
 
   bool get blocked => blocks.isNotEmpty;
 }
@@ -42,10 +65,30 @@ final class TransferDecisions {
 
   final Set<String> _raw;
   final TransferAgentInputs _inputs;
+  final Set<String> _consumed = <String>{};
 
-  bool _has(String prefix, String field) =>
-      _raw.contains('$prefix:$field') ||
-      _raw.any((entry) => entry.startsWith('$prefix:$field='));
+  String? _match(String prefix, String field, {bool consume = true}) {
+    final exact = '$prefix:$field';
+    if (_raw.contains(exact)) {
+      if (consume) _consumed.add(exact);
+      return exact;
+    }
+    final equalsPrefix = '$exact=';
+    for (final entry in _raw) {
+      if (entry.startsWith(equalsPrefix)) {
+        if (consume) _consumed.add(entry);
+        return entry;
+      }
+    }
+    final wildcard = '$prefix:*';
+    if (_raw.contains(wildcard)) {
+      if (consume) _consumed.add(wildcard);
+      return wildcard;
+    }
+    return null;
+  }
+
+  bool _has(String prefix, String field) => _match(prefix, field) != null;
 
   bool omitted(String field) => _has('omit', field);
 
@@ -74,14 +117,17 @@ final class TransferDecisions {
 
   String? decisionToken(String field) {
     for (final prefix in const ['map', 'inherit', 'widen', 'omit', 'field']) {
-      for (final entry in _raw) {
-        if (entry == '$prefix:$field' || entry.startsWith('$prefix:$field=')) {
-          return entry;
-        }
-      }
+      final match = _match(prefix, field, consume: false);
+      if (match != null) return match;
     }
     return null;
   }
+
+  void consume(String token) {
+    if (_raw.contains(token)) _consumed.add(token);
+  }
+
+  Set<String> get consumed => Set<String>.unmodifiable(_consumed);
 
   Set<String> get all => _raw;
 }
@@ -124,6 +170,19 @@ final class TransferAgentConversionEngine {
     final entries = <Map<String, Object?>>[];
     final blocks = <Map<String, Object?>>[];
     final parsed = TransferDecisions(decisions, inputs: inputs);
+    final consumedSets = <String>{};
+    final consumedReferences = <String>{};
+    var consumedModel = false;
+    var consumedTools = false;
+    var consumedEffort = false;
+    TransferInputConsumption consumption() => TransferInputConsumption(
+      decisions: Set<String>.unmodifiable(parsed.consumed),
+      sets: Set<String>.unmodifiable(consumedSets),
+      references: Set<String>.unmodifiable(consumedReferences),
+      model: consumedModel,
+      tools: consumedTools,
+      effort: consumedEffort,
+    );
     final targetProfile = TransferProfileCatalog.profileFor(targetHarness);
     final promptTemplate =
         targetKind == TransferResourceKind.prompt &&
@@ -170,6 +229,9 @@ final class TransferAgentConversionEngine {
       );
     } else {
       targetFields['description'] = description;
+      if (inputs.sets.containsKey('description')) {
+        consumedSets.add('description');
+      }
       entry('description', 'represented');
     }
     if (!promptTemplate) {
@@ -191,12 +253,22 @@ final class TransferAgentConversionEngine {
       ..remove('developer_instructions');
     // Typed inputs replace or introduce target fields.
     if (inputs.model != null) {
-      targetFields['model'] = inputs.model;
-      entry(
-        'model',
-        'altered',
-        'explicit --model replacement; mapping decision implied',
-      );
+      if (!allowed.contains('model')) {
+        block(
+          'UNREPRESENTABLE_FIELD',
+          'The ${targetHarness.wireName} ${targetKind.name} target has no '
+              'model field for --model.',
+          'model',
+        );
+      } else {
+        targetFields['model'] = inputs.model;
+        consumedModel = true;
+        entry(
+          'model',
+          'altered',
+          'explicit --model replacement; mapping decision implied',
+        );
+      }
       sourceFields.remove('model');
     }
     if (inputs.tools.isNotEmpty) {
@@ -214,6 +286,7 @@ final class TransferAgentConversionEngine {
         );
       } else {
         targetFields[targetToolField] = inputs.tools;
+        consumedTools = true;
         entry(
           'tools',
           'altered',
@@ -235,6 +308,7 @@ final class TransferAgentConversionEngine {
         );
       } else {
         targetFields[targetEffortField] = inputs.effort;
+        consumedEffort = true;
         entry(
           'effort',
           'altered',
@@ -273,6 +347,9 @@ final class TransferAgentConversionEngine {
           );
           continue;
         }
+        if (inputs.sets.containsKey(targetKey)) {
+          consumedSets.add(targetKey);
+        }
         targetFields[targetKey] = inputs.sets.containsKey(targetKey)
             ? inputs.sets[targetKey]
             : value;
@@ -308,8 +385,10 @@ final class TransferAgentConversionEngine {
     for (final setEntry in inputs.sets.entries) {
       final field = setEntry.key;
       if (field == 'name' || field == 'description') {
-        if (field == 'name' && !promptTemplate)
+        if (field == 'name' && !promptTemplate) {
           targetFields['name'] = setEntry.value;
+          consumedSets.add(field);
+        }
         continue;
       }
       final supports = allowed.contains(field);
@@ -336,11 +415,22 @@ final class TransferAgentConversionEngine {
         continue;
       }
       targetFields[field] = setEntry.value;
+      consumedSets.add(field);
       entries.add(<String, Object?>{
         'field': field,
         'outcome': 'altered',
         'detail': 'explicit --set target-native field',
       });
+    }
+
+    if (inputs.references.isNotEmpty) {
+      block(
+        'UNSUPPORTED_CONVERSION_INPUT',
+        'The ${targetHarness.wireName} ${targetKind.name} target cannot '
+            'consume Agent association reference mappings; remove the '
+            '--reference input or explicitly remove each association.',
+        'references',
+      );
     }
 
     // Native association references must be mapped or explicitly removed.
@@ -352,10 +442,11 @@ final class TransferAgentConversionEngine {
         continue;
       }
       final key = '$kind:$refName';
-      final removed =
-          decisions.contains('reference:$key:remove') ||
-          decisions.contains('omit:$key') ||
-          parsed.omitted(key);
+      final removalDecision = 'reference:$key:remove';
+      final hasRemovalDecision = decisions.contains(removalDecision);
+      final omitted = parsed.omitted(key);
+      if (hasRemovalDecision) parsed.consume(removalDecision);
+      final removed = hasRemovalDecision || omitted;
       if (removed) {
         entry('reference:$key', 'omitted', 'explicit association removal');
         continue;
@@ -378,6 +469,7 @@ final class TransferAgentConversionEngine {
         entries: entries,
         blocks: blocks,
         files: const <String, String>{},
+        consumption: consumption(),
       );
     }
 
@@ -409,6 +501,7 @@ final class TransferAgentConversionEngine {
       blocks: const <Map<String, Object?>>[],
       files: files,
       outputPath: targetPath,
+      consumption: consumption(),
     );
   }
 
@@ -428,6 +521,19 @@ final class TransferAgentConversionEngine {
     final entries = <Map<String, Object?>>[];
     final blocks = <Map<String, Object?>>[];
     final parsed = TransferDecisions(decisions, inputs: inputs);
+    final consumedSets = <String>{};
+    final consumedReferences = <String>{};
+    var consumedModel = false;
+    var consumedTools = false;
+    var consumedEffort = false;
+    TransferInputConsumption consumption() => TransferInputConsumption(
+      decisions: Set<String>.unmodifiable(parsed.consumed),
+      sets: Set<String>.unmodifiable(consumedSets),
+      references: Set<String>.unmodifiable(consumedReferences),
+      model: consumedModel,
+      tools: consumedTools,
+      effort: consumedEffort,
+    );
     final harness = AgentHarness.values.singleWhere(
       (value) => value.name == targetHarness.wireName,
     );
@@ -453,7 +559,9 @@ final class TransferAgentConversionEngine {
           if (field != null) 'field': field,
         });
 
-    final description = sourceFields['description'];
+    final description = inputs.sets.containsKey('description')
+        ? inputs.sets['description']
+        : sourceFields['description'];
     if (description is! String || description.trim().isEmpty) {
       block(
         'MISSING_REQUIRED_FIELD',
@@ -462,6 +570,9 @@ final class TransferAgentConversionEngine {
       );
     } else {
       targetFields['description'] = description;
+      if (inputs.sets.containsKey('description')) {
+        consumedSets.add('description');
+      }
       entry('description', 'represented');
     }
     targetFields['name'] = name;
@@ -485,6 +596,7 @@ final class TransferAgentConversionEngine {
         );
       } else {
         targetFields['model'] = inputs.model;
+        consumedModel = true;
         entry('model', 'altered', 'explicit --model replacement');
       }
       remaining.remove('model');
@@ -498,6 +610,7 @@ final class TransferAgentConversionEngine {
         );
       } else {
         targetFields['tools'] = inputs.tools;
+        consumedTools = true;
         entry('tools', 'altered', 'explicit --tools replacement');
       }
       remaining.remove('tools');
@@ -512,6 +625,7 @@ final class TransferAgentConversionEngine {
         );
       } else {
         targetFields[effortKey] = inputs.effort;
+        consumedEffort = true;
         entry('effort', 'altered', 'explicit --effort replacement');
       }
       remaining.remove('effort');
@@ -545,6 +659,9 @@ final class TransferAgentConversionEngine {
             key,
           );
           continue;
+        }
+        if (inputs.sets.containsKey(targetKey)) {
+          consumedSets.add(targetKey);
         }
         targetFields[targetKey] = inputs.sets.containsKey(targetKey)
             ? inputs.sets[targetKey]
@@ -597,6 +714,7 @@ final class TransferAgentConversionEngine {
         continue;
       }
       targetFields[field] = setEntry.value;
+      consumedSets.add(field);
       entries.add(<String, Object?>{
         'field': field,
         'outcome': 'altered',
@@ -609,6 +727,7 @@ final class TransferAgentConversionEngine {
         entries: entries,
         blocks: blocks,
         files: const <String, String>{},
+        consumption: consumption(),
       );
     }
 
@@ -659,8 +778,10 @@ final class TransferAgentConversionEngine {
         blocks: blocks,
         files: const <String, String>{},
         outputPath: outputPath,
+        consumption: consumption(),
       );
     }
+    consumedReferences.addAll(inputs.references.keys);
     return TransferConversionOutcome(
       entries: entries,
       blocks: const <Map<String, Object?>>[],
@@ -671,6 +792,7 @@ final class TransferAgentConversionEngine {
         'targetProfile': planned.result.data['profile'],
         'runtimeEquivalence': 'notVerified',
       },
+      consumption: consumption(),
     );
   }
 
@@ -718,4 +840,114 @@ final class TransferAgentConversionEngine {
     }
     return jsonEncode(value);
   }
+}
+
+/// Expands wildcard decisions into the concrete source-field vocabulary the
+/// shared Agent conversion engine understands. The original wildcard token is
+/// retained by callers for batch accounting.
+Set<String> expandTransferWildcardDecisions(
+  Iterable<String> decisions,
+  Iterable<String> sourceFields,
+) {
+  final expanded = <String>{};
+  final fields = sourceFields
+      .where(
+        (field) =>
+            field != 'name' &&
+            field != 'description' &&
+            field != 'developer_instructions' &&
+            field != 'instructions',
+      )
+      .toSet();
+  for (final token in decisions) {
+    if (token == 'omit:*' || token == 'inherit:*') {
+      final prefix = token.substring(0, token.length - 1);
+      expanded.addAll(fields.map((field) => '$prefix$field'));
+    } else if (token == 'widen:*' &&
+        (fields.contains('tools') || fields.contains('allowed-tools'))) {
+      expanded.add('widen:tools');
+    }
+  }
+  return expanded;
+}
+
+/// Builds the per-resource input consumption account for the shared
+/// Agent-to-Agent conversion service after it produced a ready plan.
+TransferInputConsumption transferAgentConversionConsumption({
+  required AgentInspectionReport inspection,
+  required TransferAgentInputs inputs,
+  required Iterable<String> decisions,
+  required List<Map<String, Object?>> fields,
+}) {
+  final consumedDecisions = <String>{};
+  const consumedOutcomes = <String>{
+    'altered',
+    'inherited',
+    'omitted',
+    'represented',
+  };
+  for (final field in fields) {
+    final outcome = field['outcome'];
+    final decision = field['decision'];
+    if (outcome is! String ||
+        !consumedOutcomes.contains(outcome) ||
+        decision is! String) {
+      continue;
+    }
+    consumedDecisions.addAll(_matchingDecisionTokens(decisions, decision));
+  }
+  final targetTools = inputs.tools.isNotEmpty
+      ? inputs.tools
+      : inputs.sets['tools'];
+  final sourceTools =
+      inspection.nativeFields['tools'] ??
+      inspection.nativeFields['allowed-tools'];
+  if (_broadensTransferTools(sourceTools, targetTools)) {
+    consumedDecisions.addAll(_matchingDecisionTokens(decisions, 'widen:tools'));
+  }
+  return TransferInputConsumption(
+    decisions: Set<String>.unmodifiable(consumedDecisions),
+    sets: Set<String>.unmodifiable(inputs.sets.keys),
+    references: Set<String>.unmodifiable(inputs.references.keys),
+    model: inputs.model != null,
+    tools: inputs.tools.isNotEmpty,
+    effort: inputs.effort != null,
+  );
+}
+
+Iterable<String> _matchingDecisionTokens(
+  Iterable<String> tokens,
+  String consumedDecision,
+) sync* {
+  final separator = consumedDecision.indexOf(':');
+  if (separator <= 0) return;
+  final kind = consumedDecision.substring(0, separator);
+  final subject = consumedDecision.substring(separator + 1);
+  for (final token in tokens) {
+    if (token == consumedDecision ||
+        token == '$kind:*' ||
+        token.startsWith('$kind:$subject=')) {
+      yield token;
+    }
+  }
+}
+
+bool _broadensTransferTools(Object? source, Object? target) {
+  final sourceNames = _transferToolNames(source);
+  final targetNames = _transferToolNames(target);
+  return sourceNames.isNotEmpty &&
+      targetNames.difference(sourceNames).isNotEmpty;
+}
+
+Set<String> _transferToolNames(Object? value) {
+  final names = <String>[];
+  if (value is List) {
+    names.addAll(value.whereType<String>());
+  } else if (value is String) {
+    names.addAll(value.split(','));
+  }
+  return names
+      .map((entry) => entry.trim().toLowerCase())
+      .where((entry) => entry.isNotEmpty)
+      .toSet();
 }
