@@ -130,7 +130,23 @@ Review correctness.
       ...context(),
     ]);
     final report = jsonOf(result);
+    expect(report['schemaVersion'], 1);
     expect(report['outcome'], 'transferred', reason: report.toString());
+    final fields = (report['data']! as Map)['fields']! as List;
+    expect(fields, isNotEmpty);
+    for (final rawField in fields) {
+      final field = rawField! as Map;
+      expect(
+        field.keys,
+        containsAll(<String>[
+          'sourcePath',
+          'targetPath',
+          'sourceProfile',
+          'outcome',
+          'decision',
+        ]),
+      );
+    }
     final target = '${project.path}/.codex/agents/reviewer.toml';
     expect(fs.file(target).existsSync(), isTrue);
     final content = fs.file(target).readAsStringSync();
@@ -200,8 +216,15 @@ Review correctness.
       ...context(),
     ]);
     final report = jsonOf(result);
+    expect(report['schemaVersion'], 2);
     expect(report['command'], 'transfer skill');
+    expect(report.containsKey('data'), isFalse);
     expect(report['outcome'], 'transferred', reason: report.toString());
+    expect(report['groups'], isA<List<Object?>>());
+    expect(report['destinations'], isA<List<Object?>>());
+    expect(report['conversion'], isA<Map<String, Object?>>());
+    final conversion = report['conversion']! as Map;
+    expect(conversion['items'], isA<List<Object?>>());
     final target = '${home.path}/.claude/agents/review.md';
     expect(fs.file(target).existsSync(), isTrue);
     expect(fs.file(target).readAsStringSync(), contains('Review correctness.'));

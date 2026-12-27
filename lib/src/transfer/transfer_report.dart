@@ -1,13 +1,24 @@
 import 'dart:convert';
 
-/// A versioned, kind-owned transfer report.
+import '../mcp/mcp_redaction.dart';
+
+/// The common behavior of one versioned transfer report.
 ///
-/// Skill/Prompt, Agent, and MCP reports share the stable outer envelope while
-/// their operation data keeps the kind-specific schema owned by the invoked
-/// source command. Text and JSON disclose the same facts; credential values
-/// are redacted by the MCP adapter before they reach this type.
-final class TransferReport {
-  const TransferReport({
+/// The concrete report type is selected by the source-kind adapter. Recovery
+/// retains the generic schema-1 shape, Agent transfer uses the lifecycle
+/// conversion envelope, MCP transfer uses the centrally redacted MCP
+/// envelope, and Skill/Prompt transfer promotes the schema-2 transfer
+/// evidence fields instead of hiding them under a least-common-denominator
+/// `data` object.
+abstract class TransferReport {
+  factory TransferReport({
+    required String command,
+    required String outcome,
+    required Map<String, Object?> data,
+    List<Map<String, Object?>> diagnostics,
+  }) = GenericTransferReport;
+
+  const TransferReport._({
     required this.command,
     required this.outcome,
     required this.data,
@@ -16,18 +27,23 @@ final class TransferReport {
 
   final String command;
   final String outcome;
+
+  /// The kind-owned operation facts used to construct the report envelope.
+  ///
+  /// Envelope shapes that natively contain `data` serialize this value under
+  /// that key. The schema-2 Skill/Prompt report promotes these facts to the
+  /// top level instead.
   final Map<String, Object?> data;
   final List<Map<String, Object?>> diagnostics;
 
   bool get failed => outcome == 'blocked' || outcome == 'refused';
 
-  Map<String, Object?> envelope() => <String, Object?>{
-    'schemaVersion': 1,
-    'command': command,
-    'outcome': outcome,
-    'data': data,
-    'diagnostics': diagnostics,
-  };
+  /// The versioned JSON contract owned by the concrete report type.
+  Map<String, Object?> envelope();
+
+  /// The operation facts rendered in text. This deliberately mirrors the
+  /// JSON operation payload rather than the transport envelope keys.
+  Map<String, Object?> textBody();
 
   String renderText() {
     final buffer = StringBuffer()..writeln('$command: $outcome');
@@ -54,10 +70,129 @@ final class TransferReport {
       }
     }
 
-    render(data, '');
-    render(<String, Object?>{'diagnostics': diagnostics}, '');
+    render(textBody(), '');
+    render(<String, Object?>{'diagnostics': textDiagnostics()}, '');
     return buffer.toString();
   }
+
+  /// The diagnostics disclosed by [renderText]. MCP overrides this together
+  /// with its JSON envelope so both surfaces pass through central redaction.
+  List<Map<String, Object?>> textDiagnostics() => diagnostics;
+}
+
+/// The generic transfer report retained by the common recovery hierarchy.
+final class GenericTransferReport extends TransferReport {
+  const GenericTransferReport({
+    required super.command,
+    required super.outcome,
+    required super.data,
+    super.diagnostics,
+  }) : super._();
+
+  @override
+  Map<String, Object?> envelope() => <String, Object?>{
+    'schemaVersion': 1,
+    'command': command,
+    'outcome': outcome,
+    'data': data,
+    'diagnostics': diagnostics,
+  };
+
+  @override
+  Map<String, Object?> textBody() => data;
+}
+
+/// The schema-2 report owned by `transfer skill` and `transfer prompt`.
+///
+/// Its top level evolves the original Skill/Prompt transfer evidence shape:
+/// plan and transaction identity, groups, destinations, publication and
+/// retirement evidence are siblings of `command` and `outcome`, not nested
+/// operation data. Cross-kind target details remain inside the destination
+/// or item accounts so the source command's outer schema stays stable.
+final class SkillPromptTransferReport extends TransferReport {
+  const SkillPromptTransferReport({
+    required super.command,
+    required super.outcome,
+    required super.data,
+    super.diagnostics,
+  }) : super._();
+
+  static const int schemaVersion = 2;
+
+  @override
+  Map<String, Object?> envelope() => <String, Object?>{
+    'schemaVersion': schemaVersion,
+    ...data,
+    'command': command,
+    'outcome': outcome,
+    'diagnostics': diagnostics,
+  };
+
+  @override
+  Map<String, Object?> textBody() => data;
+}
+
+/// The Agent conversion/lifecycle-shaped report owned by `transfer agent`.
+/// Skill/Prompt source commands keep their schema-2 outer envelope even when
+/// this adapter family performs the target-side Agent conversion work.
+final class AgentTransferReport extends TransferReport {
+  const AgentTransferReport({
+    required super.command,
+    required super.outcome,
+    required super.data,
+    super.diagnostics,
+  }) : super._();
+
+  static const int schemaVersion = 1;
+
+  @override
+  Map<String, Object?> envelope() => <String, Object?>{
+    'schemaVersion': schemaVersion,
+    'command': command,
+    'outcome': outcome,
+    'data': data,
+    'diagnostics': diagnostics,
+  };
+
+  @override
+  Map<String, Object?> textBody() => data;
+}
+
+/// The versioned MCP envelope used by `transfer mcp`.
+///
+/// Redaction is centralized here, matching [McpEnvelope]: raw adapter data
+/// may pass through this object internally, but neither JSON nor text can
+/// disclose credential-shaped values or unsanitized endpoint values.
+final class McpTransferReport extends TransferReport {
+  const McpTransferReport({
+    required super.command,
+    required super.outcome,
+    required super.data,
+    super.diagnostics,
+  }) : super._();
+
+  static const int schemaVersion = 1;
+
+  Map<String, Object?> _redactedData() => McpRedaction.redactMap(data);
+
+  List<Map<String, Object?>> _redactedDiagnostics() => <Map<String, Object?>>[
+    for (final diagnostic in diagnostics) McpRedaction.redactMap(diagnostic),
+  ];
+
+  @override
+  Map<String, Object?> envelope() => <String, Object?>{
+    'schemaVersion': schemaVersion,
+    'command': command,
+    'outcome': outcome,
+    'data': _redactedData(),
+    'diagnostics': _redactedDiagnostics(),
+  };
+
+  @override
+  Map<String, Object?> textBody() => _redactedData();
+
+  @override
+  List<Map<String, Object?>> textDiagnostics() => _redactedDiagnostics();
 }
 
 String renderTransferReport(

@@ -9,6 +9,7 @@ import 'package:agent_resource/src/mcp/mcp_types.dart';
 import 'package:agent_resource/src/services/lifecycle_state_service.dart';
 import 'package:agent_resource/src/transfer/transfer_mcp_adapter.dart';
 import 'package:agent_resource/src/transfer/transfer_profile.dart';
+import 'package:agent_resource/src/transfer/transfer_report.dart';
 import 'package:agent_resource/src/transfer/transfer_request.dart';
 import 'package:file/chroot.dart';
 import 'package:file/file.dart' as fslib;
@@ -175,6 +176,46 @@ void main() {
       );
     },
   );
+
+  test('MCP report redacts credential-shaped data and diagnostics', () {
+    const secret = 'central-redaction-secret';
+    const endpointSecret = 'endpoint-user-secret';
+    final report = McpTransferReport(
+      command: 'transfer mcp',
+      outcome: 'planned',
+      data: <String, Object?>{
+        'env': <String, Object?>{
+          'API_KEY': secret,
+          'SAFE_REFERENCE': r'${SAFE_TOKEN}',
+        },
+        'endpoint':
+            'https://user:$endpointSecret@example.com/mcp?token=query-secret',
+      },
+      diagnostics: <Map<String, Object?>>[
+        <String, Object?>{
+          'code': 'REAUTHENTICATION_MAY_BE_REQUIRED',
+          'severity': 'warning',
+          'message': 'Credential material was not copied.',
+          'details': <String, Object?>{
+            'headers': <String, Object?>{'Authorization': 'Bearer $secret'},
+            'endpoint':
+                'https://user:$endpointSecret@example.com/mcp?token=query-secret',
+          },
+        },
+      ],
+    );
+
+    final json = jsonEncode(report.envelope());
+    final text = report.renderText();
+    for (final output in <String>[json, text]) {
+      expect(output, isNot(contains(secret)));
+      expect(output, isNot(contains(endpointSecret)));
+      expect(output, isNot(contains('query-secret')));
+      expect(output, contains('<redacted>'));
+      expect(output, contains(r'${SAFE_TOKEN}'));
+      expect(output, contains('https://example.com/mcp'));
+    }
+  });
 
   test('refuses unrepresentable fields unless explicitly omitted', () async {
     writeFile('${project.path}/.codex/config.toml', '''

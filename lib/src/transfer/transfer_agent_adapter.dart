@@ -318,7 +318,8 @@ final class TransferAgentAdapter {
       );
     }
     if (request.dryRun) {
-      return TransferReport(
+      return _reportForRequest(
+        request,
         command: command,
         outcome: 'planned',
         data: _data(request, items, transactionId: null),
@@ -329,7 +330,8 @@ final class TransferAgentAdapter {
       mutations,
       boundRoles: boundRoles,
     );
-    return TransferReport(
+    return _reportForRequest(
+        request,
       command: command,
       outcome: 'transferred',
       data: _data(
@@ -486,7 +488,8 @@ final class TransferAgentAdapter {
         },
     ];
     if (request.dryRun) {
-      return TransferReport(
+      return _reportForRequest(
+        request,
         command: command,
         outcome: 'planned',
         data: _data(request, items, transactionId: null),
@@ -504,7 +507,8 @@ final class TransferAgentAdapter {
       items[index]['transactionId'] = evidenceRecord.transactionId;
       items[index]['phase'] = evidenceRecord.phase;
     }
-    return TransferReport(
+    return _reportForRequest(
+        request,
       command: command,
       outcome: 'transferred',
       data: _data(
@@ -664,6 +668,7 @@ final class TransferAgentAdapter {
       consumptions[selected.name] = conversion.consumption;
       items.add(<String, Object?>{
         'name': selected.name,
+        'sourcePath': view.path,
         'outputPath': outputPath,
         'fields': conversion.entries,
         'planId': conversion.planId,
@@ -688,14 +693,16 @@ final class TransferAgentAdapter {
       );
     }
     if (request.dryRun) {
-      return TransferReport(
+      return _reportForRequest(
+        request,
         command: command,
         outcome: 'planned',
         data: _data(request, items, transactionId: null),
       );
     }
     final published = await _publishAll(request, mutations);
-    return TransferReport(
+    return _reportForRequest(
+        request,
       command: command,
       outcome: 'transferred',
       data: _data(
@@ -1051,8 +1058,9 @@ final class TransferAgentAdapter {
     }
     final definition = <String, Object?>{};
     if (request.agent.model != null) definition['model'] = request.agent.model;
-    if (request.agent.tools.isNotEmpty)
+    if (request.agent.tools.isNotEmpty) {
       definition['tools'] = request.agent.tools;
+    }
     if (request.agent.effort != null) {
       final key = HarnessCatalog.instance.agentSpecById(request.to).effortKey;
       if (key != null) definition[key] = request.agent.effort;
@@ -1768,51 +1776,265 @@ final class TransferAgentAdapter {
     return <TransferFileMutationResult>[result];
   }
 
+  TransferReport _reportForRequest(
+    TransferRequest request, {
+    required String command,
+    required String outcome,
+    required Map<String, Object?> data,
+    List<Map<String, Object?>> diagnostics = const <Map<String, Object?>>[],
+  }) {
+    if (request.sourceKind == TransferResourceKind.skill ||
+        request.sourceKind == TransferResourceKind.prompt) {
+      return SkillPromptTransferReport(
+        command: command,
+        outcome: outcome,
+        data: _instructionSourceOperationData(request, data),
+        diagnostics: diagnostics,
+      );
+    }
+    return AgentTransferReport(
+      command: command,
+      outcome: outcome,
+      data: data,
+      diagnostics: diagnostics,
+    );
+  }
+
+  /// Preserves the schema-2 Skill/Prompt transfer envelope for conversions
+  /// whose conversion work is delegated to this adapter. The detailed Agent
+  /// conversion account remains nested under `conversion`; it must not replace
+  /// the source command's operation evidence shape.
+  Map<String, Object?> _instructionSourceOperationData(
+    TransferRequest request,
+    Map<String, Object?> data,
+  ) {
+    final items = _mapList(data['items']);
+    final groups = <Map<String, Object?>>[
+      for (final item in items)
+        if (item['sourcePath'] is String)
+          <String, Object?>{
+            'path': item['sourcePath'],
+            'occurrenceIds': const <Object?>[],
+            'retainedOccurrenceIds': const <Object?>[],
+          },
+    ];
+    final destinations = <Map<String, Object?>>[
+      for (final item in items)
+        if (item['outputPath'] is String || item['targetLocation'] is String)
+          <String, Object?>{
+            'namespace':
+                '${request.toScope.name}/${request.to.wireName}/${request.targetKind.name}',
+            'targetPath': item['outputPath'] ?? item['targetLocation'],
+            'occurrenceIds': const <Object?>[],
+            'conversions': <Map<String, Object?>>[
+              <String, Object?>{
+                'entries': item['fields'] ?? const <Object?>[],
+                'blocks': item['blocks'] ?? const <Object?>[],
+                'renderedFiles': const <Object?>[],
+              },
+            ],
+          },
+    ];
+    final firstPlanId = items
+        .map((item) => item['planId'])
+        .whereType<String>()
+        .firstOrNull;
+    return <String, Object?>{
+      'kind': request.sourceKind.name,
+      'targetKind': request.targetKind.name,
+      'dryRun': request.dryRun,
+      'names': request.names,
+      'source': data['source'],
+      'target': data['target'],
+      'planId':
+          firstPlanId ??
+          'transfer-${request.sourceKind.name}-${request.names.join(',')}-batch',
+      'groups': groups,
+      'destinations': destinations,
+      if (data['blocks'] is List) 'blocks': data['blocks'],
+      'conversion': <String, Object?>{
+        'items': items,
+        'fields': data['fields'] ?? const <Object?>[],
+        'runtimeEquivalence': data['runtimeEquivalence'],
+        'compatibility': data['compatibility'],
+      },
+      if (data.containsKey('transactionId')) ...<String, Object?>{
+        'transactionId': data['transactionId'],
+        'phase': 'committed',
+      },
+    };
+  }
+
   Map<String, Object?> _data(
     TransferRequest request,
     List<Map<String, Object?>> items, {
     required Object? transactionId,
-  }) => <String, Object?>{
-    'kind': request.sourceKind.name,
-    'targetKind': request.targetKind.name,
-    'dryRun': request.dryRun,
-    'names': request.names,
-    'source': <String, Object?>{
-      'harness': request.from.wireName,
-      'scope': request.fromScope.name,
-    },
-    'target': <String, Object?>{
-      'harness': request.to.wireName,
-      'scope': request.toScope.name,
-    },
-    'items': items,
-    if (transactionId != null) 'transactionId': transactionId,
-    'runtimeEquivalence': 'notVerified',
-    'compatibility': <String, Object?>{
-      'basis': 'latest-documentation-targeted',
-      'targetBaseline': TransferProfileCatalog.profileFor(request.to)
-          .documentationBaseline,
-    },
-  };
+  }) {
+    final normalizedItems = _normalizedItems(request, items);
+    final fields = <Map<String, Object?>>[
+      for (final item in normalizedItems)
+        for (final field in _mapList(item['fields']))
+          <String, Object?>{
+            ...field,
+            if (normalizedItems.length > 1 && item['name'] is String)
+              'resource': item['name'],
+          },
+    ];
+    return <String, Object?>{
+      'kind': request.sourceKind.name,
+      'targetKind': request.targetKind.name,
+      'dryRun': request.dryRun,
+      'names': request.names,
+      'source': <String, Object?>{
+        'harness': request.from.wireName,
+        'scope': request.fromScope.name,
+      },
+      'target': <String, Object?>{
+        'harness': request.to.wireName,
+        'scope': request.toScope.name,
+      },
+      'items': normalizedItems,
+      'fields': fields,
+      'ready': true,
+      'sourcePreserved': false,
+      'transactionId': ?transactionId,
+      'runtimeEquivalence': 'notVerified',
+      'compatibility': <String, Object?>{
+        'basis': 'latest-documentation-targeted',
+        'targetBaseline': TransferProfileCatalog.profileFor(request.to)
+            .documentationBaseline,
+      },
+    };
+  }
 
   TransferReport _blocked(
     String command,
     TransferRequest request,
     List<Map<String, Object?>> blocks, {
     Map<String, Object?> data = const <String, Object?>{},
-  }) => TransferReport(
-    command: command,
-    outcome: 'blocked',
-    data: <String, Object?>{
-      'kind': request.sourceKind.name,
-      'targetKind': request.targetKind.name,
-      'dryRun': request.dryRun,
-      'names': request.names,
-      'blocks': blocks,
-      ...data,
-    },
-    diagnostics: blocks,
-  );
+  }) {
+    final normalized = Map<String, Object?>.of(data);
+    if (normalized['items'] is List) {
+      normalized['items'] = _normalizedItems(
+        request,
+        _mapList(normalized['items']),
+      );
+    }
+    return _reportForRequest(
+        request,
+      command: command,
+      outcome: 'blocked',
+      data: <String, Object?>{
+        'kind': request.sourceKind.name,
+        'targetKind': request.targetKind.name,
+        'dryRun': request.dryRun,
+        'names': request.names,
+        'blocks': blocks,
+        ...normalized,
+      },
+      diagnostics: blocks,
+    );
+  }
+
+  List<Map<String, Object?>> _normalizedItems(
+    TransferRequest request,
+    List<Map<String, Object?>> items,
+  ) => <Map<String, Object?>>[
+    for (final item in items)
+      <String, Object?>{
+        ...item,
+        if (item.containsKey('fields'))
+          'fields': _normalizedFieldAccounts(
+            request,
+            item['fields'],
+            sourceProfile: item['sourceProfile'] as String?,
+          ),
+      },
+  ];
+
+  List<Map<String, Object?>> _normalizedFieldAccounts(
+    TransferRequest request,
+    Object? rawFields, {
+    String? sourceProfile,
+  }) {
+    final result = <Map<String, Object?>>[];
+    for (final raw in _mapList(rawFields)) {
+      final entry = Map<String, Object?>.of(raw);
+      final legacyField = entry.remove('field');
+      final sourcePath = entry['sourcePath'] ?? legacyField;
+      final outcome = entry['outcome'];
+      final detail = entry['detail'];
+      final normalized = <String, Object?>{
+        'sourcePath': sourcePath,
+        'targetPath': entry.containsKey('targetPath')
+            ? entry['targetPath']
+            : _inferredTransferTargetPath(request, sourcePath),
+        'sourceProfile':
+            entry['sourceProfile'] ??
+            sourceProfile ??
+            '${request.from.wireName}-transfer-source',
+        'outcome': outcome,
+        'decision': entry.containsKey('decision')
+            ? entry['decision']
+            : _inferredTransferDecision(sourcePath, detail),
+      };
+      for (final extra in entry.entries) {
+        if (!normalized.containsKey(extra.key)) {
+          normalized[extra.key] = extra.value;
+        }
+      }
+      result.add(normalized);
+    }
+    return List<Map<String, Object?>>.unmodifiable(result);
+  }
+
+  Object? _inferredTransferTargetPath(
+    TransferRequest request,
+    Object? sourcePath,
+  ) {
+    if (sourcePath is! String || sourcePath.startsWith('reference:')) {
+      return null;
+    }
+    if (sourcePath == 'instructions') return null;
+    if (request.targetKind == TransferResourceKind.agent) {
+      if (sourcePath == 'allowed-tools') return 'tools';
+      if (sourcePath == 'effort' ||
+          sourcePath == 'thinking' ||
+          sourcePath == 'model_reasoning_effort') {
+        return HarnessCatalog.instance.agentSpecById(request.to).effortKey ??
+            sourcePath;
+      }
+      return sourcePath;
+    }
+    if (sourcePath == 'tools') return 'allowed-tools';
+    return sourcePath;
+  }
+
+  Object? _inferredTransferDecision(Object? sourcePath, Object? detail) {
+    if (sourcePath is! String || detail is! String) return null;
+    if (detail.contains('--model')) return 'map:model';
+    if (detail.contains('--tools')) return 'map:tools';
+    if (detail.contains('--effort')) return 'map:effort';
+    if (detail.contains('--set')) return 'map:$sourcePath';
+    if (detail.contains('explicitly omitted') ||
+        detail.contains('explicit association removal')) {
+      return sourcePath.startsWith('reference:')
+          ? '$sourcePath:remove'
+          : 'omit:$sourcePath';
+    }
+    if (detail.contains('explicit conversion decision')) {
+      return 'map:$sourcePath';
+    }
+    return null;
+  }
+}
+
+List<Map<String, Object?>> _mapList(Object? value) {
+  if (value is! List) return const <Map<String, Object?>>[];
+  return <Map<String, Object?>>[
+    for (final item in value)
+      if (item is Map) Map<String, Object?>.from(item),
+  ];
 }
 
 String? _occurrenceName(Map<String, Object?> occurrence) {

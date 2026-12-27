@@ -115,8 +115,13 @@ void main() {
       ...context(),
     ]);
     final report = jsonOf(result);
+    expect(report['schemaVersion'], 2);
     expect(report['command'], 'transfer skill');
     expect(report['outcome'], 'planned');
+    expect(report.containsKey('data'), isFalse);
+    expect(report['planId'], isA<String>());
+    expect(report['groups'], isA<List<Object?>>());
+    expect(report['destinations'], isA<List<Object?>>());
     expect(
       fs.typeSync('${project.path}/.claude/skills/review'),
       fslib.FileSystemEntityType.directory,

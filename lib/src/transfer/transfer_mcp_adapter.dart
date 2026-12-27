@@ -419,7 +419,7 @@ final class TransferMcpAdapter {
       for (final item in planned) item.toJson(),
     ];
     if (request.dryRun) {
-      return TransferReport(
+      return McpTransferReport(
         command: command,
         outcome: 'planned',
         data: _data(request, itemData, null),
@@ -469,7 +469,7 @@ final class TransferMcpAdapter {
         exitCode: 6,
       );
     }
-    return TransferReport(
+    return McpTransferReport(
       command: command,
       outcome: 'transferred',
       data: _data(
@@ -1188,7 +1188,7 @@ final class TransferMcpAdapter {
       'scope': request.toScope.name,
     },
     'items': items,
-    if (transactionId != null) 'transactionId': transactionId,
+    'transactionId': ?transactionId,
     'runtimeEquivalence': 'notVerified',
     'compatibility': <String, Object?>{
       'basis': 'latest-documentation-targeted',
@@ -1201,7 +1201,7 @@ final class TransferMcpAdapter {
     String command,
     TransferRequest request,
     List<Map<String, Object?>> blocks,
-  ) => TransferReport(
+  ) => McpTransferReport(
     command: command,
     outcome: 'blocked',
     data: <String, Object?>{

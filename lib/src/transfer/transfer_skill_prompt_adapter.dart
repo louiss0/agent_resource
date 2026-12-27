@@ -201,7 +201,15 @@ final class TransferSkillPromptAdapter {
         request,
         blocks,
         data: <String, Object?>{
-          if (plan != null) 'plan': plan.toJson(),
+          if (plan != null)
+            ...<String, Object?>{
+              'planId': plan.planId,
+              'requests': [for (final item in plan.requests) item.toJson()],
+              'groups': [for (final item in plan.groups) item.toJson()],
+              'destinations': [
+                for (final item in plan.destinations) item.toJson(),
+              ],
+            },
           'dryRun': request.dryRun,
         },
       );
@@ -221,7 +229,7 @@ final class TransferSkillPromptAdapter {
         },
     ];
     if (request.dryRun) {
-      return TransferReport(
+      return SkillPromptTransferReport(
         command: command,
         outcome: 'planned',
         data: _data(request, plan, null, managed: managedData),
@@ -244,7 +252,7 @@ final class TransferSkillPromptAdapter {
       managedData[index]['transactionId'] = evidence.transactionId;
       managedData[index]['phase'] = evidence.phase;
     }
-    return TransferReport(
+    return SkillPromptTransferReport(
       command: command,
       outcome: 'transferred',
       data: _data(
@@ -383,7 +391,7 @@ final class TransferSkillPromptAdapter {
       if (transaction != null) transaction.transactionId,
       ...managedTransactions,
     ];
-    return <String, Object?>{
+    final result = <String, Object?>{
       'kind': request.sourceKind.name,
       'targetKind': request.targetKind.name,
       'dryRun': request.dryRun,
@@ -396,20 +404,38 @@ final class TransferSkillPromptAdapter {
         'harness': request.to.wireName,
         'scope': request.toScope.name,
       },
-      if (plan != null) 'plan': plan.toJson(),
-      if (transaction != null) 'transaction': transaction.toJson(),
-      if (transactionIds.isNotEmpty)
-        'transactionId': transactionIds.length == 1
-            ? transactionIds.single
-            : transactionIds,
-      if (managed.isNotEmpty) 'managed': managed,
-      'runtimeEquivalence': 'notVerified',
-      'compatibility': <String, Object?>{
-        'basis': 'latest-documentation-targeted',
-        'targetBaseline': targetProfile.documentationBaseline,
-        'compatibility': targetProfile.compatibility.name,
-      },
     };
+    final planJson = plan?.toJson();
+    if (planJson != null) {
+      result['requests'] = planJson['requests'];
+      result['blocks'] = planJson['blocks'];
+    }
+    final transactionJson = transaction?.toJson();
+    if (transactionJson != null) {
+      // The schema-2 evidence fields are the report's top-level contract.
+      // They already carry the complete group, destination, conversion,
+      // publication, retirement, and staged-verification account.
+      for (final entry in transactionJson.entries) {
+        if (entry.key != 'schemaVersion') result[entry.key] = entry.value;
+      }
+    } else if (planJson != null) {
+      result['planId'] = planJson['planId'];
+      result['groups'] = planJson['groups'];
+      result['destinations'] = planJson['destinations'];
+    }
+    if (transactionIds.isNotEmpty) {
+      result['transactionId'] = transactionIds.length == 1
+          ? transactionIds.single
+          : transactionIds;
+    }
+    if (managed.isNotEmpty) result['managed'] = managed;
+    result['runtimeEquivalence'] = 'notVerified';
+    result['compatibility'] = <String, Object?>{
+      'basis': 'latest-documentation-targeted',
+      'targetBaseline': targetProfile.documentationBaseline,
+      'compatibility': targetProfile.compatibility.name,
+    };
+    return result;
   }
 
   TransferReport _blocked(
@@ -417,7 +443,7 @@ final class TransferSkillPromptAdapter {
     TransferRequest request,
     List<Map<String, Object?>> blocks, {
     Map<String, Object?> data = const <String, Object?>{},
-  }) => TransferReport(
+  }) => SkillPromptTransferReport(
     command: command,
     outcome: 'blocked',
     data: <String, Object?>{
