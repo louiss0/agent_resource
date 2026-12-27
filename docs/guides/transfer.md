@@ -69,6 +69,10 @@ all-or-nothing; MCP is always separate from file/directory-oriented
 instruction-resource transactions, and the review makes those boundaries
 visible.
 
+Bare `transfer --scope user|project|all` filters which discovered occurrences
+the board displays; the default is `all`, and filtering never changes the
+underlying discovery boundary or the available literal namespaces.
+
 ## Ownership and move semantics
 
 Managed and unmanaged resources are supported. Ownership-unverified

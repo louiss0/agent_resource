@@ -23,6 +23,19 @@ typedef TransferInteractiveLane = Future<List<TransferMoveRequest>?> Function(
   TransferInventory inventory,
 );
 
+/// The visibility filter of the transfer board.
+///
+/// Filtering changes only which occurrences the board displays; discovery
+/// still covers both user and project scopes.
+enum TransferBoardScope { all, user, project }
+
+final _boardScope = ChoiceOption.withDefault(
+  'scope',
+  choices: TransferBoardScope.values,
+  defaultValue: TransferBoardScope.all,
+  description: 'Scope visible on the transfer board.',
+);
+
 const String _legacyMoveMessage =
     'The modal --move occurrence interface was removed. Use '
     '`agent-resource transfer <skill|prompt|agent|mcp> --name <name> '
@@ -40,9 +53,6 @@ const String _legacyApplyMessage =
 const String _legacyInteractiveMessage =
     'The transfer board is bare `agent-resource transfer`. Direct commands '
     'prompt only on a TTY for missing conversion decisions.';
-const String _legacyScopeMessage =
-    'The --scope filter was removed; use explicit --from-scope and '
-    '--to-scope selectors.';
 const String _legacyUnattendedMessage =
     'The inventory-oriented bare --unattended mode was removed. Use a direct '
     'transfer subcommand with --unattended or --dry-run.';
@@ -121,17 +131,11 @@ final class _LegacyInputs {
     hidden: true,
     description: 'Removed modal interactive flag.',
   );
-  final _scope = StringOption(
-    'scope',
-    hidden: true,
-    description: 'Removed board scope filter.',
-  );
 
   List<Option<Object?>> get options => <Option<Object?>>[
     _move,
     _harnessVersion,
     _recovery,
-    _scope,
   ];
 
   List<Flag<Object?>> get flags => <Flag<Object?>>[_apply, _interactive];
@@ -146,7 +150,6 @@ final class _LegacyInputs {
     if (valueOf(_recovery) != null) return _legacyRecoveryMessage;
     if (valueOf(_apply)) return _legacyApplyMessage;
     if (valueOf(_interactive)) return _legacyInteractiveMessage;
-    if (valueOf(_scope) != null) return _legacyScopeMessage;
     return null;
   }
 }
@@ -338,7 +341,11 @@ final class TransferCommand extends GroupCommand {
        _legacyUnattended = legacyUnattended,
        super(
          children,
-         options: <Option<Object?>>[...context.options, ...legacy.options],
+         options: <Option<Object?>>[
+           ...context.options,
+           ...legacy.options,
+           _boardScope,
+         ],
          flags: <Flag<Object?>>[...legacy.flags, legacyUnattended],
          longDescription:
              'Transfer Skills, Prompts, Agents, and MCP registrations between '
@@ -379,10 +386,11 @@ final class TransferCommand extends GroupCommand {
     final inventory = await discovery.discover(
       TransferDiscoveryInput(options: options),
     );
+    final visibleInventory = _filterInventory(inventory, valueOf(_boardScope));
     final lane = _interactiveLane;
     final selected = lane != null
-        ? await lane(inventory)
-        : await _defaultInteractiveLane(inventory, options);
+        ? await lane(visibleInventory)
+        : await _defaultInteractiveLane(visibleInventory, options);
     if (selected == null) {
       throw MambaException('Transfer cancelled.', exitCode: 7);
     }
@@ -474,6 +482,27 @@ final class TransferCommand extends GroupCommand {
       }
     }
     return 'Transfer committed (${committed.join(', ')}).';
+  }
+
+  TransferInventory _filterInventory(
+    TransferInventory inventory,
+    TransferBoardScope scope,
+  ) {
+    if (scope == TransferBoardScope.all) return inventory;
+    final selected = scope == TransferBoardScope.user
+        ? LifecycleScope.user
+        : LifecycleScope.project;
+    return TransferInventory(
+      occurrences: <TransferOccurrenceView>[
+        for (final occurrence in inventory.occurrences)
+          if (occurrence.scope == selected) occurrence,
+      ],
+      namespaces: inventory.namespaces,
+      coverage: <String, Object?>{
+        ...inventory.coverage,
+        'visibleScope': selected.name,
+      },
+    );
   }
 
   Future<List<TransferMoveRequest>?> _defaultInteractiveLane(

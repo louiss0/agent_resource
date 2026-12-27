@@ -494,9 +494,7 @@ void main() {
         .file('${project.path}/.codex/config.toml')
         .parent
         .createSync(recursive: true);
-    fs
-        .file('${project.path}/.codex/config.toml')
-        .writeAsStringSync('''
+    fs.file('${project.path}/.codex/config.toml').writeAsStringSync('''
 [mcp_servers.svc]
 command = "node"
 enabled = true
@@ -528,6 +526,36 @@ enabled = true
     ) as Map<String, Object?>;
     expect((target['mcpServers']! as Map).containsKey('svc'), isTrue);
   });
+
+  test(
+    'board scope filter limits visible occurrences without changing discovery',
+    () async {
+      skill('${project.path}/.claude/skills', 'project-skill');
+      skill('${home.path}/.claude/skills', 'user-skill');
+      TransferInventory? captured;
+      final executor = createExecutor(
+        fileSystem: fs,
+        contextHasTerminal: () => false,
+        transferInteractiveLane: (inventory) async {
+          captured = inventory;
+          return null;
+        },
+      ).fake();
+      final result = await executor.execute([
+        'transfer',
+        '--scope',
+        'user',
+        ...context(),
+      ]);
+      expect(result, isA<MambaFailureResult>());
+      expect(captured, isNotNull);
+      final names = captured!.occurrences.map((view) => view.name).toSet();
+      expect(names, contains('user-skill'));
+      expect(names, isNot(contains('project-skill')));
+      expect(captured!.coverage['visibleScope'], 'user');
+      expect(captured!.namespaces, hasLength(2 * 4 * 4));
+    },
+  );
 
   test('lists transfer recovery evidence through the hierarchy', () async {
     final result = await exec([
