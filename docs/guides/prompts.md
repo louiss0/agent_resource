@@ -21,9 +21,9 @@ another; there is no universal classification.
 ## Read-only surfaces
 
 ```text
-agent-resource prompt inspect --path <path> [--target claude|codex|pi]
-agent-resource prompt validate --path <path> [--target claude|codex|pi]
-agent-resource prompt list [--scope project|user|all] [--target claude|codex|pi]
+agent_resource prompt inspect --path <path> [--target claude|codex|pi]
+agent_resource prompt validate --path <path> [--target claude|codex|pi]
+agent_resource prompt list [--scope project|user|all] [--target claude|codex|pi]
 ```
 
 These report the harness-relative views of an explicit native source or the
@@ -56,7 +56,7 @@ currently omits that field and no harness probe has been executed. See the
 
 There is no direct `prompt install`, `prompt edit`, or prompt lifecycle
 selector set — those are deliberately deferred boundaries
-(`agent-resource support` lists them with explanations). Pack-installed
+(`agent_resource support` lists them with explanations). Pack-installed
 Prompts live under Skill ownership records; update, migrate, replace,
 remove, and backup/restore act through the Skill selectors of the pack or
 the parent Skill record. Author a replacement with `prompt create` or edit
@@ -68,7 +68,7 @@ separate documentation-targeted profile described above.
 ## Authoring
 
 ```text
-agent-resource prompt create --profile claude|codex|pi|global --name <name> --description <text> --body-file <file>|--body-stdin|--body-text <text>
+agent_resource prompt create --profile claude|codex|pi|global --name <name> --description <text> --body-file <file>|--body-stdin|--body-text <text>
 ```
 
 Creation takes named native selections and plain text; the profile is always
@@ -83,10 +83,10 @@ managed form.
 ## Conversion transactions
 
 ```text
-agent-resource prompt conversion list [--scope project|user|all]
-agent-resource prompt conversion inspect <transaction-id> --scope project
-agent-resource prompt conversion recover <transaction-id> --scope project
-agent-resource prompt conversion cleanup <transaction-id> --scope project
+agent_resource prompt conversion list [--scope project|user|all]
+agent_resource prompt conversion inspect <transaction-id> --scope project
+agent_resource prompt conversion recover <transaction-id> --scope project
+agent_resource prompt conversion cleanup <transaction-id> --scope project
 ```
 
 These use retained coordinator evidence. Inspection and the default

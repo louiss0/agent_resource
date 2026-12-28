@@ -8,11 +8,11 @@ selected variant.
 ## Templates
 
 ```text
-agent-resource context create --name <name> [--body-file <file>|--body-stdin|--body-text <text>] [--editor <cmd>]
-agent-resource context edit --name <name> [--body-file <file>|--body-stdin|--body-text <text>]
-agent-resource context list [--format text|json]
-agent-resource context inspect --name <name>
-agent-resource context delete --name <name> [--yes]
+agent_resource context create --name <name> [--body-file <file>|--body-stdin|--body-text <text>] [--editor <cmd>]
+agent_resource context edit --name <name> [--body-file <file>|--body-stdin|--body-text <text>]
+agent_resource context list [--format text|json]
+agent_resource context inspect --name <name>
+agent_resource context delete --name <name> [--yes]
 ```
 
 Templates are ordinary local files under the context state area. Create and
@@ -23,7 +23,7 @@ through a managed ledger.
 ## Inject — one-shot publication
 
 ```text
-agent-resource context inject [<name>] [--harness claude|codex|pi|antigravity ...] [--scope project|user] [--folder <folder>] [--variant <variant>] [--dry-run] [--apply] [--yes]
+agent_resource context inject [<name>] [--harness claude|codex|pi|antigravity ...] [--scope project|user] [--folder <folder>] [--variant <variant>] [--dry-run] [--apply] [--yes]
 ```
 
 Injection renders the selected template into each requested harness's

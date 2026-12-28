@@ -39,17 +39,17 @@ dart run bin/agent_resource.dart --help
 ## Common first tasks
 
 The root help lists the same tasks with exact commands
-(`agent-resource --help`).
+(`agent_resource --help`).
 
 ```text
-agent-resource pack install <pack-or-path> --target claude  # install a Skill or Pack
-agent-resource mcp register --name <svc> --harness claude --scope project --command <cmd>
-agent-resource context inject <name>                         # inject a Context template
-agent-resource config effective                              # resolved settings + origins
-agent-resource skill update <installation-id>                # replay the recorded route
-agent-resource skill migrate <installation-id> --method canonical
-agent-resource skill recover                                 # inspect recovery actions
-agent-resource transfer skill --name <name> --from claude --from-scope project --to codex --to-scope user --dry-run
+agent_resource pack install <pack-or-path> --target claude  # install a Skill or Pack
+agent_resource mcp register --name <svc> --harness claude --scope project --command <cmd>
+agent_resource context inject <name>                         # inject a Context template
+agent_resource config effective                              # resolved settings + origins
+agent_resource skill update <installation-id>                # replay the recorded route
+agent_resource skill migrate <installation-id> --method canonical
+agent_resource skill recover                                 # inspect recovery actions
+agent_resource transfer skill --name <name> --from claude --from-scope project --to codex --to-scope user --dry-run
 ```
 
 Interactive invocations on a usable terminal prompt for missing choices,
@@ -58,9 +58,9 @@ origins — and ask for approval before writes. Unattended invocations supply
 every required choice explicitly and approve the final plan with `--yes`;
 `--dry-run` previews without approval or management writes.
 
-Run `agent-resource support` (or `agent-resource support --format json`) for
+Run `agent_resource support` (or `agent_resource support --format json`) for
 the authoritative lifecycle boundary of every resource, and
-`agent-resource <group> --help` for one group's registered surface and
+`agent_resource <group> --help` for one group's registered surface and
 boundary disclosure.
 
 ## Task guides
@@ -89,7 +89,7 @@ boundary disclosure.
 ## Support matrix
 
 The lifecycle boundary contract below is generated from the application's
-declarative contract (the same source as `agent-resource support`); the test
+declarative contract (the same source as `agent_resource support`); the test
 suite fails if it drifts.
 
 ```text

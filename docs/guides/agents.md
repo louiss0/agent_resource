@@ -7,7 +7,7 @@ authoring, conversion, and parent configuration.
 ## Inventory
 
 ```text
-agent-resource agent list [--scope project|user|all] [--harness claude|codex|pi]
+agent_resource agent list [--scope project|user|all] [--harness claude|codex|pi]
 ```
 
 `agent list` defaults to project scope. Claude and Codex project inventory
@@ -21,9 +21,9 @@ activation, native precedence, or modification status without `--verify`.
 ## Inspect and validate
 
 ```text
-agent-resource agent inspect ./reviewer.md --harness claude
-agent-resource agent validate ./reviewer.toml --harness codex --format json
-agent-resource agent inspect --request ./bound-role.json
+agent_resource agent inspect ./reviewer.md --harness claude
+agent_resource agent validate ./reviewer.toml --harness codex --format json
+agent_resource agent inspect --request ./bound-role.json
 ```
 
 Native Agent files require an explicit harness — Markdown is not
@@ -37,12 +37,12 @@ executed or probed.
 ## Install and lifecycle
 
 ```text
-agent-resource pack install <pack-or-path> --type agent --target claude|codex|pi|antigravity --scope project|user --yes
-agent-resource agent adopt <native-file> --harness claude|codex|pi
-agent-resource agent replace <installation-id> <native-file>
-agent-resource agent remove <installation-id>
-agent-resource agent backup list
-agent-resource agent recover [<transaction-id>]
+agent_resource pack install <pack-or-path> --type agent --target claude|codex|pi|antigravity --scope project|user --yes
+agent_resource agent adopt <native-file> --harness claude|codex|pi
+agent_resource agent replace <installation-id> <native-file>
+agent_resource agent remove <installation-id>
+agent_resource agent backup list
+agent_resource agent recover [<transaction-id>]
 ```
 
 Agent installation runs through `pack install`. A local directory needs no
@@ -61,11 +61,11 @@ across harnesses.
 ## Authoring
 
 ```text
-agent-resource agent create --profile claude|codex|pi --name <name> --description <text> --body-file <file>|--body-stdin|--body-text <text>
-agent-resource agent clone <request.json>
-agent-resource agent edit <request.json>
-agent-resource agent compose <request.json>
-agent-resource agent convert <request.json>
+agent_resource agent create --profile claude|codex|pi --name <name> --description <text> --body-file <file>|--body-stdin|--body-text <text>
+agent_resource agent clone <request.json>
+agent_resource agent edit <request.json>
+agent_resource agent compose <request.json>
+agent_resource agent convert <request.json>
 ```
 
 Creation takes named native selections and plain text with an explicit
@@ -84,9 +84,9 @@ or permission enforcement.
 ## Parent configuration and bound roles
 
 ```text
-agent-resource agent config inspect --request <request.json> --scope project|user
-agent-resource agent config plan --request <request.json> --scope project|user
-agent-resource agent config apply --request <request.json> --scope project|user --yes --ack-clients-stopped
+agent_resource agent config inspect --request <request.json> --scope project|user
+agent_resource agent config plan --request <request.json> --scope project|user
+agent_resource agent config apply --request <request.json> --scope project|user --yes --ack-clients-stopped
 ```
 
 Supported typed units include Claude permissions/sandbox/model/environment/

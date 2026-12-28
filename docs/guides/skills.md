@@ -1,14 +1,14 @@
 # Skills
 
 Skills are `SKILL.md` packages managed per scope and per harness target.
-This guide covers the complete Skill lifecycle; `agent-resource skill --help`
-lists the registered surface, and `agent-resource support` reports the
+This guide covers the complete Skill lifecycle; `agent_resource skill --help`
+lists the registered surface, and `agent_resource support` reports the
 lifecycle boundary contract.
 
 ## Inventory
 
 ```text
-agent-resource skill list [--scope user|project|all]
+agent_resource skill list [--scope user|project|all]
 ```
 
 Skill destinations are `.claude/skills`, `.codex/skills`, `.pi/skills`,
@@ -27,8 +27,8 @@ compatibility.
 ## Inspect and validate a Skill directory
 
 ```text
-agent-resource skill inspect --skill <directory> [--target claude|codex|pi|antigravity]
-agent-resource skill validate --skill <directory> [--target claude|codex|pi|antigravity]
+agent_resource skill inspect --skill <directory> [--target claude|codex|pi|antigravity]
+agent_resource skill validate --skill <directory> [--target claude|codex|pi|antigravity]
 ```
 
 Inspection is body-free by default and reports the native form and each
@@ -52,7 +52,7 @@ validation exit status reflects native validity, not admission.
 ## Install
 
 ```text
-agent-resource pack install <pack-or-path>
+agent_resource pack install <pack-or-path>
   [--type skill|agent|prompt] [--target claude|codex|pi|antigravity ...]
   [--method canonical|copy|source-link] [--scope project|user]
   [--prompt-target pi ...] [--only <name> ...] [--dry-run] [--yes]
@@ -132,8 +132,8 @@ prompt targets, and managed root-file migrations or marker rewrites. A
 recorded route is evidence for replay, not approval.
 
 ```text
-agent-resource skill update <installation-id> [--dry-run] [--yes]
-agent-resource skill migrate <installation-id> --method canonical|copy|source-link [--dry-run]
+agent_resource skill update <installation-id> [--dry-run] [--yes]
+agent_resource skill migrate <installation-id> --method canonical|copy|source-link [--dry-run]
 ```
 
 `skill update` replays the recorded route against the current source:
@@ -155,13 +155,13 @@ an interrupted migration.
 ## Adopt, replace, remove, back up, recover
 
 ```text
-agent-resource skill adopt <existing-directory/> --destination claude|codex|shared
-agent-resource skill replace <installation-id> <source-directory/>
-agent-resource skill remove <installation-id> [--target claude|antigravity]
-agent-resource skill backup list
-agent-resource skill backup restore <backup-id>
-agent-resource skill backup cleanup <backup-id>
-agent-resource skill recover [<transaction-id>] [--action rollback|complete]
+agent_resource skill adopt <existing-directory/> --destination claude|codex|shared
+agent_resource skill replace <installation-id> <source-directory/>
+agent_resource skill remove <installation-id> [--target claude|antigravity]
+agent_resource skill backup list
+agent_resource skill backup restore <backup-id>
+agent_resource skill backup cleanup <backup-id>
+agent_resource skill recover [<transaction-id>] [--action rollback|complete]
 ```
 
 Adoption records an eligible existing resource without rewriting its bytes.

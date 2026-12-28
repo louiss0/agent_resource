@@ -1,6 +1,6 @@
 # Resource transfer
 
-`agent-resource transfer` moves Skills, Prompts, Agent definitions, and MCP
+`agent_resource transfer` moves Skills, Prompts, Agent definitions, and MCP
 registrations between harnesses and scopes. Transfer means **move**: after
 every target is written and verified, the source is retired in the same
 coordinated transaction. A destination collision is refused; transfer never
@@ -9,10 +9,10 @@ overwrites, merges, aliases, or renames an occupied target.
 ## Direct commands
 
 ```text
-agent-resource transfer skill  --name <name>... --from <harness> --from-scope user|project --to <harness> --to-scope user|project [--as skill|prompt|agent] [agent-conversion-inputs] [--dry-run] [--unattended] [--format text|json]
-agent-resource transfer prompt --name <name>... --from <harness> --from-scope user|project --to <harness> --to-scope user|project [--as skill|prompt|agent] [agent-conversion-inputs] [--dry-run] [--unattended] [--format text|json]
-agent-resource transfer agent  --name <name>... --from <harness> --from-scope user|project --to <harness> --to-scope user|project [--as skill|prompt|agent] [--model <value>] [--tools <value>]... [--effort <value>] [--set <field>=<json-value>]... [--decision <decision>]... [--reference <kind>:<source-name>=<target-name>]... [--dry-run] [--unattended] [--format text|json]
-agent-resource transfer mcp    --name <name>... --from <harness> --from-scope user|project|local --to <harness> --to-scope user|project|local [--omit-field <field>...] [--dry-run] [--unattended] [--format text|json]
+agent_resource transfer skill  --name <name>... --from <harness> --from-scope user|project --to <harness> --to-scope user|project [--as skill|prompt|agent] [agent-conversion-inputs] [--dry-run] [--unattended] [--format text|json]
+agent_resource transfer prompt --name <name>... --from <harness> --from-scope user|project --to <harness> --to-scope user|project [--as skill|prompt|agent] [agent-conversion-inputs] [--dry-run] [--unattended] [--format text|json]
+agent_resource transfer agent  --name <name>... --from <harness> --from-scope user|project --to <harness> --to-scope user|project [--as skill|prompt|agent] [--model <value>] [--tools <value>]... [--effort <value>] [--set <field>=<json-value>]... [--decision <decision>]... [--reference <kind>:<source-name>=<target-name>]... [--dry-run] [--unattended] [--format text|json]
+agent_resource transfer mcp    --name <name>... --from <harness> --from-scope user|project|local --to <harness> --to-scope user|project|local [--omit-field <field>...] [--dry-run] [--unattended] [--format text|json]
 ```
 
 The subcommand names the **source kind**. `--name` is required and
@@ -58,7 +58,7 @@ decision says otherwise.
 
 ## Board
 
-Bare `agent-resource transfer` opens the interactive board. It groups Skills,
+Bare `agent_resource transfer` opens the interactive board. It groups Skills,
 Prompts, and Agent definitions under the closed transfer family **Instruction
 resources** and presents **MCP registrations** separately. The family label is
 taxonomy only: scripts still name `skill`, `prompt`, `agent`, or `mcp`.
@@ -147,10 +147,10 @@ a harness probe.
 ## Recovery
 
 ```text
-agent-resource transfer recovery list
-agent-resource transfer recovery inspect --transaction-id <id>
-agent-resource transfer recovery rollback --transaction-id <id> [--apply]
-agent-resource transfer recovery complete --transaction-id <id> [--apply]
+agent_resource transfer recovery list
+agent_resource transfer recovery inspect --transaction-id <id>
+agent_resource transfer recovery rollback --transaction-id <id> [--apply]
+agent_resource transfer recovery complete --transaction-id <id> [--apply]
 ```
 
 `list` and `inspect` are read-only. `rollback` and `complete` build a fresh

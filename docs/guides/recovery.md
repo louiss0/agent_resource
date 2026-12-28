@@ -8,9 +8,9 @@ driven to a safe terminal state.
 ## Ordinary resource recovery
 
 ```text
-agent-resource skill recover [<transaction-id>] [--action rollback|complete]
-agent-resource agent recover [<transaction-id>] [--action rollback|complete]
-agent-resource mcp recover [<transaction-id>] [--action rollback|complete]
+agent_resource skill recover [<transaction-id>] [--action rollback|complete]
+agent_resource agent recover [<transaction-id>] [--action rollback|complete]
+agent_resource mcp recover [<transaction-id>] [--action rollback|complete]
 ```
 
 Recovery validates the target and retained evidence before making a change.
@@ -24,9 +24,9 @@ Interrupted **configuration publications** are inspected through the same
 commands by selecting the exact configuration target:
 
 ```text
-agent-resource skill recover --configuration-target <path> --scope all
-agent-resource agent recover <transaction-id> --configuration-target <path> --action rollback --dry-run
-agent-resource agent recover <transaction-id> --configuration-target <path> --action rollback --yes
+agent_resource skill recover --configuration-target <path> --scope all
+agent_resource agent recover <transaction-id> --configuration-target <path> --action rollback --dry-run
+agent_resource agent recover <transaction-id> --configuration-target <path> --action rollback --yes
 ```
 
 Supply the same `--project-dir` and `--project-root` used for the original
@@ -38,10 +38,10 @@ while recovering; there is no machine-wide lifecycle lock.
 ## Coordinated Prompt conversion transactions
 
 ```text
-agent-resource prompt conversion list [--scope project|user|all]
-agent-resource prompt conversion inspect <transaction-id> --scope project
-agent-resource prompt conversion recover <transaction-id> --scope project
-agent-resource prompt conversion cleanup <transaction-id> --scope project
+agent_resource prompt conversion list [--scope project|user|all]
+agent_resource prompt conversion inspect <transaction-id> --scope project
+agent_resource prompt conversion recover <transaction-id> --scope project
+agent_resource prompt conversion cleanup <transaction-id> --scope project
 ```
 
 These use retained coordinator evidence, not editor drafts or managed-only
@@ -57,10 +57,10 @@ the blocking transaction, in both scopes.
 ## Authoring transactions
 
 ```text
-agent-resource authoring list [--scope project|user|all]
-agent-resource authoring inspect <transaction-id> --scope project
-agent-resource authoring recover <transaction-id> --scope project
-agent-resource authoring cleanup <transaction-id> --scope project
+agent_resource authoring list [--scope project|user|all]
+agent_resource authoring inspect <transaction-id> --scope project
+agent_resource authoring recover <transaction-id> --scope project
+agent_resource authoring cleanup <transaction-id> --scope project
 ```
 
 The same review-identity contract applies. A publication before commit can
@@ -73,10 +73,10 @@ No recovery path deletes an editing draft or a user input file.
 ## Transfer recovery
 
 ```text
-agent-resource transfer recovery list
-agent-resource transfer recovery inspect --transaction-id <id>
-agent-resource transfer recovery rollback --transaction-id <id> [--apply]
-agent-resource transfer recovery complete --transaction-id <id> [--apply]
+agent_resource transfer recovery list
+agent_resource transfer recovery inspect --transaction-id <id>
+agent_resource transfer recovery rollback --transaction-id <id> [--apply]
+agent_resource transfer recovery complete --transaction-id <id> [--apply]
 ```
 
 `list` and `inspect` are read-only and redact credential values. `rollback`

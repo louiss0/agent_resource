@@ -11,16 +11,16 @@ scope's `agent-resources.toml` after a successful install.
 ## Operations
 
 ```text
-agent-resource pack validate <pack> [--type skill|agent|prompt] [--only <name> ...]
-agent-resource pack discover <pack> [--type skill|agent|prompt] [--target claude|codex|pi]
-agent-resource pack install <pack> [--type skill|agent|prompt] [--only <name> ...] [--prompt-target pi ...]
-agent-resource pack update <pack> [--type skill|agent] [--only <name> ...]
-agent-resource pack migrate <pack> --type skill --only <name> [--dry-run]
-agent-resource pack remove <pack> --type skill|agent --only <name> [--only <name> ...]
-agent-resource pack source associate <pack> --type skill|agent --only <name> [--only <name> ...]
-agent-resource pack source change <pack> --to <configured-pack>
-agent-resource pack rollback <pack> --type skill|agent --only <name> --snapshot <recorded-ref>
-agent-resource pack cleanup <pack> [--only <name> ...]
+agent_resource pack validate <pack> [--type skill|agent|prompt] [--only <name> ...]
+agent_resource pack discover <pack> [--type skill|agent|prompt] [--target claude|codex|pi]
+agent_resource pack install <pack> [--type skill|agent|prompt] [--only <name> ...] [--prompt-target pi ...]
+agent_resource pack update <pack> [--type skill|agent] [--only <name> ...]
+agent_resource pack migrate <pack> --type skill --only <name> [--dry-run]
+agent_resource pack remove <pack> --type skill|agent --only <name> [--only <name> ...]
+agent_resource pack source associate <pack> --type skill|agent --only <name> [--only <name> ...]
+agent_resource pack source change <pack> --to <configured-pack>
+agent_resource pack rollback <pack> --type skill|agent --only <name> --snapshot <recorded-ref>
+agent_resource pack cleanup <pack> [--only <name> ...]
 ```
 
 Canonical operations default to the Skill and Agent types; `--type prompt`

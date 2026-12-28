@@ -6,7 +6,7 @@ their origins, and manages the small set of remembered preferences.
 ## Effective configuration
 
 ```text
-agent-resource config effective [--scope project|user] [--pack <key>] [--format text|json]
+agent_resource config effective [--scope project|user] [--pack <key>] [--format text|json]
 ```
 
 `config effective` is read-only. It reports the resolved safe preferences,
@@ -21,8 +21,8 @@ that variable as its source.
 ## Saving preferences
 
 ```text
-agent-resource config prefer --scope project|user --set <key>=<value> [--apply]
-agent-resource config validate [--resolve]
+agent_resource config prefer --scope project|user --set <key>=<value> [--apply]
+agent_resource config validate [--resolve]
 ```
 
 `config prefer` previews eligible changes by default; `--apply` writes only

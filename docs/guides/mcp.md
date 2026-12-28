@@ -17,9 +17,9 @@ referenced credential resolves.
 ## Read surfaces
 
 ```text
-agent-resource mcp list [--scope project|user|all]
-agent-resource mcp inspect --name <name> --harness claude|codex|pi|antigravity --scope project|user
-agent-resource mcp validate --harness claude|codex|pi|antigravity --scope project|user
+agent_resource mcp list [--scope project|user|all]
+agent_resource mcp inspect --name <name> --harness claude|codex|pi|antigravity --scope project|user
+agent_resource mcp validate --harness claude|codex|pi|antigravity --scope project|user
 ```
 
 These are read-only. Credential values are never printed; native credential
@@ -28,9 +28,9 @@ These are read-only. Credential values are never printed; native credential
 ## Register and unregister
 
 ```text
-agent-resource mcp register --name <name> --harness claude|codex|pi|antigravity --scope project|user (--command <cmd>|--url <url>) [--args <arg> ...] [--env NAME=${VAR} ...] [--header <name>=<ref> ...] [--type <type>] [--dry-run] [--yes]
-agent-resource mcp unregister --name <name> --harness <harness> --scope <scope> [--yes]
-agent-resource mcp adopt --name <name> --harness <harness> --scope <scope>
+agent_resource mcp register --name <name> --harness claude|codex|pi|antigravity --scope project|user (--command <cmd>|--url <url>) [--args <arg> ...] [--env NAME=${VAR} ...] [--header <name>=<ref> ...] [--type <type>] [--dry-run] [--yes]
+agent_resource mcp unregister --name <name> --harness <harness> --scope <scope> [--yes]
+agent_resource mcp adopt --name <name> --harness <harness> --scope <scope>
 ```
 
 Registration requires name, harness, scope, and exactly one transport
@@ -44,7 +44,7 @@ publication; unattended invocations supply every required choice and
 not a field-by-field patch:
 
 ```text
-agent-resource mcp replace --name <name> --harness <harness> --scope <scope> (--command <cmd>|--url <url>) [--args ...] [--env ...] [--header ...] [--dry-run] [--yes]
+agent_resource mcp replace --name <name> --harness <harness> --scope <scope> (--command <cmd>|--url <url>) [--args ...] [--env ...] [--header ...] [--dry-run] [--yes]
 ```
 
 Supply every argument, environment reference, header, and type to retain.
@@ -68,7 +68,7 @@ authentication is not verified.
 ## Transfer
 
 ```text
-agent-resource transfer mcp --name <name>...   --from <harness> --from-scope user|project|local   --to <harness> --to-scope user|project|local   [--omit-field <field>...] [--dry-run] [--unattended] [--format text|json]
+agent_resource transfer mcp --name <name>...   --from <harness> --from-scope user|project|local   --to <harness> --to-scope user|project|local   [--omit-field <field>...] [--dry-run] [--unattended] [--format text|json]
 ```
 
 MCP transfer moves one named entry between explicit harness and scope
@@ -91,8 +91,8 @@ server is launched, connected to, or authenticated. See
 ## Recovery
 
 ```text
-agent-resource mcp recover [<transaction-id>] [--action rollback|complete]
-agent-resource mcp backup list
+agent_resource mcp recover [<transaction-id>] [--action rollback|complete]
+agent_resource mcp backup list
 ```
 
 Mutations run through the same journaled lifecycle as other resources:
