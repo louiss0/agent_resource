@@ -19,6 +19,7 @@ builds:
     ldflags: [""]
     env:
       - AGENT_RESOURCE_VERSION={{ .Version }}
+      - AGENT_RESOURCE_RELEASE_DATE={{ .Env.AGENT_RESOURCE_RELEASE_DATE }}
     binary: agent_resource
     targets: [darwin_arm64]
     no_main_check: true
@@ -39,13 +40,25 @@ archives:
     files:
       - LICENSE
       - README.md
+      - src: build/staged/darwin/share/man/**
+        dst: share/man
   - <<: *dart_archive
     id: agent_resource_linux
     ids: [agent_resource_linux]
+    files:
+      - LICENSE
+      - README.md
+      - src: build/staged/linux/share/man/**
+        dst: share/man
   - <<: *dart_archive
     id: agent_resource_windows
     ids: [agent_resource_windows]
     formats: [zip]
+    files:
+      - LICENSE
+      - README.md
+      - src: build/staged/windows/man/**
+        dst: man
 
 checksum:
   name_template: checksums.txt
@@ -61,6 +74,10 @@ homebrew_casks:
   - name: agent-resource
     ids: [agent_resource_darwin]
     binaries: [agent_resource]
+    manpages:
+      - share/man/man1/*
+      - share/man/man5/*
+      - share/man/man7/*
     commit_author:
       name: louiss0
       email: louisshelton0@gmail.com

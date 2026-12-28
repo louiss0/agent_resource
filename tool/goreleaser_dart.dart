@@ -19,11 +19,14 @@ Future<void> main(List<String> args) async {
   if (version == null || version.isEmpty) {
     throw StateError('AGENT_RESOURCE_VERSION must be set by GoReleaser.');
   }
+  final releaseDate = Platform.environment['AGENT_RESOURCE_RELEASE_DATE'];
 
   final result = await Process.run(Platform.resolvedExecutable, [
     'compile',
     'exe',
     '-DAGENT_RESOURCE_VERSION=$version',
+    if (releaseDate != null && releaseDate.isNotEmpty)
+      '-DAGENT_RESOURCE_RELEASE_DATE=$releaseDate',
     '-o',
     request.output,
     request.entryPoint,
