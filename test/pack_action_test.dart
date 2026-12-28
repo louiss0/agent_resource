@@ -87,7 +87,7 @@ path = "../source"
                   'plan_v1_test',
                   '--scope',
                   'project',
-                  '--cwd',
+                  '--operation-dir',
                   '/project/',
                   '--project-root',
                   '/project/',
@@ -130,7 +130,7 @@ path = "../source"
                 'copy',
                 '--scope',
                 'project',
-                '--cwd',
+                '--operation-dir',
                 '/project/',
                 '--project-root',
                 '/project/',
@@ -188,7 +188,7 @@ track = { kind = "local" }
               ]).fake().execute([
                 'install',
                 'local/demo',
-                '--cwd',
+                '--operation-dir',
                 '/project/',
                 '--project-root',
                 '/missing/',
@@ -216,7 +216,7 @@ track = { kind = "local" }
               ]).fake().execute([
                 'install',
                 'local/demo',
-                '--cwd',
+                '--operation-dir',
                 '/missing/',
                 '--home',
                 '/home/',
@@ -257,9 +257,15 @@ track = { kind = "local" }
             stdinIsTerminal: () => true,
             stdoutIsTerminal: () => false,
           );
-          final result = await Executor('agent_resource', 'Test.', '1.0.0', [
-            command,
-          ]).fake().execute(['install', 'local/demo', '--cwd', '/project/']);
+          final result =
+              await Executor('agent_resource', 'Test.', '1.0.0', [
+                command,
+              ]).fake().execute([
+                'install',
+                'local/demo',
+                '--operation-dir',
+                '/project/',
+              ]);
           expect(
             result,
             isA<MambaFailureResult>().having(
@@ -353,7 +359,7 @@ track = { kind = "local" }
               'skill',
               '--scope',
               'project',
-              '--cwd',
+              '--operation-dir',
               '/project/',
               '--project-root',
               '/project/',
@@ -416,7 +422,7 @@ track = { kind = "local" }
                   'skill',
                   '--scope',
                   'project',
-                  '--cwd',
+                  '--operation-dir',
                   '/project/',
                   '--project-root',
                   '/project/',

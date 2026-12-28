@@ -178,7 +178,7 @@ Future<LifecycleOptions> resolveInteractiveUserScope({
           otherPaths.any((path) => !fileSystem.path.isAbsolute(path))) {
         throw MambaException(
           'Cannot resolve project or user context. Supply an existing absolute --home '
-          'and absolute user paths, or a valid --cwd and --project-root. ${error.message}',
+          'and absolute user paths, or a valid operation, scan, or project directory and --project-root. ${error.message}',
           exitCode: 4,
         );
       }
@@ -426,7 +426,7 @@ final class LifecycleContext implements HarnessUserRoots {
       final root = _existingDirectory(explicit, cwd, 'project root', fs);
       if (!fs.path.equals(root, cwd) && !fs.path.isWithin(root, cwd)) {
         throw MambaException(
-          'The project root must contain the working directory.',
+          'The project root must contain the selected directory.',
         );
       }
       return root;

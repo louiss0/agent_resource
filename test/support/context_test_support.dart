@@ -7,8 +7,11 @@ import 'package:test/test.dart';
 final RegExp contextPlanIdPattern = RegExp(r'^pln_[a-f0-9]{64}$');
 
 /// Location controls shared by the read, authoring and delete suites.
-List<String> contextCliArgs({bool includeInjectRoots = false}) => <String>[
-  '--cwd',
+List<String> contextCliArgs({
+  bool includeInjectRoots = false,
+  bool operationDirectory = false,
+}) => <String>[
+  if (operationDirectory) '--operation-dir' else '--project-dir',
   '/sandbox/project/',
   if (includeInjectRoots) ...<String>['--project-root', '/sandbox/project/'],
   '--home',
@@ -34,7 +37,13 @@ List<String> contextCommandArgs(
   'context',
   verb,
   ...extra,
-  ...contextCliArgs(includeInjectRoots: includeInjectRoots),
+  ...contextCliArgs(
+    includeInjectRoots: includeInjectRoots,
+    operationDirectory: switch (verb) {
+      'create' || 'edit' || 'inject' => true,
+      _ => false,
+    },
+  ),
 ];
 
 /// Asserts the complete Mamba success result and decoded JSON envelope.

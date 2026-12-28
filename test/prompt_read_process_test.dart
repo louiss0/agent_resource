@@ -45,7 +45,7 @@ Future<void> main() async {
                     'list',
                     '--scope',
                     'project',
-                    '--cwd',
+                    '--scan-dir',
                     '${project.path}${p.separator}',
                     '--project-root',
                     '${project.path}${p.separator}',

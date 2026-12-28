@@ -82,7 +82,7 @@ Future<void> main(List<String> args) async {
     }
 
     final inspectionContext = <String>[
-      '--cwd',
+      '--operation-dir',
       '${work.path}${p.separator}',
       '--format',
       'json',
@@ -90,7 +90,19 @@ Future<void> main(List<String> args) async {
     final context = <String>[
       '--scope',
       'project',
-      '--cwd',
+      '--operation-dir',
+      '${work.path}${p.separator}',
+      '--project-root',
+      '${work.path}${p.separator}',
+      '--home',
+      '${home.path}${p.separator}',
+      '--format',
+      'json',
+    ];
+    final projectContext = <String>[
+      '--scope',
+      'project',
+      '--project-dir',
       '${work.path}${p.separator}',
       '--project-root',
       '${work.path}${p.separator}',
@@ -427,7 +439,7 @@ Review.
       'agent',
       'remove',
       installation,
-      '--cwd',
+      '--operation-dir',
       '${work.path}${p.separator}',
       '--project-root',
       '${work.path}${p.separator}',
@@ -720,7 +732,7 @@ Replacement body.
       'skill',
       'backup',
       'list',
-      ...context,
+      ...projectContext,
     ]);
     _expect(backups.exitCode == 0, 'Skill backup listing failed.', backups);
     final skillBackup =
@@ -739,7 +751,7 @@ Replacement body.
       'restore',
       skillBackup['backupId']! as String,
       '--yes',
-      ...context,
+      ...projectContext,
     ]);
     _expect(restored.exitCode == 0, 'Skill backup restore failed.', restored);
     _expect(
@@ -1387,7 +1399,7 @@ $instructions''',
       output,
       '--harness',
       target,
-      '--cwd',
+      '--operation-dir',
       '${project.path}${p.separator}',
       '--format',
       'json',
@@ -1542,7 +1554,7 @@ config_file = "roles/release-bound.toml"
     '.claude/agents/release-bound.md',
     '--harness',
     'claude',
-    '--cwd',
+    '--operation-dir',
     '${project.path}${p.separator}',
     '--format',
     'json',
@@ -1611,7 +1623,7 @@ String _liveInstallationId(Directory work, String name) =>
     _liveInstallation(work, name)['installationId']! as String;
 
 List<String> _contextArgs(Directory project, Directory home) => <String>[
-  '--cwd',
+  '--operation-dir',
   '${project.path}${p.separator}',
   '--project-root',
   '${project.path}${p.separator}',
@@ -1681,7 +1693,7 @@ Future<void> _provePosixPtyConfirmation({
     'agent',
     'remove',
     installation,
-    '--cwd',
+    '--operation-dir',
     '${work.path}${p.separator}',
     '--project-root',
     '${work.path}${p.separator}',

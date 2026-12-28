@@ -48,7 +48,7 @@ final class SkillMigrateCommand extends AppCommand {
   );
   static final _reviewedPlan = StringOption('reviewed-plan');
   static final _scope = ChoiceOption('scope', choices: LifecycleScope.values);
-  static final _cwd = FolderPathOption('cwd');
+  static final _cwd = FolderPathOption('project-dir');
   static final _projectRoot = FolderPathOption('project-root');
   static final _home = FolderPathOption('home');
   static final _state = FolderPathOption('state-dir');

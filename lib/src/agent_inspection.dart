@@ -1971,7 +1971,7 @@ _BoundRoleRequest _readRequest(
   }
 
   // Request-level relative paths resolve against the explicit CLI working
-  // directory, or the captured process directory when --cwd is absent. The
+  // directory, or the captured process directory when --operation-dir is absent. The
   // request document's own location never supplies an implicit base.
   final workingDirectory = fileSystem.path.normalize(
     fileSystem.path.isAbsolute(workingDirectoryValue)
@@ -1995,7 +1995,7 @@ _BoundRoleRequest _readRequest(
   }
   if (cliCwd != null && !fileSystem.path.equals(cliCwd, workingDirectory)) {
     throw _usage(
-      'The request workingDirectory conflicts with the --cwd context.',
+      'The request workingDirectory conflicts with the --operation-dir context.',
     );
   }
 

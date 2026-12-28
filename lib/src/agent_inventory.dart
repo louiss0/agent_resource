@@ -409,7 +409,7 @@ final class _Inventory {
       if (!fileSystem.path.equals(root.path, cwd.path) &&
           !fileSystem.path.isWithin(root.path, cwd.path)) {
         throw MambaException(
-          'The project root must contain the working directory.',
+          'The project root must contain the scan directory.',
         );
       }
       return root;

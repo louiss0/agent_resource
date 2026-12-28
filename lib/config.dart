@@ -92,7 +92,7 @@ final class ConfigValidateCommand extends Command {
     'scope',
     choices: const [LifecycleScope.project, LifecycleScope.user],
   );
-  static final _cwd = FolderPathOption('cwd');
+  static final _cwd = FolderPathOption('operation-dir');
   static final _projectRoot = FolderPathOption('project-root');
   static final _home = FolderPathOption('home');
   static final _config = FilePathOption('config');
@@ -146,7 +146,7 @@ final class _ConfigWorkflowOptions {
     choices: PackConfigurationScope.values,
     description: 'User or project configuration that will own the preference.',
   );
-  static final cwd = FolderPathOption('cwd');
+  static final cwd = FolderPathOption('operation-dir');
   static final projectRoot = FolderPathOption('project-root');
   static final home = FolderPathOption('home');
   static final userConfig = FilePathOption(

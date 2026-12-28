@@ -33,7 +33,7 @@ void main() {
     List<String> contextArguments() => [
       '--scope',
       'project',
-      '--cwd',
+      '--operation-dir',
       '${project.path}${fs.path.separator}',
       '--project-root',
       '${project.path}${fs.path.separator}',

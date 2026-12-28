@@ -177,7 +177,7 @@ final class SkillListCommand(
     choices: LifecycleOutputFormat.values,
     defaultValue: LifecycleOutputFormat.text,
   );
-  static final _cwd = FolderPathOption('cwd');
+  static final _cwd = FolderPathOption('scan-dir');
   static final _projectRoot = FolderPathOption('project-root');
   static final _home = FolderPathOption('home');
   static final _claudeConfigDir = FolderPathOption('claude-config-dir');

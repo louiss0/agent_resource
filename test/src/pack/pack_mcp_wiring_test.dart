@@ -225,7 +225,7 @@ track = { kind = "local" }
           'local/demo',
           '--scope',
           scope,
-          '--cwd',
+          '--operation-dir',
           '${project.path}${fs.path.separator}',
           '--config',
           '${project.path}${fs.path.separator}agent-resources.toml',

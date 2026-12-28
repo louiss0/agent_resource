@@ -54,7 +54,7 @@ void main() {
       ].join('\n');
 
       List<String> ctx() => <String>[
-        '--cwd',
+        '--project-dir',
         '/sandbox/project/',
         '--project-root',
         '/sandbox/project/',

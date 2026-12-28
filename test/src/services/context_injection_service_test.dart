@@ -125,7 +125,7 @@ void main() {
         late fslib.FileSystem fs;
 
         const roots = <String>[
-          '--cwd',
+          '--operation-dir',
           '/sandbox/project/',
           '--project-root',
           '/sandbox/project/',

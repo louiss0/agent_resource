@@ -98,7 +98,7 @@ final class SkillAdoptCommand extends Command {
     choices: LifecycleOutputFormat.values,
     defaultValue: LifecycleOutputFormat.text,
   );
-  static final _cwd = FolderPathOption('cwd');
+  static final _cwd = FolderPathOption('operation-dir');
   static final _projectRoot = FolderPathOption('project-root');
   static final _home = FolderPathOption('home');
   static final _claude = FolderPathOption('claude-config-dir');
@@ -180,7 +180,7 @@ final class SkillReplaceCommand extends Command {
     choices: LifecycleOutputFormat.values,
     defaultValue: LifecycleOutputFormat.text,
   );
-  static final _cwd = FolderPathOption('cwd');
+  static final _cwd = FolderPathOption('operation-dir');
   static final _projectRoot = FolderPathOption('project-root');
   static final _home = FolderPathOption('home');
   static final _claude = FolderPathOption('claude-config-dir');
@@ -274,7 +274,7 @@ final class SkillRemoveCommand extends Command {
     choices: LifecycleOutputFormat.values,
     defaultValue: LifecycleOutputFormat.text,
   );
-  static final _cwd = FolderPathOption('cwd');
+  static final _cwd = FolderPathOption('project-dir');
   static final _projectRoot = FolderPathOption('project-root');
   static final _home = FolderPathOption('home');
   static final _claude = FolderPathOption('claude-config-dir');
@@ -370,7 +370,7 @@ final class SkillRecoverCommand extends Command {
     choices: LifecycleOutputFormat.values,
     defaultValue: LifecycleOutputFormat.text,
   );
-  static final _cwd = FolderPathOption('cwd');
+  static final _cwd = FolderPathOption('project-dir');
   static final _projectRoot = FolderPathOption('project-root');
   static final _home = FolderPathOption('home');
   static final _claude = FolderPathOption('claude-config-dir');
@@ -511,7 +511,7 @@ final class SkillBackupListCommand extends Command {
     choices: LifecycleOutputFormat.values,
     defaultValue: LifecycleOutputFormat.text,
   );
-  static final _cwd = FolderPathOption('cwd');
+  static final _cwd = FolderPathOption('project-dir');
   static final _projectRoot = FolderPathOption('project-root');
   static final _home = FolderPathOption('home');
   static final _claude = FolderPathOption('claude-config-dir');
@@ -575,7 +575,7 @@ final class SkillBackupRestoreCommand extends Command {
     choices: LifecycleOutputFormat.values,
     defaultValue: LifecycleOutputFormat.text,
   );
-  static final _cwd = FolderPathOption('cwd');
+  static final _cwd = FolderPathOption('project-dir');
   static final _projectRoot = FolderPathOption('project-root');
   static final _home = FolderPathOption('home');
   static final _claude = FolderPathOption('claude-config-dir');
@@ -658,7 +658,7 @@ final class SkillBackupCleanupCommand extends Command {
     choices: LifecycleOutputFormat.values,
     defaultValue: LifecycleOutputFormat.text,
   );
-  static final _cwd = FolderPathOption('cwd');
+  static final _cwd = FolderPathOption('project-dir');
   static final _projectRoot = FolderPathOption('project-root');
   static final _home = FolderPathOption('home');
   static final _claude = FolderPathOption('claude-config-dir');

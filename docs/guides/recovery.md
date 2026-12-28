@@ -29,7 +29,7 @@ agent-resource agent recover <transaction-id> --configuration-target <path> --ac
 agent-resource agent recover <transaction-id> --configuration-target <path> --action rollback --yes
 ```
 
-Supply the same `--cwd` and `--project-root` used for the original
+Supply the same `--project-dir` and `--project-root` used for the original
 publication when inspecting older project-scoped evidence. Older project
 evidence cannot be discovered from a different project, and older
 transactions did not record their staging directory. Stop other writers

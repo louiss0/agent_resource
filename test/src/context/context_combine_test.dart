@@ -21,7 +21,7 @@ void main() {
           '--unattended',
           '--scope',
           'project',
-          '--cwd',
+          '--operation-dir',
           '/sandbox/project/',
           '--project-root',
           '/sandbox/project/',

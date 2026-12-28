@@ -87,8 +87,11 @@ void main() {
             .cast<Map<String, Object?>>();
       }
 
-      List<String> context({bool geminiDir = true}) => <String>[
-        '--cwd',
+      List<String> context({
+        bool geminiDir = true,
+        String directoryOption = '--project-dir',
+      }) => <String>[
+        directoryOption,
         '/sandbox/project/',
         '--project-root',
         '/sandbox/project/',
@@ -212,7 +215,7 @@ void main() {
           'project',
           '--format',
           'json',
-          ...context(),
+          ...context(directoryOption: '--scan-dir'),
         ]);
         final envelope = success(result);
         final registrations =
@@ -244,7 +247,7 @@ void main() {
               'user',
               '--format',
               'json',
-              ...context(geminiDir: false),
+              ...context(geminiDir: false, directoryOption: '--scan-dir'),
             ]),
           );
           final registrations =
@@ -265,7 +268,7 @@ void main() {
               'local',
               '--format',
               'json',
-              ...context(),
+              ...context(directoryOption: '--scan-dir'),
             ]),
             exitCode: 2,
             token: 'MCP scope',

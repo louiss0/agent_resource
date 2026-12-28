@@ -61,7 +61,7 @@ void main() {
         ),
       ).fake();
       context = <String>[
-        '--cwd',
+        '--operation-dir',
         '/sandbox/project/',
         '--project-root',
         '/sandbox/project/',
@@ -79,7 +79,8 @@ void main() {
     test('lists, inspects and rolls back an interrupted publication', () async {
       final authoringContext = <String>[
         for (final value in context)
-          if (value != '--gemini-dir' && value != '/sandbox/gemini/') value,
+          if (value != '--gemini-dir' && value != '/sandbox/gemini/')
+            value == '--operation-dir' ? '--project-dir' : value,
       ];
       io.failingPath = 'authoring-receipts';
       final interrupted = await executor.execute(<String>[

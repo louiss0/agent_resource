@@ -35,7 +35,7 @@ Future<_Fixture> _fixture() async {
 List<String> _context(_Fixture fixture) => [
   '--scope',
   'project',
-  '--cwd',
+  '--operation-dir',
   '${fixture.project.path}${fixture.fs.path.separator}',
   '--project-root',
   '${fixture.project.path}${fixture.fs.path.separator}',

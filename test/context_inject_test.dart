@@ -1638,7 +1638,7 @@ void main() {
                   'styles',
                   '--harness',
                   'claude',
-                  '--cwd',
+                  '--operation-dir',
                   '/sandbox/project/',
                   '--project-root',
                   '/missing/',

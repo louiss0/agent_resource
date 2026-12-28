@@ -152,7 +152,7 @@ final class McpListCommand extends Command {
     choices: McpOutputFormat.values,
     defaultValue: McpOutputFormat.text,
   );
-  static final _cwd = FolderPathOption('cwd');
+  static final _cwd = FolderPathOption('scan-dir');
   static final _projectRoot = FolderPathOption('project-root');
   static final _home = FolderPathOption('home');
   static final _claudeConfigDir = FolderPathOption('claude-config-dir');
@@ -236,7 +236,7 @@ final class McpInspectCommand extends Command {
     choices: McpOutputFormat.values,
     defaultValue: McpOutputFormat.text,
   );
-  static final _cwd = FolderPathOption('cwd');
+  static final _cwd = FolderPathOption('project-dir');
   static final _projectRoot = FolderPathOption('project-root');
   static final _home = FolderPathOption('home');
   static final _claudeConfigDir = FolderPathOption('claude-config-dir');
@@ -320,7 +320,7 @@ final class McpValidateCommand extends Command {
     choices: McpOutputFormat.values,
     defaultValue: McpOutputFormat.text,
   );
-  static final _cwd = FolderPathOption('cwd');
+  static final _cwd = FolderPathOption('project-dir');
   static final _projectRoot = FolderPathOption('project-root');
   static final _home = FolderPathOption('home');
   static final _claudeConfigDir = FolderPathOption('claude-config-dir');

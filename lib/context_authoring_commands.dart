@@ -32,7 +32,7 @@ final _format = ChoiceOption.withDefault(
   choices: ContextOutputFormat.values,
   defaultValue: ContextOutputFormat.text,
 );
-final _cwd = FolderPathOption('cwd');
+final _cwd = FolderPathOption('operation-dir');
 final _home = FolderPathOption('home');
 final _stateDir = FolderPathOption('state-dir');
 

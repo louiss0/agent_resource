@@ -78,7 +78,7 @@ void main() {
                 await _list([
                   '--scope',
                   'project',
-                  '--cwd',
+                  '--scan-dir',
                   '${work.path}$separator',
                   '--project-root',
                   '${project.path}$separator',
@@ -154,7 +154,7 @@ description: An ordinary skill.
                 await _list([
                   '--scope',
                   'project',
-                  '--cwd',
+                  '--scan-dir',
                   '${project.path}$separator',
                   '--project-root',
                   '${project.path}$separator',
@@ -227,7 +227,7 @@ description: An ordinary skill.
               final args = [
                 '--scope',
                 'project',
-                '--cwd',
+                '--scan-dir',
                 '${project.path}$separator',
                 '--project-root',
                 '${project.path}$separator',
@@ -304,7 +304,7 @@ description: An ordinary skill.
                 await _list([
                   '--scope',
                   'project',
-                  '--cwd',
+                  '--scan-dir',
                   '${project.path}$separator',
                   '--project-root',
                   '${project.path}$separator',

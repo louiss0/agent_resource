@@ -114,8 +114,8 @@ void main() {
         ),
       ]);
 
-      List<String> ctx() => const <String>[
-        '--cwd',
+      List<String> ctx({bool scan = false}) => <String>[
+        if (scan) '--scan-dir' else '--project-dir',
         '/sandbox/project/',
         '--project-root',
         '/sandbox/project/',
@@ -141,7 +141,7 @@ void main() {
         'mcp',
         verb,
         ...extra,
-        ...ctx(),
+        ...ctx(scan: verb == 'list'),
       ];
 
       Future<MambaExecutionResult> exec(List<String> tokens) => createExecutor(
@@ -402,7 +402,7 @@ void main() {
             '--plan-id',
             '--ack-mcp-risk',
             '--allow-drift',
-            '--cwd',
+            '--project-dir',
             '--gemini-dir',
             '--state-dir',
           ]) {

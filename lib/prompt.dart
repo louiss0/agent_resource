@@ -239,7 +239,7 @@ final class PromptListCommand extends Command {
   static final _scope = ChoiceOption('scope', choices: LifecycleScope.values);
   static final _target = _promptTarget;
   static final _format = _promptFormat;
-  static final _cwd = FolderPathOption('cwd');
+  static final _cwd = FolderPathOption('scan-dir');
   static final _projectRoot = FolderPathOption('project-root');
   static final _home = FolderPathOption('home');
   static final _stateDir = FolderPathOption('state-dir');

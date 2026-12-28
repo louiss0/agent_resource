@@ -55,7 +55,7 @@ final class _PackContextOptions {
     'scope',
     choices: const [LifecycleScope.project, LifecycleScope.user],
   );
-  static final cwd = FolderPathOption('cwd');
+  static final cwd = FolderPathOption('operation-dir');
   static final projectRoot = FolderPathOption('project-root');
   static final home = FolderPathOption('home');
   static final geminiDir = FolderPathOption('gemini-dir');
@@ -336,7 +336,7 @@ final class PackActionCommand extends AppCommand {
         config != null &&
         !_fileSystem.path.isAbsolute(config)) {
       throw MambaException(
-        'A user-scope fallback with unavailable cwd requires an absolute --config path.',
+        'A user-scope fallback without an operation directory requires an absolute --config path.',
         exitCode: 4,
       );
     }

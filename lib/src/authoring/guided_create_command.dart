@@ -238,7 +238,7 @@ abstract class GuidedCreateCommand extends Command with HookRunner {
     if (inputs.output != null) words.addAll(['--output', inputs.output!]);
     if (inputs.manage) words.add('--manage');
     for (final pair in <(String, String?)>[
-      ('cwd', options.cwd),
+      ('operation-dir', options.cwd),
       ('project-root', options.projectRoot),
       ('home', options.home),
       ('claude-config-dir', options.claudeConfigDir),
@@ -348,7 +348,7 @@ abstract class GuidedCreateCommand extends Command with HookRunner {
       ].whereType<String>();
       if (paths.any((path) => !fileSystem.path.isAbsolute(path))) {
         throw MambaException(
-          'User-scope fallback requires absolute source, body and output paths when cwd is unavailable.',
+          'User-scope fallback requires absolute source, body and output paths when the operation directory is unavailable.',
           exitCode: 4,
         );
       }

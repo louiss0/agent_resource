@@ -35,7 +35,7 @@ description: Original description.
 Original instructions.
 ''');
         final context = <String>[
-          '--cwd',
+          '--operation-dir',
           '${project.path}${fs.path.separator}',
           '--project-root',
           '${project.path}${fs.path.separator}',
@@ -164,11 +164,15 @@ Original instructions.
 
 Edited instructions.''');
 
+        final projectContext = <String>[
+          for (final value in context)
+            value == '--operation-dir' ? '--project-dir' : value,
+        ];
         final backups = await executor.execute([
           'agent',
           'backup',
           'list',
-          ...context,
+          ...projectContext,
         ]);
         expect(
           backups,

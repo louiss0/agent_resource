@@ -52,7 +52,7 @@ final class _Fixture {
     return [
       '--scope',
       'project',
-      '--cwd',
+      '--project-dir',
       '${project.path}$sep',
       '--project-root',
       '${project.path}$sep',

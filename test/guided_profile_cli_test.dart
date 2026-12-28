@@ -21,7 +21,7 @@ void main() {
             final result = await createExecutor(fileSystem: fs).fake().execute([
               'agent',
               'create',
-              '--cwd',
+              '--operation-dir',
               '/project/',
               '--home',
               '/home/',
@@ -56,7 +56,7 @@ void main() {
           final result = await createExecutor(fileSystem: fs).fake().execute([
             'skill',
             'create',
-            '--cwd',
+            '--operation-dir',
             '/project/',
             '--home',
             '/home/',
@@ -95,7 +95,7 @@ void main() {
               ).fake().execute([
                 'skill',
                 'create',
-                '--cwd',
+                '--operation-dir',
                 '/project/',
                 '--project-root',
                 '/missing/',
@@ -142,7 +142,7 @@ void main() {
                   ).fake().execute([
                     'skill',
                     'create',
-                    '--cwd',
+                    '--operation-dir',
                     '/project/',
                     '--project-root',
                     '/missing/',
@@ -181,7 +181,7 @@ void main() {
                 ).fake().execute([
                   'skill',
                   'create',
-                  '--cwd',
+                  '--operation-dir',
                   '/missing/',
                   '--home',
                   '/home/',
@@ -218,7 +218,7 @@ void main() {
               ).fake().execute([
                 'skill',
                 'create',
-                '--cwd',
+                '--operation-dir',
                 '/missing/',
                 '--home',
                 '/home/',
@@ -263,7 +263,7 @@ void main() {
               ).fake().execute([
                 'skill',
                 'create',
-                '--cwd',
+                '--operation-dir',
                 '/project/',
                 '--home',
                 '/home/',
@@ -298,7 +298,7 @@ void main() {
               ).fake().execute([
                 'skill',
                 'create',
-                '--cwd',
+                '--operation-dir',
                 '/project/',
                 '--home',
                 '/home/',
@@ -371,7 +371,7 @@ void main() {
               ).fake().execute([
                 'skill',
                 'create',
-                '--cwd',
+                '--operation-dir',
                 '/project/',
                 '--home',
                 '/home/',

@@ -55,7 +55,7 @@ void _write(fs.FileSystem fileSystem, String path, String content) {
 }
 
 List<String> _context(fs.FileSystem fileSystem) => [
-  '--cwd',
+  '--scan-dir',
   '/sandbox/project/',
   '--project-root',
   '/sandbox/project/',
@@ -68,7 +68,20 @@ List<String> _context(fs.FileSystem fileSystem) => [
 List<String> _lifecycleArgs() => const <String>[
   '--scope',
   'project',
-  '--cwd',
+  '--operation-dir',
+  '/sandbox/project/',
+  '--project-root',
+  '/sandbox/project/',
+  '--home',
+  '/sandbox/home/',
+  '--state-dir',
+  '/sandbox/state/',
+];
+
+List<String> _projectArgs() => const <String>[
+  '--scope',
+  'project',
+  '--project-dir',
   '/sandbox/project/',
   '--project-root',
   '/sandbox/project/',
@@ -297,7 +310,7 @@ void main() {
                 'antigravity',
                 '--format',
                 'json',
-                '--cwd',
+                '--operation-dir',
                 '/sandbox/project/',
               ]);
           final envelope = _successData(result);
@@ -365,7 +378,7 @@ void main() {
                 '--show-instructions',
                 '--format',
                 'json',
-                '--cwd',
+                '--operation-dir',
                 '/sandbox/project/',
               ]);
           final shownEnvelope = _successData(shown);
@@ -386,7 +399,7 @@ void main() {
                 'antigravity',
                 '--format',
                 'json',
-                '--cwd',
+                '--operation-dir',
                 '/sandbox/project/',
               ]);
           final validatedEnvelope = _successData(validated);
@@ -449,7 +462,7 @@ void main() {
               'antigravity',
               '--format',
               'json',
-              '--cwd',
+              '--operation-dir',
               '/sandbox/project/',
             ]);
         expect(
@@ -597,7 +610,7 @@ void main() {
             'agent',
             'backup',
             'list',
-            ..._lifecycleArgs(),
+            ..._projectArgs(),
             '--format',
             'json',
           ]);

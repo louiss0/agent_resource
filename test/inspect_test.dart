@@ -189,7 +189,7 @@ Future<void> main() async {
                   'list',
                   '--scope',
                   'project',
-                  '--cwd',
+                  '--scan-dir',
                   '${project.path}/',
                   '--project-root',
                   '${project.path}/',

@@ -71,7 +71,7 @@ final class AgentComposeCommand extends Command {
     defaultValue: LifecycleOutputFormat.text,
     description: 'Success output format.',
   );
-  static final _cwd = FolderPathOption('cwd');
+  static final _cwd = FolderPathOption('operation-dir');
   static final _projectRoot = FolderPathOption('project-root');
   static final _home = FolderPathOption('home');
   static final _claudeConfigDir = FolderPathOption('claude-config-dir');

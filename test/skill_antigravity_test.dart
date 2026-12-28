@@ -33,10 +33,13 @@ void main() {
     Future<MambaExecutionResult> run(List<String> args) =>
         createExecutor(fileSystem: fs).fake().execute(args);
 
-    List<String> roots({String scope = 'project'}) => <String>[
+    List<String> roots({
+      String scope = 'project',
+      String directoryOption = '--operation-dir',
+    }) => <String>[
       '--scope',
       scope,
-      '--cwd',
+      directoryOption,
       '/sandbox/project/',
       '--project-root',
       '/sandbox/project/',
@@ -87,7 +90,7 @@ void main() {
         'list',
         '--format',
         'json',
-        ...roots(),
+        ...roots(directoryOption: '--scan-dir'),
       ]);
       expect(list, isA<MambaSuccessResult>());
       final occurrences =
@@ -184,7 +187,7 @@ void main() {
           'list',
           '--format',
           'json',
-          ...roots(),
+          ...roots(directoryOption: '--scan-dir'),
         ]);
         final occurrences =
             (jsonDecode(
@@ -222,7 +225,7 @@ void main() {
           'antigravity',
           '--format',
           'json',
-          ...roots(scope: 'user'),
+          ...roots(scope: 'user', directoryOption: '--scan-dir'),
         ]);
         expect(
           result,
@@ -272,7 +275,7 @@ void main() {
         'user',
         '--format',
         'json',
-        ...roots(scope: 'user'),
+        ...roots(scope: 'user', directoryOption: '--scan-dir'),
       ]);
       final occurrence =
           (jsonDecode(
@@ -320,7 +323,7 @@ void main() {
         '--yes',
         '--format',
         'json',
-        ...roots(scope: 'user'),
+        ...roots(scope: 'user', directoryOption: '--project-dir'),
       ]);
       expect(
         removed,

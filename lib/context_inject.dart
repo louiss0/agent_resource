@@ -82,7 +82,7 @@ final class ContextInjectCommand extends Command {
            _variantOption,
            _planIdOption,
            contextFormatOption,
-           contextCwdOption,
+           contextOperationDirOption,
            _projectRootOption,
            contextHomeOption,
            _claudeConfigDirOption,
@@ -233,7 +233,7 @@ final class ContextInjectCommand extends Command {
       if (valueOf(_dryRunFlag)) '--dry-run',
       if (publish) ...['--apply', '--yes'],
       '--unattended',
-      if (options.cwd != null) ...['--cwd', options.cwd!],
+      if (options.cwd != null) ...['--operation-dir', options.cwd!],
       if (options.projectRoot != null) ...[
         '--project-root',
         options.projectRoot!,
@@ -298,7 +298,7 @@ final class ContextInjectCommand extends Command {
   LifecycleOptions _options(ValueOf valueOf) => contextLifecycleOptions(
     fileSystem: _injection.fileSystem,
     environment: Map<String, String>.unmodifiable(Platform.environment),
-    cwd: valueOf(contextCwdOption),
+    cwd: valueOf(contextOperationDirOption),
     projectRoot: valueOf(_projectRootOption),
     home: valueOf(contextHomeOption),
     claudeConfigDir: valueOf(_claudeConfigDirOption),

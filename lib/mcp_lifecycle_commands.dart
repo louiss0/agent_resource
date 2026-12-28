@@ -57,7 +57,7 @@ final class McpMutationInputs {
     choices: McpOutputFormat.values,
     defaultValue: McpOutputFormat.text,
   );
-  final _cwd = FolderPathOption('cwd');
+  final _cwd = FolderPathOption('project-dir');
   final _projectRoot = FolderPathOption('project-root');
   final _home = FolderPathOption('home');
   final _claudeConfigDir = FolderPathOption('claude-config-dir');

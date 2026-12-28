@@ -37,7 +37,7 @@ Future<_Fixture> _fixture() async {
 }
 
 List<String> _context(_Fixture fixture) => <String>[
-  '--cwd',
+  '--operation-dir',
   '${fixture.project.path}${fixture.fs.path.separator}',
   '--project-root',
   '${fixture.project.path}${fixture.fs.path.separator}',
@@ -223,7 +223,7 @@ Review carefully.''');
         ),
       );
       final context = <String>[
-        '--cwd',
+        '--operation-dir',
         '${fixture.project.path}${fixture.fs.path.separator}',
         '--project-root',
         '${fixture.project.path}${fixture.fs.path.separator}',
@@ -308,7 +308,7 @@ Review carefully.''');
         ),
       );
       final context = <String>[
-        '--cwd',
+        '--operation-dir',
         '${fixture.project.path}${fixture.fs.path.separator}',
         '--project-root',
         '${fixture.project.path}${fixture.fs.path.separator}',
@@ -356,7 +356,7 @@ tools: [read]
 ---
 Original instructions.''');
       final context = <String>[
-        '--cwd',
+        '--operation-dir',
         '${fixture.project.path}${fixture.fs.path.separator}',
         '--project-root',
         '${fixture.project.path}${fixture.fs.path.separator}',

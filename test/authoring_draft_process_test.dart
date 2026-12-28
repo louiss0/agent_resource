@@ -66,7 +66,7 @@ Future<void> main() async {
         expect(p.extension(working), '.txt');
         expect(File(working).readAsBytesSync(), original);
         final context = [
-          '--cwd',
+          '--project-dir',
           '${project.path}${p.separator}',
           '--project-root',
           '${project.path}${p.separator}',

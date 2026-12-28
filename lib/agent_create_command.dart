@@ -257,7 +257,7 @@ final class AgentCreateCommand extends GuidedCreateCommand {
       if (inputs.clientsStopped) '--ack-clients-stopped',
       '--scope',
       options.scope.name,
-      if (options.cwd != null) ...['--cwd', options.cwd!],
+      if (options.cwd != null) ...['--operation-dir', options.cwd!],
       if (options.projectRoot != null) ...[
         '--project-root',
         options.projectRoot!,

@@ -149,7 +149,7 @@ prompts_directory = "prompts"
           '--yes',
           '--format',
           'json',
-          '--cwd',
+          '--operation-dir',
           '${project.path}${p.separator}',
           '--project-root',
           '${project.path}${p.separator}',

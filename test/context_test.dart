@@ -7,7 +7,7 @@ void main() {
   group('agent_resource', () {
     group('context', () {
       List<String> ctx() => const <String>[
-        '--cwd',
+        '--project-dir',
         '/sandbox/project/',
         '--home',
         '/sandbox/home/',

@@ -70,7 +70,7 @@ Review correctness.
             'agent',
             'convert',
             request.path,
-            '--cwd',
+            '--operation-dir',
             '${project.path}${fs.path.separator}',
             '--project-root',
             '${project.path}${fs.path.separator}',
@@ -164,7 +164,7 @@ Review carefully.
             }),
           );
         final context = <String>[
-          '--cwd',
+          '--operation-dir',
           '${project.path}${fs.path.separator}',
           '--project-root',
           '${project.path}${fs.path.separator}',
@@ -271,7 +271,7 @@ Review.
             }),
           );
         final context = <String>[
-          '--cwd',
+          '--operation-dir',
           '${project.path}${fs.path.separator}',
           '--project-root',
           '${project.path}${fs.path.separator}',

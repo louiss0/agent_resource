@@ -55,7 +55,7 @@ final class GuidedCreateFields {
     description: 'The output format. A JSON output never prompts.',
   );
 
-  static final cwd = FolderPathOption('cwd');
+  static final cwd = FolderPathOption('operation-dir');
   static final projectRoot = FolderPathOption('project-root');
   static final home = FolderPathOption('home');
   static final claudeConfigDir = FolderPathOption('claude-config-dir');
@@ -151,7 +151,7 @@ final class GuidedCreateFields {
     'output',
     description:
         'An explicit placement of the created output. It is resolved '
-        'against the working directory.',
+        'against the operation directory.',
   );
 
   /// The explicit request for a managed installation record.

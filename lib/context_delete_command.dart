@@ -82,7 +82,7 @@ final class ContextDeleteCommand extends Command {
     final options = contextLifecycleOptions(
       fileSystem: _service.fileSystem,
       environment: Map<String, String>.unmodifiable(Platform.environment),
-      cwd: valueOf(contextCwdOption),
+      cwd: valueOf(contextProjectDirOption),
       home: valueOf(contextHomeOption),
       stateDir: valueOf(contextStateDirOption),
     );

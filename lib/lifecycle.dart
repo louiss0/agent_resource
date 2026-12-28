@@ -253,7 +253,10 @@ final class LifecycleActionCommand extends Command {
                    _operation == _Operation.cleanup))
              _parentPlan,
            _format,
-           _cwd,
+           if (_usesOperationDirectory(_resource, _operation))
+             _operationDir
+           else
+             _projectDir,
            _projectRoot,
            _home,
            _claudeConfigDir,
@@ -292,6 +295,14 @@ final class LifecycleActionCommand extends Command {
   final LifecycleConfirmation _confirmation;
   final ParentConfigService? _parentConfig;
   final BoundRoleService? _boundRole;
+
+  static bool _usesOperationDirectory(
+    _Resource resource,
+    _Operation operation,
+  ) =>
+      operation == _Operation.adopt ||
+      operation == _Operation.replace ||
+      (resource == _Resource.agent && operation == _Operation.remove);
 
   static final _sourceDirectory = FolderPathPositional(
     'source-directory',
@@ -412,7 +423,8 @@ final class LifecycleActionCommand extends Command {
     defaultValue: LifecycleOutputFormat.text,
     description: 'Success output format.',
   );
-  static final _cwd = FolderPathOption('cwd');
+  static final _operationDir = FolderPathOption('operation-dir');
+  static final _projectDir = FolderPathOption('project-dir');
   static final _projectRoot = FolderPathOption('project-root');
   static final _home = FolderPathOption('home');
   static final _claudeConfigDir = FolderPathOption('claude-config-dir');
@@ -505,7 +517,9 @@ final class LifecycleActionCommand extends Command {
                 : _agentRecoveryScope,
           )
         : valueOf(_resource == _Resource.skill ? _skillScope : _agentScope),
-    cwd: valueOf(_cwd),
+    cwd: _usesOperationDirectory(_resource, _operation)
+        ? valueOf(_operationDir)
+        : valueOf(_projectDir),
     projectRoot: valueOf(_projectRoot),
     home: valueOf(_home),
     claudeConfigDir: valueOf(_claudeConfigDir),

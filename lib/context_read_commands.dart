@@ -14,13 +14,14 @@ final contextFormatOption = ChoiceOption.withDefault(
   choices: ContextOutputFormat.values,
   defaultValue: ContextOutputFormat.text,
 );
-final contextCwdOption = FolderPathOption('cwd');
+final contextProjectDirOption = FolderPathOption('project-dir');
+final contextOperationDirOption = FolderPathOption('operation-dir');
 final contextHomeOption = FolderPathOption('home');
 final contextStateDirOption = FolderPathOption('state-dir');
 
 List<Option<Object?>> get contextCommonOptions => <Option<Object?>>[
   contextFormatOption,
-  contextCwdOption,
+  contextProjectDirOption,
   contextHomeOption,
   contextStateDirOption,
 ];
@@ -220,7 +221,7 @@ LifecycleOptions _options(ValueOf valueOf, ContextTemplateService service) =>
     contextLifecycleOptions(
       fileSystem: service.fileSystem,
       environment: Map<String, String>.unmodifiable(Platform.environment),
-      cwd: valueOf(contextCwdOption),
+      cwd: valueOf(contextProjectDirOption),
       home: valueOf(contextHomeOption),
       stateDir: valueOf(contextStateDirOption),
     );

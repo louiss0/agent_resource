@@ -47,9 +47,9 @@ not save preferences — unattended invocations require explicit choices.
 
 Scope resolution is project-first: when a project boundary is detected,
 project scope is the default; explicit `--scope user|all` opts out. Use
-`--cwd`, `--project-root`, `--home`, the native-home overrides, and
-`--state-dir` to select an isolated context. Relative operation paths
-resolve against `--cwd`.
+`--operation-dir`, `--project-root`, `--home`, the native-home overrides,
+and `--state-dir` to select an isolated context. Relative operation paths
+resolve against `--operation-dir`.
 
 ## Pack configuration
 

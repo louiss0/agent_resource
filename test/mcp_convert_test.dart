@@ -178,7 +178,7 @@ void main() {
         }
 
         List<String> ctx() => const <String>[
-          '--cwd',
+          '--project-dir',
           '/sandbox/project/',
           '--project-root',
           '/sandbox/project/',
@@ -426,7 +426,7 @@ void main() {
             '--dry-run',
             '--interactive',
             '--format',
-            '--cwd',
+            '--project-dir',
             '--gemini-dir',
             '--state-dir',
           ]) {

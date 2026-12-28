@@ -492,7 +492,7 @@ Future<void> main() async {
                   'read',
                   '--body-text',
                   'Work.',
-                  '--cwd',
+                  '--operation-dir',
                   '${project.path}/',
                   '--project-root',
                   '${project.path}/',
@@ -563,7 +563,7 @@ Future<void> main() async {
             '--harness',
             '--request',
             '--format',
-            '--cwd',
+            '--operation-dir',
             '--show-instructions',
           ]) {
             expect(_containsToken(output, token), isTrue, reason: token);
@@ -582,7 +582,7 @@ Future<void> main() async {
               '--harness',
               '--request',
               '--format',
-              '--cwd',
+              '--operation-dir',
             ]) {
               expect(_containsToken(output, token), isTrue, reason: token);
             }
@@ -683,7 +683,7 @@ Future<void> main() async {
             final file = _write(sandbox, 'agent.md', _claudeDefinition());
             final cases = <List<String>>[
               ['', '--harness', 'claude'],
-              [file.path, '--harness', 'claude', '--cwd', ''],
+              [file.path, '--harness', 'claude', '--operation-dir', ''],
               const ['--request', ''],
             ];
             for (final arguments in cases) {
@@ -762,7 +762,7 @@ Future<void> main() async {
                   'agent.md',
                   '--harness',
                   'claude',
-                  '--cwd',
+                  '--operation-dir',
                   cwd,
                   '--format',
                   'json',
@@ -838,7 +838,7 @@ Future<void> main() async {
                   selected.path,
                   '--harness',
                   'claude',
-                  '--cwd',
+                  '--operation-dir',
                   '${sandbox.path}${_fs.path.separator}',
                   '--format',
                   'json',
@@ -1853,7 +1853,7 @@ Future<void> main() async {
                   await _inspect([
                     '--request',
                     request.path,
-                    '--cwd',
+                    '--operation-dir',
                     cwd,
                     '--format',
                     'json',
@@ -1898,7 +1898,7 @@ Future<void> main() async {
                   await _inspect([
                     '--request',
                     request.path,
-                    '--cwd',
+                    '--operation-dir',
                     '${sandbox.path}${_fs.path.separator}',
                     '--format',
                     'json',
@@ -1918,7 +1918,7 @@ Future<void> main() async {
               await _inspect([
                 '--request',
                 request.path,
-                '--cwd',
+                '--operation-dir',
                 '${sandbox.path}${_fs.path.separator}',
                 '--harness',
                 'codex',
@@ -1943,7 +1943,7 @@ Future<void> main() async {
               await _inspect([
                 '--request',
                 request.path,
-                '--cwd',
+                '--operation-dir',
                 '${other.path}${_fs.path.separator}',
               ]),
               exitCode: 1,
@@ -1967,7 +1967,7 @@ Future<void> main() async {
                   await _validate([
                     '--request',
                     request.path,
-                    '--cwd',
+                    '--operation-dir',
                     '${sandbox.path}${_fs.path.separator}',
                     '--format',
                     'json',
@@ -2003,7 +2003,7 @@ Future<void> main() async {
                 await _inspect([
                   '--request',
                   inspectRequest.path,
-                  '--cwd',
+                  '--operation-dir',
                   cwd,
                   '--format',
                   'json',
@@ -2034,7 +2034,7 @@ Future<void> main() async {
               await _validate([
                 '--request',
                 validateRequest.path,
-                '--cwd',
+                '--operation-dir',
                 cwd,
                 '--format',
                 'json',
@@ -2082,7 +2082,7 @@ Future<void> main() async {
                   await _inspect([
                     '--request',
                     request.path,
-                    '--cwd',
+                    '--operation-dir',
                     '${sandbox.path}${_fs.path.separator}',
                     '--format',
                     'json',
@@ -2110,7 +2110,7 @@ Future<void> main() async {
                   await _inspect([
                     '--request',
                     request.path,
-                    '--cwd',
+                    '--operation-dir',
                     '${sandbox.path}${_fs.path.separator}',
                     '--format',
                     'json',
@@ -2140,7 +2140,12 @@ Future<void> main() async {
                 raw: _requestEnvelope(configFile: '.codex/missing.toml'),
               );
               _expectFailure(
-                await _inspect(['--request', missingConfig.path, '--cwd', cwd]),
+                await _inspect([
+                  '--request',
+                  missingConfig.path,
+                  '--operation-dir',
+                  cwd,
+                ]),
                 exitCode: 1,
                 phase: MambaExecutionPhase.run,
                 leaf: 'inspect',
@@ -2152,7 +2157,12 @@ Future<void> main() async {
                 _requestEnvelope(roleKey: 'ghost'),
               );
               _expectFailure(
-                await _inspect(['--request', missingRole.path, '--cwd', cwd]),
+                await _inspect([
+                  '--request',
+                  missingRole.path,
+                  '--operation-dir',
+                  cwd,
+                ]),
                 exitCode: 1,
                 phase: MambaExecutionPhase.run,
                 leaf: 'inspect',
@@ -2174,7 +2184,7 @@ Future<void> main() async {
                 await _inspect([
                   '--request',
                   missingDefinition.path,
-                  '--cwd',
+                  '--operation-dir',
                   cwd,
                 ]),
                 exitCode: 3,
@@ -2193,7 +2203,7 @@ Future<void> main() async {
               await _inspect([
                 '--request',
                 request.path,
-                '--cwd',
+                '--operation-dir',
                 '${sandbox.path}${_fs.path.separator}',
               ]),
               exitCode: 3,
@@ -2219,7 +2229,7 @@ Future<void> main() async {
                   await _inspect([
                     '--request',
                     request.path,
-                    '--cwd',
+                    '--operation-dir',
                     '${sandbox.path}${_fs.path.separator}',
                     '--format',
                     'json',
@@ -2246,7 +2256,7 @@ Future<void> main() async {
               await _inspect([
                 '--request',
                 request.path,
-                '--cwd',
+                '--operation-dir',
                 '${sandbox.path}${_fs.path.separator}',
               ]),
               exitCode: exitCode,
@@ -2520,7 +2530,12 @@ Future<void> main() async {
                 await _validate([claude.path, '--harness', 'claude']),
               );
               _expectSuccess(
-                await _inspect(['--request', request.path, '--cwd', cwd]),
+                await _inspect([
+                  '--request',
+                  request.path,
+                  '--operation-dir',
+                  cwd,
+                ]),
               );
               claude.writeAsStringSync(_claudeDefinition(name: null));
               _expectFailure(
@@ -2675,7 +2690,7 @@ Future<void> main() async {
               'inspect',
               '--request',
               request.path,
-              '--cwd',
+              '--operation-dir',
               '${sandbox.path}${_fs.path.separator}',
               '--format',
               'json',

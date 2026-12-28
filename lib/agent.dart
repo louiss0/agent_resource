@@ -197,9 +197,9 @@ final class AgentInspectCommand(
   );
 
   static final _cwd = FolderPathOption(
-    'cwd',
+    'operation-dir',
     description:
-        'Working directory that relative native and request paths '
+        'Operation directory that relative native and request paths '
         'resolve against.',
   );
 
@@ -296,9 +296,9 @@ final class AgentValidateCommand(
   );
 
   static final _cwd = FolderPathOption(
-    'cwd',
+    'operation-dir',
     description:
-        'Working directory that relative native and request paths '
+        'Operation directory that relative native and request paths '
         'resolve against.',
   );
 
@@ -433,13 +433,13 @@ final class AgentListCommand(
   );
 
   static final _listCwd = FolderPathOption(
-    'cwd',
-    description: 'Working directory for project and relative-path context.',
+    'scan-dir',
+    description: 'Scan directory for project discovery and inventory context.',
   );
 
   static final _projectRoot = FolderPathOption(
     'project-root',
-    description: 'Explicit project boundary containing cwd.',
+    description: 'Explicit project boundary containing the scan directory.',
   );
 
   static final _home = FolderPathOption(

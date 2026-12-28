@@ -57,7 +57,7 @@ final class AuthoringDraftActionCommand extends Command {
     choices: LifecycleOutputFormat.values,
     defaultValue: LifecycleOutputFormat.text,
   );
-  static final _cwd = FolderPathOption('cwd');
+  static final _cwd = FolderPathOption('project-dir');
   static final _projectRoot = FolderPathOption('project-root');
   static final _home = FolderPathOption('home');
   static final _stateDir = FolderPathOption('state-dir');

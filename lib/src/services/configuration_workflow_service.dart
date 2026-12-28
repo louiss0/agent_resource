@@ -694,7 +694,7 @@ interface class ConfigurationWorkflowService {
         cwdOverride == null
             ? EffectiveValueOrigin.detection
             : EffectiveValueOrigin.explicitArgument,
-        cwdOverride == null ? 'process' : '--cwd',
+        cwdOverride == null ? 'process' : '--operation-dir',
       ),
       ConfigurationPathValue(
         'projectRoot',

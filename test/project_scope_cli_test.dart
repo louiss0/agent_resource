@@ -27,7 +27,7 @@ void main() {
               ).fake().execute([
                 'agent',
                 'list',
-                '--cwd',
+                '--scan-dir',
                 '/missing/',
                 '--home',
                 '/home/',
@@ -65,7 +65,7 @@ void main() {
                 ).fake().execute([
                   'agent',
                   'list',
-                  '--cwd',
+                  '--scan-dir',
                   '/project/',
                   '--project-root',
                   '/missing/',
@@ -114,7 +114,7 @@ void main() {
                   ).fake().execute([
                     kind,
                     'list',
-                    '--cwd',
+                    '--scan-dir',
                     '/project/',
                     '--project-root',
                     '/missing/',
@@ -160,7 +160,7 @@ void main() {
                   ).fake().execute([
                     kind,
                     'list',
-                    '--cwd',
+                    '--scan-dir',
                     '/missing/',
                     '--home',
                     '/home/',
@@ -196,7 +196,7 @@ void main() {
                   ).fake().execute([
                     kind,
                     'list',
-                    '--cwd',
+                    '--scan-dir',
                     '/missing/',
                     '--home',
                     '/absent/',
@@ -236,7 +236,7 @@ void main() {
                     ).fake().execute([
                       kind,
                       'list',
-                      '--cwd',
+                      '--scan-dir',
                       '/missing/',
                       '--home',
                       '/home/',
@@ -261,7 +261,7 @@ void main() {
             final result = await createExecutor(fileSystem: fs).fake().execute([
               kind,
               'list',
-              '--cwd',
+              '--scan-dir',
               '/project/',
               '--home',
               '/home/',

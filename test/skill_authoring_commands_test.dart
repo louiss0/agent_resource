@@ -39,7 +39,7 @@ void main() {
     });
 
     List<String> context() => <String>[
-      '--cwd',
+      '--operation-dir',
       '${project.path}${fs.path.separator}',
       '--project-root',
       '${project.path}${fs.path.separator}',
@@ -96,7 +96,7 @@ void main() {
         source.path,
         '--name',
         'copy',
-        '--cwd',
+        '--operation-dir',
         '${project.path}/',
         '--home',
         '${home.path}/',

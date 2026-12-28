@@ -201,24 +201,25 @@ void main() {
 
       // FolderPathOption requires a separator-terminated path, matching the
       // existing injected-executor memory-filesystem tests.
-      List<String> context() => <String>[
-        '--cwd',
-        '/sandbox/project/',
-        '--project-root',
-        '/sandbox/project/',
-        '--home',
-        '/sandbox/home/',
-        '--claude-config-dir',
-        '/sandbox/claude/',
-        '--codex-home',
-        '/sandbox/codex/',
-        '--pi-agent-dir',
-        '/sandbox/pi/',
-        '--gemini-dir',
-        '/sandbox/gemini/',
-        '--state-dir',
-        '/sandbox/state/',
-      ];
+      List<String> context([String directoryOption = '--project-dir']) =>
+          <String>[
+            directoryOption,
+            '/sandbox/project/',
+            '--project-root',
+            '/sandbox/project/',
+            '--home',
+            '/sandbox/home/',
+            '--claude-config-dir',
+            '/sandbox/claude/',
+            '--codex-home',
+            '/sandbox/codex/',
+            '--pi-agent-dir',
+            '/sandbox/pi/',
+            '--gemini-dir',
+            '/sandbox/gemini/',
+            '--state-dir',
+            '/sandbox/state/',
+          ];
 
       Future<MambaExecutionResult> exec(List<String> tokens) => createExecutor(
         fileSystem: fs,
@@ -227,7 +228,7 @@ void main() {
       ).fake().execute(tokens);
 
       List<String> listArgs([List<String> extra = const <String>[]]) =>
-          <String>['mcp', 'list', ...extra, ...context()];
+          <String>['mcp', 'list', ...extra, ...context('--scan-dir')];
 
       List<String> inspectArgs(List<String> extra) => <String>[
         'mcp',
@@ -347,7 +348,7 @@ void main() {
           '--scope',
           '--format',
           '--verify',
-          '--cwd',
+          '--scan-dir',
           '--gemini-dir',
           '--state-dir',
         ]) {

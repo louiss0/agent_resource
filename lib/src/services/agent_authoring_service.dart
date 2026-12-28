@@ -351,7 +351,7 @@ interface class AgentAuthoringService {
     final working = context.resolvePath(request.context);
     if (!_fileSystem.path.equals(working, context.cwd)) {
       throw MambaException(
-        'Request workingDirectory must agree with --cwd.',
+        'Request workingDirectory must agree with --operation-dir.',
         exitCode: 1,
       );
     }

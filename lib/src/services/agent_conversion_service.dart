@@ -300,7 +300,7 @@ interface class AgentConversionService {
       context.cwd,
     )) {
       throw MambaException(
-        'Conversion workingDirectory must agree with --cwd.',
+        'Conversion workingDirectory must agree with --operation-dir.',
       );
     }
     final source = _inspectSource(request.source, options);

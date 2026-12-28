@@ -106,7 +106,7 @@ String _pi([String name = 'worker']) =>
     'tools: read, grep, find, ls\n---\nPRIVATE-PI-BODY\n';
 
 List<String> _projectArgs(_Sandbox sandbox) => [
-  '--cwd',
+  '--scan-dir',
   '${sandbox.work.path}${sandbox.fileSystem.path.separator}',
   '--project-root',
   '${sandbox.project.path}${sandbox.fileSystem.path.separator}',
@@ -242,8 +242,12 @@ Future<void> main() async {
             (arguments: ['--harness', 'other'], diagnostic: '--harness'),
             (arguments: ['--unknown'], diagnostic: 'unknown'),
             (
-              arguments: ['--cwd', 'missing-separator'],
-              diagnostic: 'Invalid path for --cwd.',
+              arguments: ['--cwd', '/project/'],
+              diagnostic: 'Unknown flag or option --cwd.',
+            ),
+            (
+              arguments: ['--scan-dir', 'missing-separator'],
+              diagnostic: 'Invalid path for --scan-dir.',
             ),
           ]) {
             _expectFailure(
@@ -332,7 +336,7 @@ Future<void> main() async {
             _write(sandbox.project, '.git', 'gitdir: elsewhere');
             _expectFailure(
               await _execute(sandbox, [
-                '--cwd',
+                '--scan-dir',
                 '${current.path}${sandbox.fileSystem.path.separator}',
                 '--format',
                 'json',
@@ -742,7 +746,7 @@ Future<void> main() async {
               final occurrences = _occurrences(
                 _report(
                   await _execute(sandbox, [
-                    '--cwd',
+                    '--scan-dir',
                     '${sandbox.work.path}${sandbox.fileSystem.path.separator}',
                     '--format',
                     'json',
@@ -768,7 +772,7 @@ Future<void> main() async {
               final occurrences = _occurrences(
                 _report(
                   await _execute(sandbox, [
-                    '--cwd',
+                    '--scan-dir',
                     '${sandbox.work.path}${sandbox.fileSystem.path.separator}',
                     '--format',
                     'json',
@@ -1099,7 +1103,7 @@ Future<void> main() async {
               )..createSync();
               _expectFailure(
                 await _execute(sandbox, [
-                  '--cwd',
+                  '--scan-dir',
                   '${sandbox.work.path}${sandbox.fileSystem.path.separator}',
                   '--project-root',
                   '${outside.path}${sandbox.fileSystem.path.separator}',
@@ -1153,7 +1157,7 @@ Future<void> main() async {
                 current.createSync(recursive: true);
                 _write(sandbox.project, '.claude/agents/root.md', _claude());
                 final result = await _execute(sandbox, [
-                  '--cwd',
+                  '--scan-dir',
                   '${current.path}${sandbox.fileSystem.path.separator}',
                   '--project-root',
                   '${sandbox.project.path}${sandbox.fileSystem.path.separator}',
@@ -1380,7 +1384,7 @@ Future<void> main() async {
               _write(sandbox.project, '.pi/agents/worker.md', _pi());
               final report = _report(
                 await _execute(sandbox, [
-                  '--cwd',
+                  '--scan-dir',
                   '${current.path}${sandbox.fileSystem.path.separator}',
                   '--project-root',
                   '${sandbox.project.path}${sandbox.fileSystem.path.separator}',

@@ -204,7 +204,7 @@ void main() {
                 source.path,
                 '--scope',
                 'project',
-                '--cwd',
+                '--operation-dir',
                 '${project.path}$separator',
                 '--project-root',
                 '${project.path}$separator',
@@ -282,7 +282,7 @@ void main() {
         List<String> common() => [
           '--scope',
           'project',
-          '--cwd',
+          '--operation-dir',
           '${project.path}${p.separator}',
           '--project-root',
           '${project.path}${p.separator}',
