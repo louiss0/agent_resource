@@ -104,8 +104,9 @@ FileSystemEntityType _confirmAbsence(
   }
 
   final entries = _listForAbsenceConfirmation(parent, fs);
+  final pathContext = fs.path;
   for (final entry in entries) {
-    if (!_samePath(entry.path, path, fs)) {
+    if (!pathContext.equals(entry.path, path)) {
       continue;
     }
 
@@ -153,9 +154,6 @@ FileSystemEntityType _rawEntityType(
 
 String _absoluteNormalized(String path, fslib.FileSystem fs) =>
     fs.path.normalize(fs.path.absolute(path));
-
-bool _samePath(String left, String right, fslib.FileSystem fs) => fs.path
-    .equals(_absoluteNormalized(left, fs), _absoluteNormalized(right, fs));
 
 /// The lexical components below the common ancestor of [base] and [path].
 /// The explicit base itself is trusted (as for an explicit working directory),
@@ -211,9 +209,10 @@ Future<FileSystemEntityType> skillEntityTypeAsync(
     if (parentType != FileSystemEntityType.directory) {
       return FileSystemEntityType.notFound;
     }
+    final pathContext = fs.path;
     await for (final entry in fs.directory(parent).list(followLinks: false)) {
       chargeEntry?.call();
-      if (!_samePath(entry.path, path, fs)) continue;
+      if (!pathContext.equals(entry.path, path)) continue;
       final type = _rawEntityType(path, followLinks: follow, fs: fs);
       if (type == FileSystemEntityType.notFound) {
         throw MambaException(
