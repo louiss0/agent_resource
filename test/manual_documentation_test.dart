@@ -244,31 +244,50 @@ final class _ScopeEntry {
   }
 }
 
+_ScopeEntry _entryFor({
+  required String path,
+  required bool isGroup,
+  required String? longDescription,
+  required List<DocumentationExample>? examples,
+  required List<DocumentationExitStatus>? exitStatuses,
+  required List<DocumentationEnvironmentVariable>? environmentVariables,
+  required List<DocumentationReference>? seeAlso,
+  required List<DocumentationSection>? additionalSections,
+  required List<RegistryFlag>? flags,
+  required List<RegistryOption>? options,
+}) => _ScopeEntry(
+  path: path,
+  pageName: path.split(' ').join('-'),
+  isGroup: isGroup,
+  longDescription: longDescription,
+  examples: examples ?? const <DocumentationExample>[],
+  exitStatuses: exitStatuses ?? const <DocumentationExitStatus>[],
+  environmentVariables:
+      environmentVariables ?? const <DocumentationEnvironmentVariable>[],
+  seeAlso: seeAlso ?? const <DocumentationReference>[],
+  additionalSections: additionalSections ?? const <DocumentationSection>[],
+  knownFlagNames: {for (final f in flags ?? const <RegistryFlag>[]) f.name},
+  knownOptionNames: {for (final o in options ?? const <RegistryOption>[]) o.name},
+);
+
 void _collectScopes(
   RegistryCommand cmd,
   String prefix,
   Map<String, _ScopeEntry> out,
 ) {
   final path = '$prefix ${cmd.name}'.trim();
-  final pageName = path.split(' ').join('-');
   final children = cmd.commands ?? const <RegistryCommand>[];
-  out[path] = _ScopeEntry(
+  out[path] = _entryFor(
     path: path,
-    pageName: pageName,
     isGroup: children.isNotEmpty,
     longDescription: cmd.longDescription,
-    examples: cmd.examples ?? const <DocumentationExample>[],
-    exitStatuses: cmd.exitStatuses ?? const <DocumentationExitStatus>[],
-    environmentVariables:
-        cmd.environmentVariables ?? const <DocumentationEnvironmentVariable>[],
-    seeAlso: cmd.seeAlso ?? const <DocumentationReference>[],
-    additionalSections: cmd.additionalSections ?? const <DocumentationSection>[],
-    knownFlagNames: {
-      for (final f in cmd.flags ?? const <RegistryFlag>[]) f.name,
-    },
-    knownOptionNames: {
-      for (final o in cmd.options ?? const <RegistryOption>[]) o.name,
-    },
+    examples: cmd.examples,
+    exitStatuses: cmd.exitStatuses,
+    environmentVariables: cmd.environmentVariables,
+    seeAlso: cmd.seeAlso,
+    additionalSections: cmd.additionalSections,
+    flags: cmd.flags,
+    options: cmd.options,
   );
   for (final child in children) {
     _collectScopes(child, path, out);
@@ -318,25 +337,17 @@ void main() {
     executor.create();
     root = manual.registryRecord;
     scopes = <String, _ScopeEntry>{
-      root.name: _ScopeEntry(
+      root.name: _entryFor(
         path: root.name,
-        pageName: root.name,
         isGroup: true,
         longDescription: root.longDescription,
-        examples: root.examples ?? const <DocumentationExample>[],
-        exitStatuses: root.exitStatuses ?? const <DocumentationExitStatus>[],
-        environmentVariables:
-            root.environmentVariables ??
-            const <DocumentationEnvironmentVariable>[],
-        seeAlso: root.seeAlso ?? const <DocumentationReference>[],
-        additionalSections:
-            root.additionalSections ?? const <DocumentationSection>[],
-        knownFlagNames: {
-          for (final f in root.flags ?? const <RegistryFlag>[]) f.name,
-        },
-        knownOptionNames: {
-          for (final o in root.options ?? const <RegistryOption>[]) o.name,
-        },
+        examples: root.examples,
+        exitStatuses: root.exitStatuses,
+        environmentVariables: root.environmentVariables,
+        seeAlso: root.seeAlso,
+        additionalSections: root.additionalSections,
+        flags: root.flags,
+        options: root.options,
       ),
     };
     for (final cmd in root.commands ?? const <RegistryCommand>[]) {

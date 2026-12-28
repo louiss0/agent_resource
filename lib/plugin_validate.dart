@@ -100,10 +100,12 @@ compatibility claim about any harness.''',
         additionalSections: [
           ManualDocs.outputContract(
             'Text mode prints the validation verdict and diagnostics. JSON '
-            'mode (`--format json`) emits a stable report object containing '
-            'detected target, validity, and ordered diagnostics and '
-            'not-assessed entries; an empty diagnostic list indicates an '
-            'intact package.',
+            'mode (`--format json`) emits the versioned envelope (`command`, '
+            '`outcome` of `valid` or `invalid`, `data`, and `diagnostics`). '
+            '`data` includes the report fields plus `targetSource` '
+            '(`detected` or `selected`); `diagnostics` includes '
+            '`STATIC_SHAPE_ONLY` and ordered findings, or an empty error list '
+            'when the package is intact.',
           ),
         ],
        );

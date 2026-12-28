@@ -36,10 +36,12 @@ final class SupportCommand extends Command {
         additionalSections: [
           ManualDocs.outputContract(
             'Text mode prints resource groups and their supported or deferred '
-            'operations. JSON mode (`--format json`) emits a stable object '
-            'describing every registered resource group and operation in '
-            'declaration order; empty operation lists are omitted or rendered '
-            'as empty arrays rather than null.',
+            'operations. JSON mode (`--format json`) emits a versioned object '
+            'with `schemaVersion` (1), `command` (`support`), `outcome` '
+            '(`reported`), and `resources` keyed by resource name in '
+            'declaration order. Each resource entry has `operations` (each '
+            'with `status` plus `command` when supported or `reason` when '
+            'deferred) and `notes` (empty array when none apply).',
           ),
         ],
       );
