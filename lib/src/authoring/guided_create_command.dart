@@ -329,13 +329,13 @@ abstract base class GuidedCreateCommand extends Command with HookRunner {
     if (explicit && unattended) {
       throw MambaException(
         '--interactive and --unattended conflict.',
-        exitCode: 4,
+        exitCode: 1,
       );
     }
     if (explicit && format == LifecycleOutputFormat.json) {
       throw MambaException(
         '--interactive and --format json conflict.',
-        exitCode: 4,
+        exitCode: 1,
       );
     }
     final hasTerminal = terminal?.call() ?? guided.hasTerminal;

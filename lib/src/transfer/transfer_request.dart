@@ -73,20 +73,20 @@ final class TransferAgentInputs {
       if (separator <= 0 || separator == entry.length - 1) {
         throw MambaException(
           'Each --set must be <field>=<json-value>.',
-          exitCode: 4,
+          exitCode: 1,
         );
       }
       final field = entry.substring(0, separator).trim();
       if (field.isEmpty) {
         throw MambaException(
           'A --set field name must not be blank.',
-          exitCode: 4,
+          exitCode: 1,
         );
       }
       if (result.containsKey(field)) {
         throw MambaException(
           'The --set field $field was supplied more than once.',
-          exitCode: 4,
+          exitCode: 1,
         );
       }
       final rawValue = entry.substring(separator + 1);
@@ -95,7 +95,7 @@ final class TransferAgentInputs {
       } on FormatException catch (error) {
         throw MambaException(
           'The --set value for $field is not valid JSON: ${error.message}',
-          exitCode: 4,
+          exitCode: 1,
         );
       }
     }
@@ -110,7 +110,7 @@ final class TransferAgentInputs {
       if (separator <= 0 || separator == entry.length - 1) {
         throw MambaException(
           'Each --reference must be <kind>:<source-name>=<target-name>.',
-          exitCode: 4,
+          exitCode: 1,
         );
       }
       final key = entry.substring(0, separator).trim();
@@ -119,7 +119,7 @@ final class TransferAgentInputs {
       if (colon <= 0 || colon == key.length - 1 || target.isEmpty) {
         throw MambaException(
           'Each --reference must be <kind>:<source-name>=<target-name>.',
-          exitCode: 4,
+          exitCode: 1,
         );
       }
       if (result.containsKey(key)) {

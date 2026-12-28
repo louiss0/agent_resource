@@ -247,7 +247,7 @@ AuthoringInputs parseAuthoringInputs({
       if (selectedBody == null && !allowDeferredBody) {
         throw MambaException(
           'A create operation requires a body input.',
-          exitCode: 4,
+          exitCode: 1,
         );
       }
     case AuthoringOperation.edit:
@@ -257,7 +257,7 @@ AuthoringInputs parseAuthoringInputs({
       if (trimmedSource == null && trimmedInstallation == null) {
         throw MambaException(
           'The ${operation.name} operation requires a source path or --installation.',
-          exitCode: 4,
+          exitCode: 1,
         );
       }
   }

@@ -480,7 +480,7 @@ final class PackActionCommand extends AppCommand {
         ? valueOf(_target) ?? const <String>[]
         : const <String>[];
     if (targets.length > 1) {
-      throw MambaException('--target accepts one harness.', exitCode: 4);
+      throw MambaException('--target accepts one harness.', exitCode: 1);
     }
     final result = await _service.execute(
       PackLifecycleRequest(

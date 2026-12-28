@@ -194,28 +194,28 @@ void main() {
     });
 
     group('eligibility refusals', () {
-      test('refuses a missing package root with status 4', () async {
+      test('refuses a missing package root with status 1', () async {
         final result = await run(['/sandbox/missing']);
 
-        expectFailure(result, exitCode: 4, message: 'missing');
+        expectFailure(result, exitCode: 1, message: 'missing');
         expect(
           (result as MambaFailureResult).error.phase,
           MambaExecutionPhase.run,
         );
       });
 
-      test('refuses a file package root with status 4', () async {
+      test('refuses a file package root with status 1', () async {
         _writeText(fs, '/sandbox/project/not-a-dir', 'x');
 
         final result = await run(['/sandbox/project/not-a-dir']);
 
-        expectFailure(result, exitCode: 4, message: 'not a directory');
+        expectFailure(result, exitCode: 1, message: 'not a directory');
       });
 
-      test('refuses a blank package directory with status 4', () async {
+      test('refuses a blank package directory with status 1', () async {
         final result = await run(['   ']);
 
-        expectFailure(result, exitCode: 4);
+        expectFailure(result, exitCode: 1);
       });
 
       test('refuses a directory without any target marker', () async {
@@ -223,7 +223,7 @@ void main() {
 
         final result = await run(['/sandbox/project/plain']);
 
-        expectFailure(result, exitCode: 4, message: 'marker');
+        expectFailure(result, exitCode: 1, message: 'marker');
       });
 
       test('refuses ambiguous detection naming --target', () async {
@@ -232,7 +232,7 @@ void main() {
 
         final result = await run([root]);
 
-        expectFailure(result, exitCode: 4, message: '--target');
+        expectFailure(result, exitCode: 1, message: '--target');
       });
 
       test('refuses undetected target naming --target', () async {
@@ -243,13 +243,13 @@ void main() {
 
         final result = await run(['/sandbox/project/odd']);
 
-        expectFailure(result, exitCode: 4, message: '--target');
+        expectFailure(result, exitCode: 1, message: '--target');
       });
 
       test('an explicit --target still requires an eligible root', () async {
         final result = await run(['/sandbox/missing', '--target', 'generic']);
 
-        expectFailure(result, exitCode: 4);
+        expectFailure(result, exitCode: 1);
       });
     });
 
@@ -582,7 +582,7 @@ void main() {
 
       final result = await localExecutor.execute(['plugin', 'validate', alias]);
 
-      expectFailure(result, exitCode: 4, message: 'link');
+      expectFailure(result, exitCode: 1, message: 'link');
     });
   });
 }

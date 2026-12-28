@@ -46,9 +46,9 @@ final _formatOption = ChoiceOption.withDefault(
 ///
 /// Exit status: 0 for an intact package (advisory warnings may still be
 /// listed), 2 for a package with error diagnostics — the full rendered
-/// report travels on stderr inside the exception — 4 for usage refusals
-/// (malformed invocation, ineligible root, ambiguous or undetectable
-/// target), and 1 for operational failures.
+/// report travels on stderr inside the exception — 1 for usage failures
+/// (malformed invocation, blank/missing/ineligible root, ambiguous or
+/// undetectable target), and 4 for pre-mutation refusals.
 final class PluginValidateCommand extends AppCommand {
   PluginValidateCommand({
     fslib.FileSystem fileSystem = const local.LocalFileSystem(),
@@ -69,11 +69,11 @@ from the package markers; an ambiguous or undetectable package is a
 usage refusal naming --target.
 
 Validation is read-only and enumerates every problem it finds: exit
-status 0 means intact, 2 means invalid, 4 means the invocation itself
-was refused. Content owned exclusively by one harness is reported as
-not assessed rather than silently validated. Validation is a static
-shape check: it makes no runtime, loading, or compatibility claim
-about any harness.''',
+status 0 means intact, 2 means invalid, 1 means the invocation itself
+was malformed or could not select a target. Content owned exclusively by
+one harness is reported as not assessed rather than silently validated.
+Validation is a static shape check: it makes no runtime, loading, or
+compatibility claim about any harness.''',
         examples: const [
           DocumentationExample(
             literal: 'agent_resource plugin validate ./demo',
@@ -167,12 +167,12 @@ about any harness.''',
     if (root.trim().isEmpty) {
       throw MambaException(
         'The plugin package directory must not be blank.',
-        exitCode: 4,
+        exitCode: 1,
       );
     }
     final status = pluginPackageRootStatus(root, fileSystem: _fileSystem);
     if (status != PluginPackageRootStatus.eligible) {
-      throw MambaException(_ineligibleRootMessage(root, status), exitCode: 4);
+      throw MambaException(_ineligibleRootMessage(root, status), exitCode: 1);
     }
 
     final explicitTarget = valueOf(_targetOption);
@@ -194,13 +194,13 @@ about any harness.''',
           throw MambaException(
             'The package carries markers for more than one target; '
             'pass --target to select generic, claude, or antigravity.',
-            exitCode: 4,
+            exitCode: 1,
           );
         case PluginTargetDetectionKind.undetected:
           throw MambaException(
             'The package target could not be detected from its markers; '
             'pass --target to select generic, claude, or antigravity.',
-            exitCode: 4,
+            exitCode: 1,
           );
       }
     }

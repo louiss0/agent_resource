@@ -81,7 +81,7 @@ Future<void> main() async {
         expect(failure.stderr, contains('PLUGIN_NAME_INVALID'));
 
         final missing = await invoke([p.join(sandbox.path, 'missing')]);
-        expect(missing.exitCode, 4);
+        expect(missing.exitCode, 1);
         expect(missing.stdout, isEmpty);
         expect(missing.stderr, isNotEmpty);
       },

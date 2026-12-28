@@ -60,7 +60,7 @@ Future<String> resolveContextTemplateName({
   if (positionalName != null && optionName != null) {
     throw MambaException(
       'AMBIGUOUS_TEMPLATE_NAME: Supply either <name> or --name, not both.',
-      exitCode: 4,
+      exitCode: 1,
     );
   }
   final supplied = (positionalName ?? optionName)?.trim();
@@ -68,7 +68,7 @@ Future<String> resolveContextTemplateName({
     if (supplied.isEmpty) {
       throw MambaException(
         'MISSING_TEMPLATE_NAME: The template name must not be blank.',
-        exitCode: 4,
+        exitCode: 1,
       );
     }
     return supplied;
@@ -77,7 +77,7 @@ Future<String> resolveContextTemplateName({
     throw MambaException(
       'MISSING_TEMPLATE_NAME: Supply a context template name as <name> '
       'or --name.',
-      exitCode: 4,
+      exitCode: 1,
     );
   }
   final names = templates

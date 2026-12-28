@@ -157,7 +157,7 @@ void main() {
               '--format',
               'json',
             ]),
-            exitCode: 4,
+            exitCode: 1,
             code: 'MISSING_TEMPLATE_NAME',
           );
           expect(selectedNames, isEmpty);
@@ -352,7 +352,7 @@ void main() {
             await exec(
               deleteCommand(['alpha', '--name', 'alpha', '--format', 'json']),
             ),
-            exitCode: 4,
+            exitCode: 1,
             code: 'AMBIGUOUS_TEMPLATE_NAME',
           );
         });
@@ -362,7 +362,7 @@ void main() {
 
           expectFailure(
             await exec(deleteCommand(['--format', 'json'])),
-            exitCode: 4,
+            exitCode: 1,
             code: 'MISSING_TEMPLATE_NAME',
           );
         });

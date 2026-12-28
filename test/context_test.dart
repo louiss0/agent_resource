@@ -88,7 +88,7 @@ void main() {
           expect(
             result,
             isA<MambaFailureResult>()
-                .having((value) => value.exitCode, 'exit code', 4)
+                .having((value) => value.exitCode, 'exit code', 1)
                 .having(
                   (value) => value.message,
                   'message',
