@@ -340,6 +340,33 @@ Where one effective value came from: an explicit argument, project
 configuration, user configuration, pack configuration, path detection, or a
 built-in default.
 
+## Documentation
+
+**Canonical command spelling**:
+The user-facing invocation and reference-documentation spelling `agent_resource`. Package names or publication identifiers using hyphens do not create a second command spelling.
+_Avoid_: agent-resource as a command invocation
+
+**Manual page**:
+Reference documentation for one command scope or one authored non-command topic.
+
+**Manual root**:
+A documentation directory that directly contains manual section folders such as `man1`, `man5`, and `man7`.
+
+**Applicability-exhaustive reference**:
+The documentation doctrine that every relevant manual category is mandatory for each command scope: examples, intentional exit statuses, cross-references, input descriptions, output contracts, interaction/cancellation behavior, safety/review semantics, files, and environment variables are authored when applicable, without meaningless filler when a category does not apply.
+
+**Canonical exit-status taxonomy**:
+The application-wide meaning of statuses 0–7: success; invocation or usage failure; invalid selected resource/configuration/package/native document; incomplete bounded processing; pre-mutation refusal or blocking; failed mutation with reviewed state restored; invalid/interrupted persisted evidence or required recovery; and user cancellation.
+
+**Exact qualified executable**:
+The native executable artifact that passed the release smoke and qualification gates in its operating-system build job.
+
+**Digest-bound manual artifact**:
+A generated manual tree plus evidence recording the digest of the exact qualified executable that generated it. Publication must verify that digest against the executable artifact before packaging.
+
+**Operator-actionable file contract**:
+The stable file locations a command user is expected to supply, inspect, or manage directly: explicit input/output paths, native resource or configuration documents, user/project configuration files, and exposed state/evidence locations. Transient journal, staging, quarantine, and backup internals are implementation custody documented by the state and lifecycle manual pages, not repeated as command-local file entries.
+
 ## Plugin import
 
 **Import source**:
