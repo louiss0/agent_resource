@@ -1847,6 +1847,8 @@ void main() {
           final root = io.Directory(
             createTrustedTempPathSync('config-coordination-'),
           );
+          io.Process? first;
+          io.Process? second;
           try {
             final projectA = io.Directory(
               '${root.path}${io.Platform.pathSeparator}a',
@@ -1859,6 +1861,9 @@ void main() {
             )..writeAsStringSync('schema_version = 1\n');
             final marker = io.File(
               '${root.path}${io.Platform.pathSeparator}held',
+            );
+            final release = io.File(
+              '${root.path}${io.Platform.pathSeparator}release',
             );
             final script = io.File(
               '${root.path}${io.Platform.pathSeparator}worker.dart',
@@ -1880,8 +1885,9 @@ void main() {
                   target.path,
                   marker.path,
                   hold.toString(),
+                  release.path,
                 ]);
-            final first = await start(projectA, true);
+            first = await start(projectA, true);
             final firstOut = first.stdout.transform(utf8.decoder).join();
             final firstErr = first.stderr.transform(utf8.decoder).join();
             for (var i = 0; i < 150 && !marker.existsSync(); i++) {
@@ -1893,10 +1899,13 @@ void main() {
                 'First worker exited $code: ${await firstOut} ${await firstErr}',
               );
             }
-            final second = await start(projectB, false);
+            second = await start(projectB, false);
             final secondOut = second.stdout.transform(utf8.decoder).join();
             final secondErr = second.stderr.transform(utf8.decoder).join();
+            // B's exit is the causal confirmation of overlap: it can only
+            // finish while A still holds the target lock.
             final secondCode = await second.exitCode;
+            release.writeAsStringSync('released');
             final firstCode = await first.exitCode;
             expect(firstCode, 0, reason: '${await firstOut} ${await firstErr}');
             expect(
@@ -1906,6 +1915,10 @@ void main() {
             );
             expect(target.readAsStringSync(), contains('snapshot_days = 14'));
           } finally {
+            first?.kill();
+            second?.kill();
+            if (first != null) await first.exitCode;
+            if (second != null) await second.exitCode;
             root.deleteSync(recursive: true);
           }
         }, timeout: const Timeout(Duration(seconds: 90)));
@@ -1932,6 +1945,9 @@ void main() {
             final marker = io.File(
               '${root.path}${io.Platform.pathSeparator}held',
             );
+            final release = io.File(
+              '${root.path}${io.Platform.pathSeparator}release',
+            );
             final script = io.File(
               '${root.path}${io.Platform.pathSeparator}worker.dart',
             )..writeAsStringSync(_coordinationWorker);
@@ -1955,6 +1971,7 @@ void main() {
               file.path,
               marker.path,
               hold.toString(),
+              release.path,
             ]);
             first = await start(projectA, target, true);
             final firstOut = first.stdout.transform(utf8.decoder).join();
@@ -1971,12 +1988,15 @@ void main() {
             second = await start(projectB, otherTarget, false);
             final secondOut = second.stdout.transform(utf8.decoder).join();
             final secondErr = second.stderr.transform(utf8.decoder).join();
+            // B's exit is the causal confirmation of overlap: it can only
+            // finish while A still holds the target lock.
             final secondCode = await second.exitCode.timeout(
               const Duration(seconds: 6),
               onTimeout: () {
                 throw StateError('Unrelated publication was blocked');
               },
             );
+            release.writeAsStringSync('released');
             final firstCode = await first.exitCode;
             expect(firstCode, 0, reason: '${await firstOut} ${await firstErr}');
             expect(
@@ -3028,26 +3048,43 @@ import 'package:file/local.dart';
 import 'package:mamba/mamba.dart';
 import 'package:mamba/executor.dart';
 class PausingIO extends LifecycleIO {
-  PausingIO(this.target, this.marker, this.hold) : super(fs: const LocalFileSystem());
+  PausingIO(this.target, this.marker, this.hold, this.release)
+    : super(fs: const LocalFileSystem());
   final String target;
   final String marker;
   final bool hold;
+  final String release;
   bool paused = false;
   @override
   void write(String path, List<int> bytes) {
     if (hold && !paused && path.contains('configuration-transactions') && path.endsWith('.json')) {
       paused = true;
       File(marker).writeAsStringSync('held');
-      sleep(const Duration(seconds: 10));
+      // Hold until the test releases us. The second worker's exit is the
+      // proof of overlap: the test writes the release file only after
+      // observing it. The cap is a backstop for a crashed test, never a
+      // proof parameter.
+      final deadline = DateTime.now().add(const Duration(seconds: 60));
+      while (!File(release).existsSync()) {
+        if (DateTime.now().isAfter(deadline)) break;
+        sleep(const Duration(milliseconds: 50));
+      }
     }
     super.write(path, bytes);
   }
 }
 Future<void> main(List<String> args) async {
-  final project = args[0], target = args[1], marker = args[2], hold = args[3] == 'true';
+  final project = args[0];
+  final target = args[1];
+  final marker = args[2];
+  final hold = args[3] == 'true';
+  final release = args[4];
   const fs = LocalFileSystem();
   final workflow = ConfigurationWorkflowService(fileSystem: fs, environment: {'HOME': project},
-    publication: ConfigurationPublicationService(fileSystem: fs, io: PausingIO(target, marker, hold)));
+    publication: ConfigurationPublicationService(
+      fileSystem: fs,
+      io: PausingIO(target, marker, hold, release),
+    ));
   final executor = Executor('agent_resource', 'test', '1.0.0', [ConfigCommand(workflow: workflow, fileSystem: fs)]);
   final result = await executor.fake().execute(['config', 'prefer', '--scope', 'user', '--user-config', target,
     '--project-config', '$project${Platform.pathSeparator}config.toml', '--operation-dir', '$project${Platform.pathSeparator}',
