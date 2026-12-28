@@ -210,9 +210,20 @@ runtime equivalence remains `notVerified`.
 
 ```text
 dart analyze
-dart format --output=none --set-exit-if-changed lib bin test
+dart format --output=none --set-exit-if-changed lib bin test tool
 dart test
 ```
+
+For a quick inner-loop signal, run the fast lane of memory-backed domain
+tests:
+
+```text
+dart test -x host-integration -x production-process
+```
+
+Plain `dart test` still runs every test. The `host-integration` lane covers
+real host filesystem and network semantics; the `production-process` lane
+covers the compiled CLI process contract and multiprocess coordination.
 
 Build and execute the sanitized production-artifact release gate with:
 
