@@ -90,7 +90,7 @@ Future<void> main() async {
         '--skill',
         'alpha',
       ]);
-      expect(noTarget.exitCode, 4);
+      expect(noTarget.exitCode, 1);
       expect(noTarget.stderr, contains('--target'));
 
       final noResources = await invoke([
@@ -99,7 +99,7 @@ Future<void> main() async {
         'generic',
         '--no-interactive',
       ]);
-      expect(noResources.exitCode, 4);
+      expect(noResources.exitCode, 1);
       expect(noResources.stderr, contains('--skill'));
 
       final schema = await invoke([
@@ -110,7 +110,7 @@ Future<void> main() async {
         '--skill',
         '{"name":"alpha","description":"Desc","body":"Body"}',
       ]);
-      expect(schema.exitCode, 4);
+      expect(schema.exitCode, 1);
       expect(schema.stderr, contains('--no-interactive'));
 
       final genericAgent = await invoke([

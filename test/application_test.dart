@@ -131,21 +131,21 @@ void main() {
 
       expect(output, contains('Common first tasks:'));
       const tasks = <String, String>{
-        'Install a Pack or Skill': 'agent-resource pack install <pack-or-path>',
-        'Add an MCP registration': 'agent-resource mcp register --name <svc> --harness claude --scope project',
-        'Inject a Context template': 'agent-resource context inject <name>',
-        'Show effective preferences': 'agent-resource config effective',
+        'Install a Pack or Skill': 'agent_resource pack install <pack-or-path>',
+        'Add an MCP registration': 'agent_resource mcp register --name <svc> --harness claude --scope project',
+        'Inject a Context template': 'agent_resource context inject <name>',
+        'Show effective preferences': 'agent_resource config effective',
         'Update a managed Skill':
-            'agent-resource skill update <installation-id>',
+            'agent_resource skill update <installation-id>',
         'Migrate a Skill route':
-            'agent-resource skill migrate <installation-id> --method canonical',
-        'Inspect recovery actions': 'agent-resource skill recover',
+            'agent_resource skill migrate <installation-id> --method canonical',
+        'Inspect recovery actions': 'agent_resource skill recover',
       };
       for (final entry in tasks.entries) {
         expect(output, contains(entry.key), reason: entry.key);
         expect(output, contains(entry.value), reason: entry.key);
       }
-      expect(output, contains('agent-resource support'));
+      expect(output, contains('agent_resource support'));
     });
 
     group('skill', () {

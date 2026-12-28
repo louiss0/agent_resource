@@ -49,7 +49,7 @@ void main() {
         ),
         throwsA(
           isA<MambaException>()
-              .having((error) => error.exitCode, 'exit code', 4)
+              .having((error) => error.exitCode, 'exit code', 1)
               .having(
                 (error) => error.message,
                 'message',
