@@ -1691,7 +1691,12 @@ Future<void> main() async {
                   '.claude/agents/user.md',
                   _claude('home-user'),
                 );
-                final text = await run(['--scope', 'user']);
+                final text = await run([
+                  '--scope',
+                  'user',
+                  '--project-root',
+                  '${sandbox.project.path}${sandbox.fileSystem.path.separator}',
+                ]);
                 expect(text.exitCode, 0, reason: text.stderr);
                 expect(text.stderr, isEmpty);
                 expect(text.stdout, contains('home-user'));
@@ -1723,6 +1728,8 @@ Future<void> main() async {
                   'user',
                   '--format',
                   'json',
+                  '--project-root',
+                  '${sandbox.project.path}${sandbox.fileSystem.path.separator}',
                 ]);
                 expect(nativeEnvironment.exitCode, 0);
                 expect(nativeEnvironment.stderr, isEmpty);
