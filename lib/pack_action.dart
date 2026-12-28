@@ -204,16 +204,11 @@ final class PackActionCommand extends AppCommand {
           ManualDocs.status4Refused(),
           if (_operation != PackOperation.validate) ManualDocs.status5Restored(),
           ManualDocs.status6Recovery(),
-          if (_operation == PackOperation.install ||
-              _operation == PackOperation.update ||
-              _operation == PackOperation.sourceAssociate ||
-              _operation == PackOperation.sourceChange)
-            ManualDocs.status7Cancelled(),
+          if (_operation != PackOperation.validate) ManualDocs.status7Cancelled(),
         ],
         environmentVariables: [
           ...ManualDocs.stateDiscoveryEnvs,
-          ManualDocs.envGeminiConfigDir,
-          ManualDocs.envGeminiHome,
+          ...ManualDocs.harnessRootEnvs,
         ],
         seeAlso: [
           ManualDocs.commandRef(['pack']),
@@ -599,8 +594,7 @@ final class PackDiscoverCommand extends Command {
          ],
          environmentVariables: [
            ...ManualDocs.stateDiscoveryEnvs,
-           ManualDocs.envGeminiConfigDir,
-           ManualDocs.envGeminiHome,
+           ...ManualDocs.harnessRootEnvs,
          ],
          seeAlso: [
            ManualDocs.commandRef(['pack']),

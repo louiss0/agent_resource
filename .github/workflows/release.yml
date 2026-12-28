@@ -75,7 +75,7 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
         run: |
           mkdir -p build/native
-          RELEASE_DATE="$(git show -s --format=%cs HEAD)"
+          RELEASE_DATE="$(TZ=UTC git show -s --date=format-local:%Y-%m-%d --format=%cd HEAD)"
           echo "AGENT_RESOURCE_RELEASE_DATE=$RELEASE_DATE" >> "$GITHUB_ENV"
           AGENT_RESOURCE_RELEASE_DATE="$RELEASE_DATE" \
             goreleaser build --clean --single-target --id agent_resource_${{ matrix.goos }} \

@@ -24,18 +24,21 @@ never durable preferences and are never saved to configuration files.
 Unattended invocations must supply explicit approvals and choices.''',
     files: [
       DocumentationFile(
-        r'$XDG_CONFIG_HOME/agent_resource/config.toml',
-        'User-scoped configuration file on POSIX systems (defaults to '
-            r'`$HOME/.config/agent_resource/config.toml`).',
+        r'$XDG_CONFIG_HOME/agent_resource/agent-resources.toml',
+        'User-scoped configuration file on Linux and other non-macOS Unix '
+            r'systems (defaults to `$HOME/.config/agent_resource/agent-resources.toml`).',
       ),
       DocumentationFile(
-        r'%APPDATA%\agent_resource\config.toml',
+        r'$HOME/Library/Application Support/AgentResource/agent-resources.toml',
+        'User-scoped configuration file on macOS.',
+      ),
+      DocumentationFile(
+        r'%APPDATA%\agent_resource\agent-resources.toml',
         'User-scoped configuration file on Windows.',
       ),
       DocumentationFile(
-        '.agent_resource/config.toml',
-        'Project-scoped configuration file discovered relative to the '
-            'project root.',
+        'agent-resources.toml',
+        'Project-scoped configuration file discovered at the project root.',
       ),
     ],
     environmentVariables: ManualDocs.configDiscoveryEnvs,
@@ -98,9 +101,10 @@ commands rather than editing state files directly.''',
         'LAYOUT AND PERMISSIONS',
         '''
 User-scoped state lives below `XDG_STATE_HOME` (or `\$HOME/.local/state`) on
-POSIX and below `LOCALAPPDATA` on Windows. Project-scoped state is isolated
-per project root so older project evidence cannot be confused with another
-project.
+Linux and other non-macOS Unix systems, below
+`~/Library/Application Support/AgentResource` on macOS, and below
+`LOCALAPPDATA` on Windows. Project-scoped state is isolated per project root
+so older project evidence cannot be confused with another project.
 
 On POSIX systems, private state directories and files restrict access to the
 owning user. On Windows, ACL ownership checks use the current account name

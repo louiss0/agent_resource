@@ -164,8 +164,8 @@ abstract final class ManualDocs {
   );
   static const envXdgStateHome = DocumentationEnvironmentVariable(
     'XDG_STATE_HOME',
-    'Base directory for user-scoped state on POSIX platforms when '
-    '`--state-dir` is not supplied.',
+    'Base directory for user-scoped state on Linux and other non-macOS Unix '
+    'platforms when `--state-dir` is not supplied.',
   );
   static const envLocalAppData = DocumentationEnvironmentVariable(
     'LOCALAPPDATA',
@@ -174,7 +174,8 @@ abstract final class ManualDocs {
   );
   static const envXdgConfigHome = DocumentationEnvironmentVariable(
     'XDG_CONFIG_HOME',
-    'Base directory for user configuration on POSIX platforms.',
+    'Base directory for user configuration on Linux and other non-macOS Unix '
+    'platforms.',
   );
   static const envAppData = DocumentationEnvironmentVariable(
     'APPDATA',

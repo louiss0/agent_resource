@@ -178,6 +178,7 @@ final class SkillListCommand(
           ManualDocs.status1Usage(),
           ManualDocs.status3Incomplete(),
           ManualDocs.status4Refused(),
+          ManualDocs.status7Cancelled(),
         ],
         environmentVariables: [
           ...ManualDocs.stateDiscoveryEnvs,

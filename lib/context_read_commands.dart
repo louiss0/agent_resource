@@ -222,6 +222,12 @@ final class ContextInspectCommand extends Command {
             'fields in deterministic order; an empty body is preserved as an '
             'empty string rather than omitted.',
           ),
+          ManualDocs.interaction(
+            'When no template name is supplied in an interactive text session, '
+            'prompts to choose from stored templates. Declining or cancelling '
+            'exits with status 7. Pass `--unattended` or `--format json` to '
+            'disable prompts.',
+          ),
         ],
         conflicts: {
            'interactive': ['unattended'],

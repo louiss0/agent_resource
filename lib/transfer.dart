@@ -39,20 +39,20 @@ final _boardScope = ChoiceOption.withDefault(
 
 const String _legacyMoveMessage =
     'The modal --move occurrence interface was removed. Use '
-    '`agent-resource transfer <skill|prompt|agent|mcp> --name <name> '
+    '`agent_resource transfer <skill|prompt|agent|mcp> --name <name> '
     '--from <harness> --from-scope <scope> --to <harness> '
     '--to-scope <scope>` instead.';
 const String _legacyVersionMessage =
     'Harness versions are not accepted; transfer profiles target the latest '
     'official documentation baseline. Remove --harness-version.';
 const String _legacyRecoveryMessage =
-    'Use `agent-resource transfer recovery <list|inspect|rollback|complete>` '
+    'Use `agent_resource transfer recovery <list|inspect|rollback|complete>` '
     'instead of the removed --recovery flag.';
 const String _legacyApplyMessage =
     'Direct transfer applies immediately once inputs are sufficient and has '
     'no --apply or --yes. Use --dry-run for a read-only rehearsal.';
 const String _legacyInteractiveMessage =
-    'The transfer board is bare `agent-resource transfer`. Direct commands '
+    'The transfer board is bare `agent_resource transfer`. Direct commands '
     'prompt only on a TTY for missing conversion decisions.';
 const String _legacyUnattendedMessage =
     'The inventory-oriented bare --unattended mode was removed. Use a direct '

@@ -190,7 +190,11 @@ const _matrix = <String, _Applicability>{
   // context family
   'agent_resource context': _group,
   'agent_resource context list': _leafReadJson,
-  'agent_resource context inspect': _leafReadJson,
+  'agent_resource context inspect': _Applicability(
+    readsOrValidates: true,
+    jsonCapable: true,
+    interactive: true,
+  ),
   'agent_resource context create': _leafMutateInteractive,
   'agent_resource context edit': _leafMutateInteractive,
   'agent_resource context delete': _leafMutateInteractive,
