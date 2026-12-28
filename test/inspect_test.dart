@@ -17,9 +17,6 @@ import 'support/process_test_support.dart';
 
 const _markerLimit = 1048576;
 
-late final String _entrypoint;
-late final String _packageConfig;
-
 f.FileSystem get _fs =>
     Zone.current[#fs] as f.FileSystem? ?? const LocalFileSystem();
 path.Context get p => _fs.path;
@@ -140,41 +137,21 @@ Future<bool> _tryCreateLink(String link, String target) async {
   }
 }
 
-String _findProjectRoot() {
-  var candidate = _fs.currentDirectory.absolute;
-  while (true) {
-    if (_fs.file(p.join(candidate.path, 'pubspec.yaml')).existsSync()) {
-      return candidate.path;
-    }
-    final parent = candidate.parent;
-    if (parent.path == candidate.path) {
-      throw StateError(
-        'Could not locate the package root from ${_fs.currentDirectory.path}.',
-      );
-    }
-    candidate = parent;
-  }
-}
-
 Future<CliProcessResult> _runProduction(
   f.Directory workingDirectory,
   List<String> arguments,
-) => runDartScript(
-  script: _entrypoint,
-  packageConfig: _packageConfig,
-  arguments: arguments,
-  workingDirectory: workingDirectory,
-  environment: isolatedEnvironment(workingDirectory),
-);
-
-Future<void> main() async {
-  final projectRoot = _findProjectRoot();
-  _packageConfig = p.join(projectRoot, '.dart_tool', 'package_config.json');
-  _entrypoint = await compileTestCli(
-    script: p.join(projectRoot, 'bin', 'agent_resource.dart'),
-    packageConfig: _packageConfig,
+) async {
+  final cli = await productionCliArtifact();
+  return runDartScript(
+    script: cli.entrypoint,
+    packageConfig: cli.packageConfig,
+    arguments: arguments,
+    workingDirectory: workingDirectory,
+    environment: isolatedEnvironment(workingDirectory),
   );
+}
 
+void main() {
   group('agent_resource', () {
     group('skill', () {
       group('list', () {
@@ -333,6 +310,7 @@ Future<void> main() async {
               }
             });
           },
+          tags: ['host-integration'],
         );
 
         test('rejects an ordinary file selected as the root', () async {
@@ -433,7 +411,7 @@ Future<void> main() async {
               'content': marker.readAsStringSync(),
             });
           });
-        });
+        }, tags: ['production-process']);
 
         test('production failure emits stderr without partial JSON', () async {
           await _withLocalDirectory((root) async {
@@ -449,7 +427,7 @@ Future<void> main() async {
             expect(result.stdout, isEmpty);
             expect(result.stderr, contains('missing'));
           });
-        });
+        }, tags: ['production-process']);
 
         test(
           'accepts a directory link as the explicitly selected root',
@@ -475,6 +453,7 @@ Future<void> main() async {
               });
             });
           },
+          tags: ['host-integration'],
         );
 
         final textCases = <({String name, List<int> bytes})>[
@@ -627,7 +606,7 @@ Future<void> main() async {
             expect(value['hasSkillFile'], isFalse);
             expect(value['content'], isNull);
           });
-        });
+        }, tags: ['host-integration']);
 
         test('excludes a linked marker without reading its target', () async {
           await _withLocalDirectory((root) async {
@@ -647,7 +626,7 @@ Future<void> main() async {
             expect(value['content'], isNull);
             expect(target.readAsBytesSync(), before);
           });
-        });
+        }, tags: ['host-integration']);
 
         test('preserves all selected-directory entries on success', () async {
           await _withDirectory((root) async {

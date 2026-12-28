@@ -14,14 +14,7 @@ import 'support/compiled_cli_test_support.dart';
 import 'support/process_test_support.dart';
 import 'support/trusted_temp.dart';
 
-Future<void> main() async {
-  final root = _findProjectRoot();
-  final packageConfig = p.join(root, '.dart_tool', 'package_config.json');
-  final entrypoint = await compileTestCli(
-    script: p.join(root, 'bin', 'agent_resource.dart'),
-    packageConfig: packageConfig,
-  );
-
+void main() {
   group('skill create', () {
     late FileSystem fs;
     late Directory sandbox;
@@ -582,9 +575,10 @@ Future<void> main() async {
         final project = io.Directory(p.join(sandbox.path, 'project'))
           ..createSync();
         final home = io.Directory(p.join(sandbox.path, 'home'))..createSync();
+        final cli = await productionCliArtifact();
         final result = await runDartScript(
-          script: entrypoint,
-          packageConfig: packageConfig,
+          script: cli.entrypoint,
+          packageConfig: cli.packageConfig,
           workingDirectory: project,
           environment: io.Platform.environment,
           arguments: [
@@ -639,9 +633,10 @@ Future<void> main() async {
         final project = io.Directory(p.join(sandbox.path, 'project'))
           ..createSync();
         final home = io.Directory(p.join(sandbox.path, 'home'))..createSync();
+        final cli = await productionCliArtifact();
         final result = await runDartScript(
-          script: entrypoint,
-          packageConfig: packageConfig,
+          script: cli.entrypoint,
+          packageConfig: cli.packageConfig,
           workingDirectory: project,
           environment: io.Platform.environment,
           standardInput: 'Body from the pipe.\n',
@@ -682,20 +677,5 @@ Future<void> main() async {
         await sandbox.delete(recursive: true);
       }
     });
-  });
-}
-
-/// The package root of the running suite.
-String _findProjectRoot() {
-  var candidate = io.Directory.current.absolute;
-  while (true) {
-    if (io.File(p.join(candidate.path, 'pubspec.yaml')).existsSync()) {
-      return candidate.path;
-    }
-    final parent = candidate.parent;
-    if (parent.path == candidate.path) {
-      throw StateError('Could not locate the package root.');
-    }
-    candidate = parent;
-  }
+  }, tags: ['production-process']);
 }

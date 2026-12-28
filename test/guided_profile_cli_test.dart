@@ -351,7 +351,7 @@ void main() {
             isA<MambaSuccessResult>(),
             reason: replay is MambaFailureResult ? replay.message : null,
           );
-        });
+        }, tags: ['host-integration']);
         test('guides the missing native profile', () async {
           final fs = MemoryFileSystem(style: FileSystemStyle.posix);
           fs.directory('/project').createSync();
@@ -434,7 +434,7 @@ void main() {
             isA<MambaSuccessResult>(),
             reason: replay is MambaFailureResult ? replay.message : null,
           );
-        });
+        }, tags: ['host-integration']);
       });
     });
   });

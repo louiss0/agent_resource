@@ -1,3 +1,6 @@
+@Tags(['host-integration'])
+library;
+
 import 'dart:convert';
 import 'dart:io';
 

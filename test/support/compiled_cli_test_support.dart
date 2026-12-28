@@ -223,3 +223,38 @@ Future<_KernelKey> _kernelCacheKey(
       .substring(0, 16);
   return (sources: sourcesDigest, script: scriptDigest);
 }
+
+Future<({String entrypoint, String packageConfig})>? _productionCliArtifact;
+
+/// Compiles the production CLI kernel once per suite on first use.
+Future<({String entrypoint, String packageConfig})> productionCliArtifact() =>
+    _productionCliArtifact ??= _compileProductionCliArtifact();
+
+Future<({String entrypoint, String packageConfig})>
+_compileProductionCliArtifact() async {
+  final projectRoot = _findProjectRoot();
+  final packageConfig = p.join(
+    projectRoot,
+    '.dart_tool',
+    'package_config.json',
+  );
+  final entrypoint = await compileTestCli(
+    script: p.join(projectRoot, 'bin', 'agent_resource.dart'),
+    packageConfig: packageConfig,
+  );
+  return (entrypoint: entrypoint, packageConfig: packageConfig);
+}
+
+String _findProjectRoot() {
+  var candidate = Directory.current.absolute;
+  while (true) {
+    if (File(p.join(candidate.path, 'pubspec.yaml')).existsSync()) {
+      return candidate.path;
+    }
+    final parent = candidate.parent;
+    if (parent.path == candidate.path) {
+      throw StateError('Could not locate the package root.');
+    }
+    candidate = parent;
+  }
+}

@@ -281,7 +281,7 @@ void main() {
           await Process.run('chmod', ['700', root.path]);
         }
       });
-    });
+    }, tags: ['host-integration']);
 
     test('returns the complete valid report with no diagnostics', () async {
       await _withSkill((skill) async {
@@ -389,6 +389,7 @@ void main() {
           local: true,
         );
       },
+      tags: ['host-integration'],
     );
 
     test('accepts strict UTF-8 BOM and CRLF frontmatter', () async {
@@ -620,7 +621,7 @@ zeta: false
         expect(report['path'], _absoluteLexical(linkPath));
         expect(report['valid'], isTrue);
       });
-    });
+    }, tags: ['host-integration']);
 
     test('linked marker is rejected before its target is read', () async {
       await _withLocalParent((parent) async {
@@ -638,7 +639,7 @@ zeta: false
         );
         _expectDiagnostic(report, 'SKILL_FILE_LINK', category: 'product');
       });
-    });
+    }, tags: ['host-integration']);
 
     test(
       'missing and unterminated frontmatter have separate diagnostics',

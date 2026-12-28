@@ -1151,7 +1151,7 @@ void main() {
       expect(workspace.provenance.requestedRef, 'v1');
       expect(workspace.provenance.downloadBytes, greaterThan(0));
     }, timeout: const Timeout(Duration(seconds: 30)));
-  });
+  }, tags: ['host-integration']);
 }
 
 CatalogOffering _offering(String id, String path) =>

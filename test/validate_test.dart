@@ -11,13 +11,7 @@ import 'support/compiled_cli_test_support.dart';
 import 'support/process_test_support.dart';
 import 'support/trusted_temp.dart';
 
-Future<void> main() async {
-  final project = const LocalFileSystem().currentDirectory.path;
-  final packageConfig = path.join(project, '.dart_tool', 'package_config.json');
-  final entrypoint = await compileTestCli(
-    script: path.join(project, 'bin', 'agent_resource.dart'),
-    packageConfig: packageConfig,
-  );
+void main() {
   group('agent_resource skill validate', () {
     late MemoryFileSystem fs;
     late String skill;
@@ -160,9 +154,10 @@ Future<void> main() async {
             ..writeAsStringSync(
               '---\nname: valid-skill\ndescription: valid\n---\nsecret body\n',
             );
+          final cli = await productionCliArtifact();
           Future<CliProcessResult> invoke(List<String> args) => runDartScript(
-            script: entrypoint,
-            packageConfig: packageConfig,
+            script: cli.entrypoint,
+            packageConfig: cli.packageConfig,
             arguments: args,
             workingDirectory: root,
             environment: isolatedEnvironment(root),
@@ -218,6 +213,6 @@ Future<void> main() async {
           await root.delete(recursive: true);
         }
       });
-    });
+    }, tags: ['production-process']);
   });
 }

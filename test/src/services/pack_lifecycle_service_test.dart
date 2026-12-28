@@ -3389,7 +3389,7 @@ track = { kind = "local" }
       expect(link.targetSync(), originalTarget);
       expect(target.readAsStringSync(), contains('Edited target.'));
     });
-  });
+  }, tags: ['host-integration']);
 
   group('PackLifecycleService releases (memory filesystem)', () {
     late fslib.FileSystem fs;

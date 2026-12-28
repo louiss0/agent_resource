@@ -341,7 +341,7 @@ void main() {
         isA<MambaSuccessResult>(),
         reason: replay is MambaFailureResult ? replay.message : null,
       );
-    });
+    }, tags: ['host-integration']);
 
     test('shows the bound-role plan before requesting approval', () async {
       final definition = _definition(fixture);

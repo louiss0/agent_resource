@@ -130,7 +130,7 @@ void main() {
         isA<MambaSuccessResult>(),
         reason: replay is MambaFailureResult ? replay.message : null,
       );
-    });
+    }, tags: ['host-integration']);
 
     test('clones an Antigravity skill into the config skills root', () async {
       final planned = dataOf(

@@ -730,7 +730,7 @@ void main() {
         expect(outcome, isA<EditorEditCancelled>());
         expect((outcome as EditorEditCancelled).reason, contains('not found'));
         expect(requests, isEmpty);
-      });
+      }, tags: ['host-integration']);
 
       test(
         'the launched program is the resolved program of the supplied search '
@@ -767,6 +767,7 @@ void main() {
             searched.processWorkingDirectory,
           );
         },
+        tags: ['host-integration'],
       );
 
       test(

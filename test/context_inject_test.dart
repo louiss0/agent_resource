@@ -1617,7 +1617,7 @@ void main() {
               (replay as MambaSuccessResult).output,
               contains("/sandbox/project/it's here/AGENTS.md"),
             );
-          });
+          }, tags: ['host-integration']);
 
           test('offers user scope for an unusable project root', () async {
             writeTemplate('styles', 'rules\n');

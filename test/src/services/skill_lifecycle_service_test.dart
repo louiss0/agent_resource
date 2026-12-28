@@ -983,6 +983,7 @@ void main() {
           await sandbox.delete(recursive: true);
         }
       },
+      tags: ['host-integration'],
     );
 
     test(
@@ -1057,6 +1058,7 @@ void main() {
           await sandbox.delete(recursive: true);
         }
       },
+      tags: ['host-integration'],
     );
     test(
       'deterministic link semantics cover mode retention and conversion',

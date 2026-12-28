@@ -1,3 +1,6 @@
+@Tags(['host-integration'])
+library;
+
 import 'dart:io';
 
 import 'package:agent_resource/src/authoring/authoring_inputs.dart';

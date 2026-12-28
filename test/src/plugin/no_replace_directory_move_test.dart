@@ -1,3 +1,6 @@
+@Tags(['host-integration'])
+library;
+
 import 'dart:io';
 
 import 'package:agent_resource/src/plugin/no_replace_directory_move.dart';

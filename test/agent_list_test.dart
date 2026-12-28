@@ -7,16 +7,12 @@ import 'package:file/file.dart' as fs;
 import 'package:file/local.dart';
 import 'package:file/memory.dart';
 import 'package:mamba/executor.dart';
-import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import 'support/compiled_cli_test_support.dart';
 import 'support/process_fixture_lock.dart';
 import 'support/process_test_support.dart';
 import 'support/trusted_temp.dart';
-
-late final String _entrypoint;
-late final String _packageConfig;
 
 typedef _Sandbox = ({
   fs.FileSystem fileSystem,
@@ -202,18 +198,7 @@ Map<String, Object?> _snapshot(fs.Directory root) {
   return result;
 }
 
-Future<void> main() async {
-  final projectRoot = _findProjectRoot();
-  _packageConfig = p.join(
-    projectRoot.path,
-    '.dart_tool',
-    'package_config.json',
-  );
-  _entrypoint = await compileTestCli(
-    script: p.join(projectRoot.path, 'bin', 'agent_resource.dart'),
-    packageConfig: _packageConfig,
-  );
-
+void main() {
   group('agent_resource', () {
     test('root help keeps agent list under the agent group', () async {
       final output = _expectSuccess(
@@ -438,7 +423,7 @@ Future<void> main() async {
               );
             });
           }
-        });
+        }, tags: ['host-integration']);
 
         for (final intermediate in [false, true]) {
           test(
@@ -492,6 +477,7 @@ Future<void> main() async {
                 expect(jsonEncode(report), isNot(contains('PRIVATE-INVALID')));
               });
             },
+            tags: ['host-integration'],
           );
         }
 
@@ -626,6 +612,7 @@ Future<void> main() async {
               );
             });
           },
+          tags: ['host-integration'],
         );
 
         test('empty project succeeds without consulting a home', () async {
@@ -1338,7 +1325,10 @@ Future<void> main() async {
               message: contains('64 MiB metadata-read budget'),
             );
           });
-        }, timeout: const Timeout(Duration(minutes: 2)));
+        },
+        tags: ['host-integration'],
+        timeout: const Timeout(Duration(minutes: 2)),
+        );
 
         test(
           'malformed declaring config and over-cap candidates are incomplete',
@@ -1368,6 +1358,7 @@ Future<void> main() async {
               file.renameSync('${file.path}.closed');
             });
           },
+          tags: ['host-integration'],
         );
 
         test(
@@ -1448,6 +1439,7 @@ Future<void> main() async {
               );
             });
           },
+          tags: ['host-integration'],
         );
 
         test(
@@ -1521,6 +1513,7 @@ Future<void> main() async {
               );
             });
           },
+          tags: ['host-integration'],
         );
 
         test(
@@ -1599,6 +1592,7 @@ Future<void> main() async {
               }
             });
           },
+          tags: ['host-integration'],
         );
 
         test('success and failure preserve every sandbox entry and close handles', () async {
@@ -1654,7 +1648,7 @@ Future<void> main() async {
             expect(after.keys.toSet(), before.keys.toSet());
             expect(after['sentinel.txt'], before['sentinel.txt']);
           });
-        });
+        }, tags: ['host-integration']);
 
         test(
           'production JSON and text inventory match explicit isolated context',
@@ -1663,10 +1657,11 @@ Future<void> main() async {
               await _withLocalSandbox((sandbox) async {
                 _write(sandbox.project, '.pi/agents/a.md', _pi('production'));
                 final environment = isolatedEnvironment(sandbox.root);
+                final cli = await productionCliArtifact();
                 Future<CliProcessResult> run(List<String> arguments) =>
                     runDartScript(
-                      script: _entrypoint,
-                      packageConfig: _packageConfig,
+                      script: cli.entrypoint,
+                      packageConfig: cli.packageConfig,
                       arguments: ['agent', 'list', ...arguments],
                       workingDirectory: sandbox.work,
                       environment: environment,
@@ -1750,6 +1745,7 @@ Future<void> main() async {
               });
             });
           },
+          tags: ['production-process'],
           timeout: const Timeout(Duration(minutes: 6)),
         );
       });
@@ -1807,7 +1803,7 @@ Future<void> main() async {
                   ]),
             );
           });
-        });
+        }, tags: ['host-integration']);
 
         for (final intermediate in [false, true]) {
           test(
@@ -1888,21 +1884,10 @@ Future<void> main() async {
                 );
               });
             },
+            tags: ['host-integration'],
           );
         }
       });
     });
   });
-}
-
-Directory _findProjectRoot() {
-  var current = Directory.current.absolute;
-  while (true) {
-    if (File(p.join(current.path, 'pubspec.yaml')).existsSync()) return current;
-    final parent = current.parent;
-    if (p.equals(parent.path, current.path)) {
-      throw StateError('Could not locate package root.');
-    }
-    current = parent;
-  }
 }

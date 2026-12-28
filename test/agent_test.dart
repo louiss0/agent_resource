@@ -42,9 +42,6 @@ const _ambientCodexSentinel = 'SENTINEL-AMBIENT-CODEX-a255 never read.';
 const _ambientPiSentinel = 'SENTINEL-AMBIENT-PI-d38e never read.';
 const _ambientHomeSentinel = 'SENTINEL-AMBIENT-HOME-e7a1 never read.';
 
-late final String _entrypoint;
-late final String _packageConfig;
-
 f.FileSystem get _fs =>
     Zone.current[#fs] as f.FileSystem? ?? const LocalFileSystem();
 path.Context get p => _fs.path;
@@ -429,43 +426,25 @@ String _sha256Hex(String text) => sha256.convert(utf8.encode(text)).toString();
 // Production process helpers
 // ---------------------------------------------------------------------------
 
-String _findProjectRoot() {
-  var candidate = _fs.currentDirectory.absolute;
-  while (true) {
-    if (_fs.file(p.join(candidate.path, 'pubspec.yaml')).existsSync()) {
-      return candidate.path;
-    }
-    final parent = candidate.parent;
-    if (parent.path == candidate.path) {
-      throw StateError('Could not locate the package root.');
-    }
-    candidate = parent;
-  }
-}
-
 Future<CliProcessResult> _runProduction(
   f.Directory workingDirectory,
   List<String> arguments,
-) => runDartScript(
-  script: _entrypoint,
-  packageConfig: _packageConfig,
-  arguments: arguments,
-  workingDirectory: workingDirectory,
-  environment: isolatedEnvironment(workingDirectory),
-);
+) async {
+  final cli = await productionCliArtifact();
+  return runDartScript(
+    script: cli.entrypoint,
+    packageConfig: cli.packageConfig,
+    arguments: arguments,
+    workingDirectory: workingDirectory,
+    environment: isolatedEnvironment(workingDirectory),
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Suite
 // ---------------------------------------------------------------------------
 
-Future<void> main() async {
-  final projectRoot = _findProjectRoot();
-  _packageConfig = p.join(projectRoot, '.dart_tool', 'package_config.json');
-  _entrypoint = await compileTestCli(
-    script: p.join(projectRoot, 'bin', 'agent_resource.dart'),
-    packageConfig: _packageConfig,
-  );
-
+void main() {
   group('agent_resource', () {
     group('agent', () {
       group('create', () {
@@ -2482,7 +2461,7 @@ Future<void> main() async {
               leaf: 'validate',
             );
           });
-        });
+        }, tags: ['host-integration']);
 
         test('an inaccessible definition is an incomplete read when the host '
             'supports chmod', () async {
@@ -2510,7 +2489,7 @@ Future<void> main() async {
               await Process.run('chmod', ['600', file.path]);
             }
           });
-        });
+        }, tags: ['host-integration']);
 
         test(
           'success, rejection, and help preserve every sandbox byte',
@@ -2595,6 +2574,7 @@ Future<void> main() async {
               await expectClosed('after-over-cap');
             });
           },
+          tags: ['host-integration'],
         );
       });
 
@@ -2742,7 +2722,7 @@ Future<void> main() async {
             });
           },
         );
-      });
+      }, tags: ['production-process']);
     });
   });
 }

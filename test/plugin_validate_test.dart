@@ -584,5 +584,5 @@ void main() {
 
       expectFailure(result, exitCode: 1, message: 'link');
     });
-  });
+  }, tags: ['host-integration']);
 }

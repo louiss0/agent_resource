@@ -579,7 +579,7 @@ void main() {
       // further staged/published tree type checks. Both must use the injected
       // filesystem rather than silently falling back to LocalFileSystem.
       expect(recordingFs.typeChecks, greaterThan(2));
-    });
+    }, tags: ['host-integration']);
 
     test('placeholder publication writes only the destination tree', () async {
       Map<String, String> filesystemSnapshot() {

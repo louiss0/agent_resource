@@ -74,6 +74,7 @@ void main() {
           'body',
         );
       },
+      tags: ['host-integration'],
     );
   });
 

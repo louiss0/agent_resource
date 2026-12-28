@@ -71,7 +71,7 @@ void main() {
     } finally {
       root.deleteSync(recursive: true);
     }
-  });
+  }, tags: ['host-integration']);
 
   test('replaces an existing target on the local filesystem', () {
     final root = Directory(createTrustedTempPathSync('context-publication-'));
@@ -117,7 +117,7 @@ void main() {
     } finally {
       root.deleteSync(recursive: true);
     }
-  });
+  }, tags: ['host-integration']);
 
   group('agent_resource', () {
     group('context', () {

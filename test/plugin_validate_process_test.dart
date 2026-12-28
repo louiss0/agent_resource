@@ -1,3 +1,6 @@
+@Tags(['production-process'])
+library;
+
 import 'dart:convert';
 import 'dart:io';
 

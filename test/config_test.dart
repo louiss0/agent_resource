@@ -1921,7 +1921,10 @@ void main() {
             if (second != null) await second.exitCode;
             root.deleteSync(recursive: true);
           }
-        }, timeout: const Timeout(Duration(seconds: 90)));
+        },
+        tags: ['production-process'],
+        timeout: const Timeout(Duration(seconds: 90)),
+        );
 
         test('does not serialize unrelated publications from separate processes', () async {
           final root = io.Directory(
@@ -2016,7 +2019,10 @@ void main() {
             if (second != null) await second.exitCode;
             root.deleteSync(recursive: true);
           }
-        }, timeout: const Timeout(Duration(seconds: 90)));
+        },
+        tags: ['production-process'],
+        timeout: const Timeout(Duration(seconds: 90)),
+        );
 
         test('can retry after a pre-publication rename failure', () async {
           final fs = MemoryFileSystem(style: FileSystemStyle.posix);
