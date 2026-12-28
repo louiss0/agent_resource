@@ -19,6 +19,7 @@ import 'skill_edit_command.dart';
 import 'skill_clone_command.dart';
 import 'skill_lifecycle_commands.dart';
 import 'skill_update_command.dart';
+import 'src/manual_docs.dart';
 import 'skill_migrate_command.dart';
 
 typedef InspectOperation = String Function(String skill);
@@ -163,6 +164,41 @@ final class SkillListCommand(
             'and ownership-unverified occurrences are reported distinctly. '
             'Pass --verify for a fresh comparison against the recorded '
             'baselines. The inventory is read-only.',
+        examples: const [
+          DocumentationExample(
+            literal: 'agent_resource skill list',
+            description: 'Inventory skills visible in the active scope.',
+          ),
+          DocumentationExample(
+            literal: 'agent_resource skill list --format json',
+            description: 'Emit skill inventory as JSON.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status3Incomplete(),
+          ManualDocs.status4Refused(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ManualDocs.envClaudeConfigDir,
+          ManualDocs.envCodexHome,
+          ManualDocs.envGeminiConfigDir,
+          ManualDocs.envGeminiHome,
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['skill']),
+          ManualDocs.commandRef(['skill', 'inspect']),
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.outputContract(
+            'Text mode lists discovered skill occurrences and management '
+            'states. JSON mode (`--format json`) emits a stable envelope '
+            'ordered by scope and skill name; when no skills are found, the '
+            'collection is an empty array.',
+          ),
+        ],
       );
 
   final GuidedAuthoringService _guided;
@@ -251,6 +287,30 @@ final class InspectCommand extends Command {
              'it can be installed. The instruction content stays out of the '
              'report unless you pass --content. Use it to understand a skill '
              'before installing or editing it.',
+        examples: const [
+          DocumentationExample(
+            literal: 'agent_resource skill inspect --skill ./my-skill',
+            description: 'Inspect a skill directory across consumers.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+          ManualDocs.status3Incomplete(),
+          ManualDocs.status4Refused(),
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['skill']),
+          ManualDocs.commandRef(['skill', 'validate']),
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.outputContract(
+            'Text mode prints per-consumer inspection views (omitting bodies '
+            'unless `--content` is passed). JSON mode emits a stable object '
+            'ordered by consumer; empty diagnostic lists are empty arrays.',
+          ),
+        ],
        );
 
   final InspectOperation _inspect;
@@ -371,6 +431,30 @@ final class ValidateCommand extends Command {
              'rules of each consuming harness. Invalid or unclassified views fail with '
              'status 2. Use it as a gate before installing or distributing a '
              'skill. Validation is read-only.',
+        examples: const [
+          DocumentationExample(
+            literal: 'agent_resource skill validate --skill ./my-skill',
+            description: 'Validate a skill directory against native rules.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+          ManualDocs.status3Incomplete(),
+          ManualDocs.status4Refused(),
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['skill']),
+          ManualDocs.commandRef(['skill', 'inspect']),
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.outputContract(
+            'Text mode prints validation results per consumer. JSON mode '
+            'emits a stable report object ordered by consumer; an empty '
+            'diagnostic list means no errors were found.',
+          ),
+        ],
        );
   final PromptReadService _read;
   final SkillLifecycleService _lifecycle;

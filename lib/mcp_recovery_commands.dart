@@ -5,6 +5,7 @@ import 'package:mamba/mamba.dart';
 import 'src/mcp/mcp_envelope.dart';
 import 'src/mcp/mcp_recovery_evidence.dart';
 import 'src/mcp/mcp_types.dart';
+import 'src/manual_docs.dart';
 import 'src/services/mcp_recovery_service.dart';
 
 /// The typed inputs shared by the MCP backup and recovery commands. A fresh
@@ -79,11 +80,18 @@ List<Command> mcpRecoveryCommands(McpRecoveryService service) => <Command>[
 /// whole native configuration files.
 final class McpBackupCommand extends GroupCommand {
   McpBackupCommand(McpRecoveryService service)
-    : super(<Command>[
-        McpBackupListCommand(service),
-        McpBackupRestoreCommand(service),
-        McpBackupCleanupCommand(service),
-      ]);
+    : super(
+        <Command>[
+          McpBackupListCommand(service),
+          McpBackupRestoreCommand(service),
+          McpBackupCleanupCommand(service),
+        ],
+        longDescription:
+            'Manage protected entry-only backups retained for MCP server '
+            'registrations. Use `list` to discover backups, `restore` to '
+            'recover a prior entry after review, and `cleanup` to remove '
+            'unreferenced backups.',
+      );
 
   @override
   String get name => 'backup';
@@ -109,6 +117,41 @@ final class McpBackupListCommand extends Command {
             'List the protected backups retained for MCP entries, with '
             'credential values redacted. Use it to find a backup before '
             'restoring one.',
+        examples: const [
+          DocumentationExample(
+            literal: 'agent_resource mcp backup list',
+            description: 'List retained MCP entry backups.',
+          ),
+          DocumentationExample(
+            literal: 'agent_resource mcp backup list --format json',
+            description: 'Emit retained MCP entry backups as JSON.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status6Recovery(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ...ManualDocs.harnessRootEnvs,
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['mcp', 'backup']),
+          ManualDocs.commandRef(['mcp']),
+          ManualDocs.stateRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.outputContract(
+            'Text mode prints redacted backup summaries. JSON mode '
+            '(`--format json`) emits a stable envelope ordered by backup '
+            'identifier; when no backups exist, the list is an empty array.',
+          ),
+          ManualDocs.stateAndRecovery(
+            'Reads retained MCP backup evidence under the selected state root '
+            'without modifying native configuration files.',
+          ),
+        ],
       );
 
   final McpRecoveryService _service;
@@ -149,8 +192,9 @@ abstract base class McpEvidenceCommand extends Command {
   McpEvidenceCommand(
     this._service,
     McpRecoveryInputs inputs,
-    String longDescription,
-  ) : _inputs = inputs,
+    String longDescription, {
+    required String action,
+  }) : _inputs = inputs,
       super(
         options: <Option<Object?>>[
           ...inputs._selectionOptions,
@@ -160,6 +204,49 @@ abstract base class McpEvidenceCommand extends Command {
         ],
         flags: <Flag<Object?>>[...inputs._reviewFlags, inputs._ackMcpRisk],
         longDescription: longDescription,
+        examples: [
+          DocumentationExample(
+            literal:
+                'agent_resource mcp backup $action --name my-server '
+                '--harness claude --scope project --backup-id bak_123 '
+                '--dry-run',
+            description: 'Preview MCP backup $action without writing.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status4Refused(),
+          ManualDocs.status5Restored(),
+          ManualDocs.status6Recovery(),
+          ManualDocs.status7Cancelled(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ...ManualDocs.harnessRootEnvs,
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['mcp', 'backup']),
+          ManualDocs.commandRef(['mcp', 'backup', 'list']),
+          ManualDocs.lifecycleRef,
+          ManualDocs.stateRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.reviewAndSafety(
+            'Defaults to preview with `--dry-run`. Applying requires `--yes` '
+            'or interactive approval and a matching `--plan-id`. Credentials '
+            'remain redacted.',
+          ),
+          ManualDocs.interaction(
+            'Interactive sessions confirm the reviewed backup action. '
+            'Declining or cancelling exits with status 7.',
+          ),
+          ManualDocs.stateAndRecovery(
+            'Reads and updates retained MCP backup evidence under the state '
+            'root. Referenced or corrupted evidence refuses unsafe cleanup '
+            'with status 4 or 6.',
+          ),
+        ],
       );
 
   final McpRecoveryService _service;
@@ -216,6 +303,7 @@ final class McpBackupRestoreCommand extends McpEvidenceCommand {
         'configuration. Only the selected entry is written; everything '
         'else in the shared file survives. You review a fresh plan '
         'against the current state before anything is restored.',
+        action: 'restore',
       );
 
   @override
@@ -234,6 +322,7 @@ final class McpBackupCleanupCommand extends McpEvidenceCommand {
         'Remove retained MCP backup evidence you no longer need, after '
         'review. Backups still referenced by a recoverable transaction '
         'are never erased. No native configuration file is touched.',
+        action: 'cleanup',
       );
 
   @override
@@ -265,6 +354,44 @@ final class McpRecoverCommand extends Command {
             'transaction to see what is pending. Only the affected entry is '
             'ever written, and inconsistent evidence is refused rather than '
             'guessed at.',
+        examples: const [
+          DocumentationExample(
+            literal: 'agent_resource mcp recover --dry-run',
+            description: 'List or preview pending MCP recovery actions.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status4Refused(),
+          ManualDocs.status5Restored(),
+          ManualDocs.status6Recovery(),
+          ManualDocs.status7Cancelled(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ...ManualDocs.harnessRootEnvs,
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['mcp']),
+          ManualDocs.lifecycleRef,
+          ManualDocs.stateRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.reviewAndSafety(
+            'Defaults to read-only inspection/planning. Applying recovery '
+            'requires `--yes` or interactive approval, matching `--plan-id`, '
+            'and `--ack-mcp-risk` where required.',
+          ),
+          ManualDocs.interaction(
+            'Interactive sessions prompt for approval before applying the '
+            'reviewed recovery action. Cancelling exits with status 7.',
+          ),
+          ManualDocs.stateAndRecovery(
+            'Reads and resolves interrupted MCP transaction evidence under the '
+            'state root. Inconsistent evidence exits with status 6.',
+          ),
+        ],
       );
 
   final McpRecoveryService _service;

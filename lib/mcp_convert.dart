@@ -4,6 +4,7 @@ import 'package:mamba/mamba.dart';
 
 import 'src/mcp/mcp_envelope.dart';
 import 'src/mcp/mcp_types.dart';
+import 'src/manual_docs.dart';
 import 'src/services/mcp_conversion_service.dart';
 
 /// Typed inputs for `mcp convert`. A fresh bundle is created per command so
@@ -127,6 +128,49 @@ final class McpConvertCommand extends Command {
             'conversion unless you deliberately omit them. Credentials are '
             'never copied: you re-authenticate at the target. You review the '
             'complete redacted plan before anything is written.',
+        examples: const [
+          DocumentationExample(
+            literal:
+                'agent_resource mcp convert --name my-server '
+                '--harness claude --scope project --target-harness codex '
+                '--dry-run',
+            description: 'Preview converting an MCP registration to Codex.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+          ManualDocs.status4Refused(),
+          ManualDocs.status5Restored(),
+          ManualDocs.status6Recovery(),
+          ManualDocs.status7Cancelled(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ...ManualDocs.harnessRootEnvs,
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['mcp']),
+          ManualDocs.commandRef(['mcp', 'recover']),
+          ManualDocs.transferRef,
+          ManualDocs.lifecycleRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.reviewAndSafety(
+            'Plans the redacted conversion without writing unless `--apply`, '
+            '`--yes` (or interactive approval), and a matching `--plan-id` '
+            'are supplied. Credentials are never copied.',
+          ),
+          ManualDocs.interaction(
+            'Interactive sessions present the redacted plan for approval. '
+            'Declining or cancelling exits with status 7.',
+          ),
+          ManualDocs.stateAndRecovery(
+            'Records conversion transaction evidence under the state root. '
+            'Interrupted or invalid evidence exits with status 6.',
+          ),
+        ],
       );
 
   final McpConversionService _service;

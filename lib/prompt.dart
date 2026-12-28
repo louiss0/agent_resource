@@ -10,6 +10,7 @@ import 'interactive_prompts.dart';
 import 'conversion.dart';
 import 'lifecycle.dart' show LifecycleOutputFormat;
 import 'prompt_create_command.dart';
+import 'src/manual_docs.dart';
 import 'src/prompt/prompt_native_view.dart';
 import 'src/prompt/prompt_validation_failure.dart';
 import 'src/services/conversion_coordinator_service.dart';
@@ -110,6 +111,37 @@ final class PromptInspectCommand extends Command {
             'be a prompt for one harness and an ordinary skill for another. '
             'The instruction body is never disclosed. Use it to understand '
             'how a prompt will behave before distributing or editing it.',
+        examples: const [
+          DocumentationExample(
+            literal: 'agent_resource prompt inspect --path ./my-prompt',
+            description: 'Inspect a native prompt source across consumers.',
+          ),
+          DocumentationExample(
+            literal:
+                'agent_resource prompt inspect --path ./my-prompt --format json',
+            description: 'Emit prompt inspection metadata as JSON.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+          ManualDocs.status3Incomplete(),
+          ManualDocs.status4Refused(),
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['prompt']),
+          ManualDocs.commandRef(['prompt', 'validate']),
+          ManualDocs.commandRef(['prompt', 'list']),
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.outputContract(
+            'Text mode prints per-consumer classification without instruction '
+            'bodies. JSON mode (`--format json`) emits a stable report object '
+            'with consumer views in deterministic order; empty diagnostic '
+            'lists are returned as empty arrays.',
+          ),
+        ],
       );
 
   final PromptReadService _read;
@@ -170,6 +202,36 @@ final class PromptValidateCommand extends Command {
             'consuming harnesses. Invalid views fail with status 2. Use it as '
             'a gate before distributing a prompt. Validation is read-only and '
             'never discloses the instruction body.',
+        examples: const [
+          DocumentationExample(
+            literal: 'agent_resource prompt validate --path ./my-prompt',
+            description: 'Validate a native prompt source.',
+          ),
+          DocumentationExample(
+            literal:
+                'agent_resource prompt validate --path ./my-prompt --format json',
+            description: 'Validate a prompt source and emit JSON.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+          ManualDocs.status3Incomplete(),
+          ManualDocs.status4Refused(),
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['prompt']),
+          ManualDocs.commandRef(['prompt', 'inspect']),
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.outputContract(
+            'Text mode prints validation results per consumer without '
+            'instruction bodies. JSON mode (`--format json`) emits a stable '
+            'report object with consumer views in deterministic order; an '
+            'empty diagnostic list means no errors were found.',
+          ),
+        ],
       );
 
   final PromptReadService _read;
@@ -230,6 +292,40 @@ final class PromptListCommand extends Command {
              'harnesses and scopes. Each occurrence is reported once with its '
              'per-harness classification and management state. Use it to '
              'discover what prompts exist before inspecting them.',
+        examples: const [
+          DocumentationExample(
+            literal: 'agent_resource prompt list',
+            description: 'Inventory native prompt surfaces as text.',
+          ),
+          DocumentationExample(
+            literal: 'agent_resource prompt list --format json',
+            description: 'Inventory native prompt surfaces as JSON.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status3Incomplete(),
+          ManualDocs.status4Refused(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ManualDocs.envClaudeConfigDir,
+          ManualDocs.envCodexHome,
+          ManualDocs.envPiCodingAgentDir,
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['prompt']),
+          ManualDocs.commandRef(['prompt', 'inspect']),
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.outputContract(
+            'Text mode lists discovered prompt occurrences. JSON mode '
+            '(`--format json`) emits a stable envelope with occurrences in '
+            'deterministic order; when no prompts are found, the collection '
+            'is an empty array.',
+          ),
+        ],
        );
 
   final fslib.FileSystem _fileSystem;

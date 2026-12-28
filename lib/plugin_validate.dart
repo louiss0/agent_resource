@@ -8,6 +8,7 @@ import 'package:logsmith/logsmith.dart';
 import 'diagnostic_executor.dart';
 import 'lifecycle.dart' show LifecycleOutputFormat;
 import 'src/diagnostics/app_diagnostics.dart';
+import 'src/manual_docs.dart';
 import 'src/lifecycle/lifecycle_models.dart';
 import 'src/lifecycle/lifecycle_validation.dart' show terminalSafe;
 import 'src/plugin/plugin_package_detection.dart';
@@ -73,6 +74,38 @@ was refused. Content owned exclusively by one harness is reported as
 not assessed rather than silently validated. Validation is a static
 shape check: it makes no runtime, loading, or compatibility claim
 about any harness.''',
+        examples: const [
+          DocumentationExample(
+            literal: 'agent_resource plugin validate ./demo',
+            description: 'Validate a plugin package using target detection.',
+          ),
+          DocumentationExample(
+            literal:
+                'agent_resource plugin validate ./demo --target generic '
+                '--format json',
+            description: 'Validate against generic target and emit JSON.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+          ManualDocs.status4Refused(),
+        ],
+        seeAlso: [
+          ManualDocs.pluginRef,
+          ManualDocs.commandRef(['plugin']),
+          ManualDocs.commandRef(['plugin', 'scaffold']),
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.outputContract(
+            'Text mode prints the validation verdict and diagnostics. JSON '
+            'mode (`--format json`) emits a stable report object containing '
+            'detected target, validity, and ordered diagnostics and '
+            'not-assessed entries; an empty diagnostic list indicates an '
+            'intact package.',
+          ),
+        ],
        );
 
   final fslib.FileSystem _fileSystem;

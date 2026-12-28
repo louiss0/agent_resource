@@ -6,6 +6,7 @@ import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
 import 'authoring_command_support.dart';
+import 'src/manual_docs.dart';
 import 'lifecycle.dart' show LifecycleOutputFormat;
 import 'src/services/agent_conversion_service.dart';
 import 'src/services/lifecycle_state_service.dart';
@@ -34,7 +35,43 @@ final class AgentConvertCommand extends Command {
            authoringHarnessOption,
          ],
          flags: const [_apply, _dryRun, _yes, _interactive, _showInstructions],
-         conflicts: const {
+         examples: const [
+          DocumentationExample(
+            literal:
+                'agent_resource agent convert --request ./request.json --dry-run',
+            description: 'Preview converting a native agent definition.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+          ManualDocs.status4Refused(),
+          ManualDocs.status5Restored(),
+          ManualDocs.status6Recovery(),
+          ManualDocs.status7Cancelled(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ...ManualDocs.harnessRootEnvs,
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['agent']),
+          ManualDocs.transferRef,
+          ManualDocs.lifecycleRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.reviewAndSafety(
+            'Defaults to planning/preview unless `--apply`, `--yes` (or '
+            'interactive confirmation), and a matching `--plan-id` are '
+            'supplied.',
+          ),
+          ManualDocs.interaction(
+            'Interactive sessions confirm the reviewed plan before writing. '
+            'Declining or cancelling exits with status 7.',
+          ),
+        ],
+        conflicts: const {
            'apply': ['dry-run'],
          },
          longDescription:

@@ -7,6 +7,7 @@ import 'package:mamba/mamba.dart';
 import 'src/harness/harness_catalog.dart';
 import 'src/plugin/interaction/noctua_form_session_adapter.dart';
 import 'src/services/lifecycle_state_service.dart';
+import 'src/manual_docs.dart';
 import 'src/transfer/transfer_coordinator.dart';
 import 'src/transfer/transfer_discovery.dart';
 import 'src/transfer/transfer_interaction.dart';
@@ -778,6 +779,53 @@ final class TransferDirectCommand extends Command {
              'source/destination harness and scope selectors. Inputs apply '
              'immediately when sufficient; --dry-run is read-only, '
              '--unattended never prompts, and JSON output is noninteractive.',
+        examples: [
+          DocumentationExample(
+            literal:
+                'agent_resource transfer ${kind.name} --name example '
+                '--from claude --from-scope project --to codex '
+                '--to-scope project --dry-run',
+            description: 'Preview transferring a ${kind.name} between harnesses.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+          ManualDocs.status3Incomplete(),
+          ManualDocs.status4Refused(),
+          ManualDocs.status5Restored(),
+          ManualDocs.status6Recovery(),
+          ManualDocs.status7Cancelled(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ...ManualDocs.harnessRootEnvs,
+        ],
+        seeAlso: [
+          ManualDocs.transferRef,
+          ManualDocs.commandRef(['transfer']),
+          ManualDocs.commandRef(['transfer', 'recovery']),
+          ManualDocs.lifecycleRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.reviewAndSafety(
+            'Validates all names, harnesses, scopes, and conversion rules '
+            'before reading or writing. Use `--dry-run` to preview without '
+            'mutating native files.',
+          ),
+          ManualDocs.interaction(
+            'Prompts for missing conversion or omission decisions in '
+            'interactive sessions. Cancelling exits with status 7 without '
+            'mutating files. Pass `--unattended` or `--format json` for '
+            'noninteractive runs.',
+          ),
+          ManualDocs.stateAndRecovery(
+            'Records transfer transaction evidence under the state root. '
+            'Interrupted or invalid evidence exits with status 6 and must be '
+            'resolved with `transfer recovery`.',
+          ),
+        ],
        );
 
   final TransferResourceKind kind;
@@ -921,6 +969,41 @@ final class TransferRecoveryListCommand extends Command {
         longDescription:
             'List retained transfer evidence across every resource kind. '
             'Read-only.',
+        examples: const [
+          DocumentationExample(
+            literal: 'agent_resource transfer recovery list',
+            description: 'List retained transfer recovery transactions.',
+          ),
+          DocumentationExample(
+            literal: 'agent_resource transfer recovery list --format json',
+            description: 'Emit transfer recovery transactions as JSON.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status6Recovery(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ...ManualDocs.harnessRootEnvs,
+        ],
+        seeAlso: [
+          ManualDocs.transferRef,
+          ManualDocs.commandRef(['transfer', 'recovery']),
+          ManualDocs.stateRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.outputContract(
+            'Text mode prints retained transaction summaries. JSON mode '
+            '(`--format json`) emits a stable envelope ordered by transaction '
+            'identifier; when none exist, the list is an empty array.',
+          ),
+          ManualDocs.stateAndRecovery(
+            'Reads redacted transfer transaction evidence under the selected '
+            'state root without modifying state.',
+          ),
+        ],
       );
 
   final LifecycleStateService _state;
@@ -971,6 +1054,40 @@ final class TransferRecoveryInspectCommand extends Command {
         longDescription:
             'Inspect one retained transfer transaction and its redacted '
             'recovery evidence. Read-only.',
+        examples: const [
+          DocumentationExample(
+            literal:
+                'agent_resource transfer recovery inspect '
+                '--transaction-id trx_0123456789abcdef01234567',
+            description: 'Inspect one transfer transaction.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status4Refused(),
+          ManualDocs.status6Recovery(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ...ManualDocs.harnessRootEnvs,
+        ],
+        seeAlso: [
+          ManualDocs.transferRef,
+          ManualDocs.commandRef(['transfer', 'recovery']),
+          ManualDocs.stateRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.outputContract(
+            'Text mode prints redacted transaction details. JSON mode '
+            '(`--format json`) emits a stable envelope with fields in '
+            'deterministic order; empty diagnostic arrays remain empty arrays.',
+          ),
+          ManualDocs.stateAndRecovery(
+            'Reads redacted transfer evidence for the specified transaction. '
+            'Invalid or interrupted evidence exits with status 6.',
+          ),
+        ],
       );
 
   final LifecycleStateService _state;
@@ -1015,6 +1132,41 @@ abstract base class _TransferRecoveryActionCommand extends Command {
          options: <Option<Object?>>[...context.options, transactionId],
          flags: <Flag<Object?>>[apply],
          longDescription: actionDescription,
+        examples: [
+          DocumentationExample(
+            literal:
+                'agent_resource transfer recovery $name '
+                '--transaction-id trx_0123456789abcdef01234567',
+            description: 'Preview recovering a transfer transaction ($name).',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status4Refused(),
+          ManualDocs.status5Restored(),
+          ManualDocs.status6Recovery(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ...ManualDocs.harnessRootEnvs,
+        ],
+        seeAlso: [
+          ManualDocs.transferRef,
+          ManualDocs.commandRef(['transfer', 'recovery']),
+          ManualDocs.lifecycleRef,
+          ManualDocs.stateRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.reviewAndSafety(
+            'Defaults to read-only preview unless `--apply` is supplied. '
+            'Refuses stale or mismatched transaction state before writing.',
+          ),
+          ManualDocs.stateAndRecovery(
+            'Drives an interrupted transfer transaction toward a terminal '
+            'state ($name) using recorded state-root evidence.',
+          ),
+        ],
        );
 
   final LifecycleStateService _state;

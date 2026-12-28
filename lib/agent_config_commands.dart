@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:mamba/mamba.dart';
 
 import 'lifecycle.dart' show LifecycleOutputFormat;
+import 'src/manual_docs.dart';
 import 'src/services/lifecycle_state_service.dart';
 import 'src/services/mcp_parent_retirement_service.dart';
 import 'src/services/parent_config_service.dart';
@@ -51,6 +52,50 @@ final class AgentConfigInspectCommand extends Command {
           _codex,
           _state,
           _scope,
+        ],
+        longDescription:
+            'Inspect a Codex parent-configuration request and the current '
+            'managed role registrations without modifying files.',
+        examples: const [
+          DocumentationExample(
+            literal:
+                'agent_resource agent config inspect --request ./request.json',
+            description: 'Inspect a parent configuration request.',
+          ),
+          DocumentationExample(
+            literal:
+                'agent_resource agent config inspect --request ./request.json '
+                '--format json',
+            description: 'Emit parent configuration inspection as JSON.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+          ManualDocs.status4Refused(),
+          ManualDocs.status6Recovery(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ManualDocs.envClaudeConfigDir,
+          ManualDocs.envCodexHome,
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['agent', 'config']),
+          ManualDocs.commandRef(['agent', 'config', 'plan']),
+          ManualDocs.stateRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.outputContract(
+            'Text mode prints role registration state. JSON mode '
+            '(`--format json`) emits a stable envelope ordered by role key; '
+            'empty collections are returned as empty arrays.',
+          ),
+          ManualDocs.stateAndRecovery(
+            'Reads managed parent-configuration state under the selected state '
+            'root. Corrupted state exits with status 6.',
+          ),
         ],
       );
 
@@ -133,6 +178,51 @@ final class AgentConfigPlanCommand extends Command {
           _codex,
           _state,
           _scope,
+        ],
+        longDescription:
+            'Compute a reviewed plan for a Codex parent-configuration change '
+            'without modifying native configuration files.',
+        examples: const [
+          DocumentationExample(
+            literal:
+                'agent_resource agent config plan --request ./request.json',
+            description: 'Preview a parent configuration change plan.',
+          ),
+          DocumentationExample(
+            literal:
+                'agent_resource agent config plan --request ./request.json '
+                '--format json',
+            description: 'Emit the parent configuration plan as JSON.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+          ManualDocs.status4Refused(),
+          ManualDocs.status6Recovery(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ManualDocs.envClaudeConfigDir,
+          ManualDocs.envCodexHome,
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['agent', 'config']),
+          ManualDocs.commandRef(['agent', 'config', 'apply']),
+          ManualDocs.stateRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.outputContract(
+            'Text mode prints proposed role changes. JSON mode '
+            '(`--format json`) emits a stable envelope with planned actions '
+            'ordered by role key; when no changes are needed, the action list '
+            'is empty.',
+          ),
+          ManualDocs.stateAndRecovery(
+            'Reads managed parent-configuration state under the selected state '
+            'root without writing. Invalid state exits with status 6.',
+          ),
         ],
       );
 
@@ -217,6 +307,46 @@ final class AgentConfigApplyCommand extends Command {
           _scope,
         ],
         flags: const [_yes, _ackClientsStopped, _clientsStopped],
+        longDescription:
+            'Apply a reviewed Codex parent-configuration plan after explicit '
+            'approval and client-stopped acknowledgement.',
+        examples: const [
+          DocumentationExample(
+            literal:
+                'agent_resource agent config apply --request ./request.json '
+                '--ack-clients-stopped --yes',
+            description: 'Apply a reviewed parent configuration plan.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+          ManualDocs.status4Refused(),
+          ManualDocs.status5Restored(),
+          ManualDocs.status6Recovery(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ManualDocs.envClaudeConfigDir,
+          ManualDocs.envCodexHome,
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['agent', 'config']),
+          ManualDocs.commandRef(['agent', 'config', 'plan']),
+          ManualDocs.lifecycleRef,
+          ManualDocs.stateRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.reviewAndSafety(
+            'Requires `--yes` and `--ack-clients-stopped` acknowledgement '
+            'before mutating native parent configuration files.',
+          ),
+          ManualDocs.stateAndRecovery(
+            'Records backups and transaction evidence under the state root. '
+            'Interrupted applies exit with status 6 and require recovery.',
+          ),
+        ],
       );
 
   final ParentConfigService _service;
@@ -310,7 +440,12 @@ final class AgentConfigCommand extends GroupCommand {
         AgentConfigDrainMcpCommand(
           McpParentRetirementService(fileSystem: service.fs),
         ),
-      ]);
+      ],
+      longDescription:
+          'Inspect, plan, and apply Codex parent-configuration changes for '
+          'managed Agent roles, and retire legacy MCP parent-configuration '
+          'evidence.',
+    );
 
   @override
   String get name => 'config';
@@ -338,6 +473,38 @@ final class AgentConfigDrainMcpCommand extends Command {
             'parent-configuration workflow. Run without flags to inventory '
             'what remains; add --yes to remove it. Current MCP operations '
             'live under the `mcp` command group.',
+        examples: const [
+          DocumentationExample(
+            literal: 'agent_resource agent config drain-mcp',
+            description: 'Inventory leftover legacy MCP parent evidence.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status4Refused(),
+          ManualDocs.status5Restored(),
+          ManualDocs.status6Recovery(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ManualDocs.envClaudeConfigDir,
+          ManualDocs.envCodexHome,
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['agent', 'config']),
+          ManualDocs.stateRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.reviewAndSafety(
+            'Read-only without `--yes`. Supplying `--yes` removes verified '
+            'leftover legacy evidence only.',
+          ),
+          ManualDocs.stateAndRecovery(
+            'Inspects and retires legacy MCP parent-configuration records '
+            'under the state root. Invalid evidence exits with status 6.',
+          ),
+        ],
       );
 
   final McpParentRetirementService _service;

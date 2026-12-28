@@ -17,6 +17,7 @@ import 'src/services/agent_graph_service.dart';
 import 'src/services/guided_authoring_service.dart';
 import 'src/services/lifecycle_state_service.dart';
 import 'lifecycle.dart';
+import 'src/manual_docs.dart';
 import 'agent_config_commands.dart';
 import 'agent_create_command.dart';
 import 'agent_compose.dart';
@@ -168,6 +169,36 @@ final class AgentInspectCommand(
             'sensitive values out of view unless you pass '
             '--show-instructions. Use it to understand exactly what an agent '
             'declares before trusting, editing, or converting it.',
+        examples: const [
+          DocumentationExample(
+            literal: 'agent_resource agent inspect ./my-agent.md',
+            description: 'Inspect a native agent definition file.',
+          ),
+          DocumentationExample(
+            literal:
+                'agent_resource agent inspect ./my-agent.md --format json',
+            description: 'Emit agent inspection details as JSON.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+          ManualDocs.status3Incomplete(),
+          ManualDocs.status4Refused(),
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['agent']),
+          ManualDocs.commandRef(['agent', 'validate']),
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.outputContract(
+            'Text mode prints structure, validity, and readiness without '
+            'instruction bodies unless `--show-instructions` is set. JSON '
+            'mode emits a stable object ordered by field; empty diagnostic '
+            'lists are empty arrays.',
+          ),
+        ],
       );
 
   static final _nativeFile = FilePathPositional.optional(
@@ -267,6 +298,30 @@ final class AgentValidateCommand(
             'fails with status 2 and human-readable diagnostics. Use it as a '
             'gate before publishing or converting an agent. Validation is '
             'read-only.',
+        examples: const [
+          DocumentationExample(
+            literal: 'agent_resource agent validate ./my-agent.md',
+            description: 'Validate a native agent definition file.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+          ManualDocs.status3Incomplete(),
+          ManualDocs.status4Refused(),
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['agent']),
+          ManualDocs.commandRef(['agent', 'inspect']),
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.outputContract(
+            'Text mode prints validation results. JSON mode emits a stable '
+            'report object with ordered diagnostic arrays; an empty list '
+            'indicates no errors were found.',
+          ),
+        ],
       );
 
   static final _nativeFile = FilePathPositional.optional(
@@ -409,6 +464,38 @@ final class AgentListCommand(
             'managed, unmanaged, or ownership-unverified. Use it to discover '
             'what exists before inspecting or managing one entry. The '
             'inventory never executes or probes anything it finds.',
+        examples: const [
+          DocumentationExample(
+            literal: 'agent_resource agent list',
+            description: 'Inventory native agent definitions.',
+          ),
+          DocumentationExample(
+            literal: 'agent_resource agent list --format json',
+            description: 'Emit agent inventory as JSON.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status3Incomplete(),
+          ManualDocs.status4Refused(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ...ManualDocs.harnessRootEnvs,
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['agent']),
+          ManualDocs.commandRef(['agent', 'inspect']),
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.outputContract(
+            'Text mode lists discovered agent occurrences and management '
+            'states. JSON mode (`--format json`) emits a stable envelope '
+            'ordered by harness, scope, and name; when no agents exist, the '
+            'collection is an empty array.',
+          ),
+        ],
       );
 
   final GuidedAuthoringService _guided;

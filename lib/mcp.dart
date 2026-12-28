@@ -7,6 +7,7 @@ import 'package:mamba/mamba.dart';
 
 import 'interactive_prompts.dart';
 import 'src/diagnostics/app_diagnostics.dart';
+import 'src/manual_docs.dart';
 
 import 'mcp_convert.dart';
 import 'mcp_lifecycle_commands.dart';
@@ -135,6 +136,38 @@ final class McpListCommand extends Command {
             'managed, unmanaged, or ownership-unverified. Use it to see what '
             'is registered where before operating on one server. Discovery is '
             'passive: no server is ever contacted.',
+        examples: const [
+          DocumentationExample(
+            literal: 'agent_resource mcp list',
+            description: 'Inventory MCP server registrations across harnesses.',
+          ),
+          DocumentationExample(
+            literal: 'agent_resource mcp list --format json',
+            description: 'Emit MCP registration inventory as JSON.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status3Incomplete(),
+          ManualDocs.status4Refused(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ...ManualDocs.harnessRootEnvs,
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['mcp']),
+          ManualDocs.commandRef(['mcp', 'inspect']),
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.outputContract(
+            'Text mode prints discovered MCP registrations with secrets '
+            'redacted. JSON mode (`--format json`) emits a stable envelope '
+            'ordered by harness, scope, and server name; when none are found, '
+            'the collection is an empty array.',
+          ),
+        ],
       );
 
   static final _harness = ChoiceOption(
@@ -215,6 +248,42 @@ final class McpInspectCommand extends Command {
             'and scope. The report shows the native shape with credential '
             'values redacted. Use it to review exactly what a harness will '
             'use before changing or converting the registration.',
+        examples: const [
+          DocumentationExample(
+            literal:
+                'agent_resource mcp inspect --name my-server '
+                '--harness claude --scope project',
+            description: 'Inspect one MCP registration with redaction.',
+          ),
+          DocumentationExample(
+            literal:
+                'agent_resource mcp inspect --name my-server '
+                '--harness claude --scope project --format json',
+            description: 'Emit redacted MCP inspection details as JSON.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+          ManualDocs.status4Refused(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ...ManualDocs.harnessRootEnvs,
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['mcp']),
+          ManualDocs.commandRef(['mcp', 'validate']),
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.outputContract(
+            'Text mode prints redacted registration metadata. JSON mode '
+            '(`--format json`) emits a stable envelope with fields in '
+            'deterministic order; empty collections are returned as empty '
+            'arrays.',
+          ),
+        ],
       );
 
   static final _name = StringOption(
@@ -298,6 +367,41 @@ final class McpValidateCommand extends Command {
             'its harness. Diagnostics never disclose secret values. Use it as '
             'a gate before trusting or converting a registration. Validation '
             'is read-only and never contacts the server.',
+        examples: const [
+          DocumentationExample(
+            literal:
+                'agent_resource mcp validate --name my-server '
+                '--harness claude --scope project',
+            description: 'Validate one MCP registration offline.',
+          ),
+          DocumentationExample(
+            literal:
+                'agent_resource mcp validate --name my-server '
+                '--harness claude --scope project --format json',
+            description: 'Emit MCP validation diagnostics as JSON.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+          ManualDocs.status4Refused(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ...ManualDocs.harnessRootEnvs,
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['mcp']),
+          ManualDocs.commandRef(['mcp', 'inspect']),
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.outputContract(
+            'Text mode prints static validation results without secret values. '
+            'JSON mode (`--format json`) emits a stable envelope with ordered '
+            'diagnostic arrays; an empty list means no errors were found.',
+          ),
+        ],
       );
 
   static final _name = StringOption.required(

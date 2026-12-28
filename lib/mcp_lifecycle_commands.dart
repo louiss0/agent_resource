@@ -4,6 +4,7 @@ import 'package:mamba/mamba.dart';
 
 import 'src/mcp/mcp_envelope.dart';
 import 'src/mcp/mcp_types.dart';
+import 'src/manual_docs.dart';
 import 'src/services/mcp_mutation_service.dart';
 
 /// All typed inputs shared by the four MCP lifecycle commands. A fresh bundle
@@ -136,6 +137,51 @@ abstract base class McpMutationCommand extends Command {
         options: inputs._options,
         flags: inputs._flags,
         longDescription: longDescription,
+        examples: [
+          DocumentationExample(
+            literal:
+                'agent_resource mcp ${_operation.name} --name my-server '
+                '--harness claude --scope project --dry-run',
+            description: 'Preview MCP ${_operation.name} without writing.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+          ManualDocs.status4Refused(),
+          ManualDocs.status5Restored(),
+          ManualDocs.status6Recovery(),
+          ManualDocs.status7Cancelled(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ...ManualDocs.harnessRootEnvs,
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['mcp']),
+          ManualDocs.commandRef(['mcp', 'recover']),
+          ManualDocs.lifecycleRef,
+          ManualDocs.stateRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.reviewAndSafety(
+            'Defaults to entry-only planning/review with `--dry-run`. Applying '
+            'changes requires `--yes` or interactive approval, risk '
+            'acknowledgement (`--ack-mcp-risk`) where applicable, and a '
+            'matching `--plan-id`. Credentials are redacted in output.',
+          ),
+          ManualDocs.interaction(
+            'Interactive sessions present the redacted plan for confirmation. '
+            'Declining or cancelling exits with status 7 without modifying '
+            'native config files.',
+          ),
+          ManualDocs.stateAndRecovery(
+            'Records backups and transaction evidence under the state root. '
+            'Interrupted or invalid evidence exits with status 6; resolve it '
+            'with `mcp recover`.',
+          ),
+        ],
       );
 
   final McpMutationService _service;

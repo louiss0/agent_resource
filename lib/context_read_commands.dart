@@ -5,6 +5,7 @@ import 'package:mamba/mamba.dart';
 
 import 'components/context_template_selector.dart';
 import 'src/context/context_types.dart';
+import 'src/manual_docs.dart';
 import 'src/services/context_template_service.dart';
 import 'src/services/lifecycle_state_service.dart';
 
@@ -111,7 +112,43 @@ bool contextHasInteractiveTerminal() {
 
 /// Lists the stored context templates in deterministic order.
 final class ContextListCommand extends Command {
-  ContextListCommand(this._service) : super(options: contextCommonOptions);
+  ContextListCommand(this._service)
+    : super(
+        options: contextCommonOptions,
+        longDescription:
+            'List all stored user-scope context templates in deterministic '
+            'name order. This command is read-only.',
+        examples: const [
+          DocumentationExample(
+            literal: 'agent_resource context list',
+            description: 'List stored context templates as text.',
+          ),
+          DocumentationExample(
+            literal: 'agent_resource context list --format json',
+            description: 'List stored context templates as JSON.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status3Incomplete(),
+          ManualDocs.status6Recovery(),
+        ],
+        environmentVariables: ManualDocs.stateDiscoveryEnvs,
+        seeAlso: [
+          ManualDocs.commandRef(['context']),
+          ManualDocs.commandRef(['context', 'inspect']),
+          ManualDocs.stateRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.outputContract(
+            'Text mode lists template names and metadata. JSON mode '
+            '(`--format json`) emits a stable envelope containing a '
+            '`templates` array sorted in deterministic name order; when no '
+            'templates exist, `templates` is an empty array.',
+          ),
+        ],
+      );
 
   final ContextTemplateService _service;
 
@@ -149,7 +186,44 @@ final class ContextInspectCommand extends Command {
          discretionaryPositionals: [_nameArgument],
          options: <Option<Object?>>[_nameOption, ...contextCommonOptions],
          flags: [_interactive, _unattended],
-         conflicts: {
+         longDescription:
+            'Read metadata and the complete Markdown body of one stored context '
+            'template. Pass the template name as a positional or `--name`, or '
+            'omit it in an interactive text session to pick from stored '
+            'templates.',
+        examples: const [
+          DocumentationExample(
+            literal: 'agent_resource context inspect default',
+            description: 'Inspect the named context template.',
+          ),
+          DocumentationExample(
+            literal: 'agent_resource context inspect default --format json',
+            description: 'Inspect the template and emit JSON.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+          ManualDocs.status4Refused(),
+          ManualDocs.status6Recovery(),
+          ManualDocs.status7Cancelled(),
+        ],
+        environmentVariables: ManualDocs.stateDiscoveryEnvs,
+        seeAlso: [
+          ManualDocs.commandRef(['context']),
+          ManualDocs.commandRef(['context', 'list']),
+          ManualDocs.stateRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.outputContract(
+            'Text mode prints template metadata and its Markdown body. JSON '
+            'mode (`--format json`) emits a stable envelope with template '
+            'fields in deterministic order; an empty body is preserved as an '
+            'empty string rather than omitted.',
+          ),
+        ],
+        conflicts: {
            'interactive': ['unattended'],
          },
        );

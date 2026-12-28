@@ -10,6 +10,7 @@ import 'src/diagnostics/app_diagnostics.dart';
 
 import 'lifecycle.dart' show LifecycleOutputFormat;
 import 'src/configuration/effective_configuration.dart';
+import 'src/manual_docs.dart';
 import 'src/pack/pack_configuration.dart' show PackConfigurationScope;
 import 'src/services/configuration_workflow_service.dart';
 import 'src/services/lifecycle_state_service.dart';
@@ -83,6 +84,41 @@ final class ConfigValidateCommand extends Command {
   }) : super(
          options: [_scope, _cwd, _projectRoot, _home, _config, _format],
          flags: const [_resolve],
+         longDescription:
+             'Validate user or project TOML configuration files against the '
+             'supported schema. Validation runs offline by default; pass '
+             '`--resolve` to explicitly resolve configured sources and pack '
+             'references without modifying files.',
+         examples: const [
+           DocumentationExample(
+             literal: 'agent_resource config validate --scope project',
+             description: 'Validate project configuration offline.',
+           ),
+           DocumentationExample(
+             literal: 'agent_resource config validate --scope user --format json',
+             description: 'Validate user configuration and emit JSON.',
+           ),
+         ],
+         exitStatuses: [
+           ManualDocs.status1Usage(),
+           ManualDocs.status2Invalid(),
+           ManualDocs.status3Incomplete(),
+         ],
+         environmentVariables: ManualDocs.configDiscoveryEnvs,
+         seeAlso: [
+           ManualDocs.configurationRef,
+           ManualDocs.commandRef(['config']),
+           ManualDocs.commandRef(['config', 'effective']),
+           ManualDocs.exitStatusesRef,
+         ],
+         additionalSections: [
+           ManualDocs.outputContract(
+             'Text mode prints validation status and diagnostics. JSON mode '
+             '(`--format json`) emits the structured validation envelope with '
+             'stable status, scope, and ordered diagnostic arrays; an empty '
+             'diagnostic list indicates no errors were found.',
+           ),
+         ],
        );
 
   final PackLifecycleService _service;
@@ -231,6 +267,37 @@ final class ConfigEffectiveCommand extends Command {
             'include pack-level install overrides. Use it before changing '
             'preferences or scripting against the tool. The command is '
             'read-only.',
+        examples: const [
+          DocumentationExample(
+            literal: 'agent_resource config effective',
+            description: 'Show effective preferences for the active scope.',
+          ),
+          DocumentationExample(
+            literal: 'agent_resource config effective --scope user --format json',
+            description: 'Emit effective user configuration as JSON.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+        ],
+        environmentVariables: ManualDocs.configDiscoveryEnvs,
+        seeAlso: [
+          ManualDocs.configurationRef,
+          ManualDocs.commandRef(['config']),
+          ManualDocs.commandRef(['config', 'validate']),
+          ManualDocs.commandRef(['config', 'prefer']),
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.outputContract(
+            'Text mode prints participating files, effective values, and '
+            'value origins. JSON mode (`--format json`) emits a stable object '
+            'containing effective settings and origins in deterministic key '
+            'order; missing optional settings or empty pack overrides are '
+            'explicitly represented as empty collections or null.',
+          ),
+        ],
       );
 
   final ConfigurationWorkflowService _service;
@@ -292,6 +359,37 @@ final class ConfigPreferCommand extends Command {
             'would change. Only safe preference keys are eligible, and the '
             'edit preserves the rest of your configuration file, comments '
             'included.',
+        examples: const [
+          DocumentationExample(
+            literal:
+                'agent_resource config prefer --scope project '
+                '--set cli.install.targets=claude,codex',
+            description: 'Preview updating a project preference.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+          ManualDocs.status4Refused(),
+          ManualDocs.status5Restored(),
+          ManualDocs.status6Recovery(),
+        ],
+        environmentVariables: ManualDocs.configDiscoveryEnvs,
+        seeAlso: [
+          ManualDocs.configurationRef,
+          ManualDocs.lifecycleRef,
+          ManualDocs.commandRef(['config']),
+          ManualDocs.commandRef(['config', 'effective']),
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.reviewAndSafety(
+            'Defaults to preview mode and writes nothing unless `--apply` is '
+            'supplied. Rejects non-durable keys such as approvals, destructive '
+            'consent, credentials, and credential-like values. Comments and '
+            'unrelated keys in the target TOML file are preserved.',
+          ),
+        ],
       );
 
   final ConfigurationWorkflowService _service;

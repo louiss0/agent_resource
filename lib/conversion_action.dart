@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:mamba/mamba.dart';
 
 import 'lifecycle.dart' show LifecycleOutputFormat;
+import 'src/manual_docs.dart';
 import 'src/services/conversion_coordinator_service.dart';
 import 'src/services/conversion_restore_service.dart';
 import 'src/services/lifecycle_state_service.dart';
@@ -49,6 +50,63 @@ final class ConversionActionCommand extends Command {
             'conversion. Nothing is written until you apply a freshly '
             'reviewed plan. Use it to audit a conversion or to undo one you '
             'no longer want.',
+        examples: [
+          DocumentationExample(
+            literal: switch (_action) {
+              ConversionAction.list =>
+                'agent_resource prompt conversion list',
+              ConversionAction.inspect =>
+                'agent_resource prompt conversion inspect <transaction-id>',
+              ConversionAction.recover =>
+                'agent_resource prompt conversion recover <transaction-id> '
+                    '--dry-run',
+              ConversionAction.restore =>
+                'agent_resource prompt conversion restore <transaction-id> '
+                    '--dry-run',
+              ConversionAction.cleanup =>
+                'agent_resource prompt conversion cleanup <transaction-id> '
+                    '--dry-run',
+            },
+            description: 'Run or preview this conversion evidence action.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+          ManualDocs.status4Refused(),
+          if (_action != ConversionAction.list &&
+              _action != ConversionAction.inspect)
+            ManualDocs.status5Restored(),
+          ManualDocs.status6Recovery(),
+        ],
+        environmentVariables: ManualDocs.stateDiscoveryEnvs,
+        seeAlso: [
+          ManualDocs.commandRef(['prompt', 'conversion']),
+          ManualDocs.lifecycleRef,
+          ManualDocs.stateRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          if (_action == ConversionAction.list ||
+              _action == ConversionAction.inspect)
+            ManualDocs.outputContract(
+              'Text mode prints conversion evidence summaries. JSON mode '
+              '(`--format json`) emits a stable envelope ordered by '
+              'transaction identifier; when no transactions exist, the list '
+              'is an empty array.',
+            )
+          else
+            ManualDocs.reviewAndSafety(
+              'Defaults to read-only planning unless `--apply`, `--yes`, and '
+              'a matching fresh `--plan-id` are supplied. Does not accept a '
+              'caller-selected rollback/complete direction override.',
+            ),
+          ManualDocs.stateAndRecovery(
+            'Reads and updates conversion evidence scoped to the selected '
+            'user or project state root. Corrupted or interrupted evidence '
+            'exits with status 6 and requires explicit recovery.',
+          ),
+        ],
       );
 
   final ConversionCoordinator _coordinator;

@@ -5,6 +5,8 @@ import 'dart:io' show Platform;
 import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
+import 'src/manual_docs.dart';
+
 import 'components/installation_approval.dart';
 
 import 'src/agent_inspection.dart';
@@ -91,7 +93,12 @@ final class LifecycleBackupCommand extends GroupCommand {
            parentConfig,
            boundRole,
          ),
-       ]);
+       ],
+       longDescription:
+           'Manage retained backup evidence for managed resources. Use `list` '
+           'to inspect backups, `restore` to recover a prior state, and '
+           '`cleanup` to prune unreferenced backups.',
+     );
 
   @override
   String get name => 'backup';
@@ -286,6 +293,74 @@ final class LifecycleActionCommand extends Command {
              'resources are only mutated while their recorded baseline is '
              'unchanged, so edits you made outside the tool are never silently '
              'overwritten.',
+        examples: [
+          DocumentationExample(
+            literal: switch (_operation) {
+              _Operation.backupList =>
+                'agent_resource ${_resource.name} backup list',
+              _Operation.restore =>
+                'agent_resource ${_resource.name} backup restore bak_123 '
+                    '--dry-run',
+              _Operation.cleanup =>
+                'agent_resource ${_resource.name} backup cleanup bak_123 '
+                    '--dry-run',
+              _Operation.adopt =>
+                'agent_resource ${_resource.name} adopt ./my-agent.md '
+                    '--dry-run',
+              _Operation.replace =>
+                'agent_resource ${_resource.name} replace inst_example '
+                    './my-agent.md --dry-run',
+              _Operation.remove =>
+                'agent_resource ${_resource.name} remove inst_example '
+                    '--dry-run',
+              _Operation.recover =>
+                'agent_resource ${_resource.name} recover --dry-run',
+            },
+            description: 'Preview or run this ${_resource.name} lifecycle action.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+          ManualDocs.status4Refused(),
+          if (_operation != _Operation.backupList) ManualDocs.status5Restored(),
+          ManualDocs.status6Recovery(),
+          if (_operation != _Operation.backupList) ManualDocs.status7Cancelled(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ...ManualDocs.harnessRootEnvs,
+        ],
+        seeAlso: [
+          ManualDocs.commandRef([_resource.name]),
+          ManualDocs.lifecycleRef,
+          ManualDocs.stateRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          if (_operation == _Operation.backupList)
+            ManualDocs.outputContract(
+              'Text mode prints retained backup summaries. JSON mode '
+              '(`--format json`) emits a stable envelope ordered by backup '
+              'identifier; when no backups exist, the list is an empty array.',
+            )
+          else ...[
+            ManualDocs.reviewAndSafety(
+              'Use `--dry-run` to preview planned changes without writing. '
+              'Applying changes requires `--yes` or interactive confirmation '
+              'and preserves unmodified external edits.',
+            ),
+            ManualDocs.interaction(
+              'Interactive sessions confirm destructive or mutating actions '
+              'before writing. Declining or cancelling exits with status 7.',
+            ),
+          ],
+          ManualDocs.stateAndRecovery(
+            'Reads and updates managed lifecycle evidence and backups under '
+            'the selected state root. Interrupted or invalid evidence exits '
+            'with status 6 and requires explicit recovery.',
+          ),
+        ],
        );
 
   final _Resource _resource;

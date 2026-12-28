@@ -8,6 +8,7 @@ import '../../lifecycle.dart' show LifecycleOutputFormat;
 import '../services/guided_authoring_service.dart';
 import '../services/lifecycle_state_service.dart';
 import 'authoring_inputs.dart';
+import '../manual_docs.dart';
 import 'guided_create_fields.dart';
 
 const String _selectedFieldsOmission =
@@ -36,7 +37,46 @@ abstract base class GuidedCreateCommand extends Command with HookRunner {
            ...options,
          ],
          flags: <Flag<Object?>>[...GuidedCreateCommand.sharedFlags, ...flags],
-         conflicts: conflicts ?? GuidedCreateCommand.sharedConflicts,
+         examples: [
+          DocumentationExample(
+            literal:
+                'agent_resource ${kind.name} create --name example '
+                '--body-text "Instructions" --dry-run',
+            description: 'Preview creating a native ${kind.name}.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+          ManualDocs.status4Refused(),
+          ManualDocs.status5Restored(),
+          ManualDocs.status6Recovery(),
+          ManualDocs.status7Cancelled(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ...ManualDocs.harnessRootEnvs,
+          ...ManualDocs.editorEnvs,
+        ],
+        seeAlso: [
+          ManualDocs.commandRef([kind.name]),
+          ManualDocs.lifecycleRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.reviewAndSafety(
+            'Defaults to planning/preview unless `--apply` and explicit '
+            'approval (`--yes` or interactive confirmation) are supplied. '
+            'Validates profile, fields, and plan identity before writing.',
+          ),
+          ManualDocs.interaction(
+            'Interactive sessions prompt for missing values or launch '
+            '`VISUAL`/`EDITOR` when `--editor` is omitted. Cancelling exits '
+            'with status 7 without writing. Pass `--unattended` to disable '
+            'prompts.',
+          ),
+        ],
+        conflicts: conflicts ?? GuidedCreateCommand.sharedConflicts,
        );
 
   /// The native resource kind of the command.

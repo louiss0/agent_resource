@@ -34,6 +34,8 @@ import 'src/services/pack_lifecycle_service.dart';
 import 'src/services/parent_config_service.dart';
 import 'src/services/prompt_read_service.dart';
 import 'src/crt_help_formatter.dart';
+import 'src/manual_docs.dart';
+import 'src/manual_pages.dart';
 import 'src/services/skill_lifecycle_service.dart';
 import 'src/transfer/transfer_interaction.dart';
 
@@ -164,27 +166,60 @@ Executor createExecutor({
       source: 'agent_resource $applicationVersion',
       manualTitle: 'Agent Resource Manual',
     ),
+    authoredPages: authoredManualPages,
+    examples: const [
+      DocumentationExample(
+        literal: 'agent_resource support --format json',
+        description: 'Inspect supported and deferred lifecycle operations.',
+      ),
+      DocumentationExample(
+        literal: 'agent_resource config effective',
+        description: 'Show effective preferences and their origins.',
+      ),
+      DocumentationExample(
+        literal: 'agent_resource manual --output-root ./man',
+        description: 'Generate the manual reference tree.',
+      ),
+    ],
+    exitStatuses: [
+      ManualDocs.status1Usage(),
+      ManualDocs.status2Invalid(),
+      ManualDocs.status3Incomplete(),
+      ManualDocs.status4Refused(),
+      ManualDocs.status5Restored(),
+      ManualDocs.status6Recovery(),
+      ManualDocs.status7Cancelled(),
+    ],
+    environmentVariables: const [ManualDocs.envNoColor],
+    seeAlso: const [
+      ManualDocs.configurationRef,
+      ManualDocs.stateRef,
+      ManualDocs.pluginRef,
+      ManualDocs.lifecycleRef,
+      ManualDocs.transferRef,
+      ManualDocs.exitStatusesRef,
+    ],
     longDescription: '''
 Manage resources consumed by AI coding harnesses.
 
 Common first tasks:
   Install a Pack or Skill:
-    agent-resource pack install <pack-or-path>
+    agent_resource pack install <pack-or-path>
   Add an MCP registration:
-    agent-resource mcp register --name <svc> --harness claude --scope project
+    agent_resource mcp register --name <svc> --harness claude --scope project
   Inject a Context template:
-    agent-resource context inject <name>
+    agent_resource context inject <name>
   Show effective preferences:
-    agent-resource config effective
+    agent_resource config effective
   Update a managed Skill:
-    agent-resource skill update <installation-id>
+    agent_resource skill update <installation-id>
   Migrate a Skill route:
-    agent-resource skill migrate <installation-id> --method canonical
+    agent_resource skill migrate <installation-id> --method canonical
   Inspect recovery actions:
-    agent-resource skill recover
+    agent_resource skill recover
 
-Run `agent-resource support` for the supported and deferred lifecycle
-operations of every resource, or `agent-resource <group> --help` for the
+Run `agent_resource support` for the supported and deferred lifecycle
+operations of every resource, or `agent_resource <group> --help` for the
 registered surface of one group.''',
     [
       PromptCommand(

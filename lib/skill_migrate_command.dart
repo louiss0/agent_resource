@@ -5,6 +5,7 @@ import 'package:mamba/mamba.dart';
 
 import 'diagnostic_executor.dart';
 import 'src/installation/installation_plan.dart';
+import 'src/manual_docs.dart';
 import 'src/services/lifecycle_state_service.dart';
 import 'src/services/skill_lifecycle_service.dart';
 
@@ -34,6 +35,47 @@ final class SkillMigrateCommand extends AppCommand {
             'shared layout. Preview with --dry-run, then confirm the '
             'unchanged plan to apply it. The skill content itself is '
             'untouched.',
+        examples: const [
+          DocumentationExample(
+            literal:
+                'agent_resource skill migrate inst_example '
+                '--method canonical --dry-run',
+            description: 'Preview migrating a managed skill route.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+          ManualDocs.status4Refused(),
+          ManualDocs.status5Restored(),
+          ManualDocs.status6Recovery(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ManualDocs.envClaudeConfigDir,
+          ManualDocs.envCodexHome,
+          ManualDocs.envGeminiConfigDir,
+          ManualDocs.envGeminiHome,
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['skill']),
+          ManualDocs.commandRef(['skill', 'recover']),
+          ManualDocs.lifecycleRef,
+          ManualDocs.stateRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.reviewAndSafety(
+            'Preview with `--dry-run`, then supply `--yes` and the matching '
+            '`--reviewed-plan` identity to apply. Refuses stale or changed '
+            'plans before mutation.',
+          ),
+          ManualDocs.stateAndRecovery(
+            'Updates managed installation records under the selected state '
+            'root. Interrupted migrations exit with status 6 and require '
+            'explicit recovery with `skill recover`.',
+          ),
+        ],
       );
 
   final SkillLifecycleService _service;

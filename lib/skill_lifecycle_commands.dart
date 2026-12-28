@@ -8,6 +8,7 @@ import 'components/installation_approval.dart';
 import 'lifecycle.dart'
     show LifecycleConfirmation, LifecycleOutputFormat, RecoveryAction;
 import 'src/services/configuration_publication_service.dart';
+import 'src/manual_docs.dart';
 import 'src/services/lifecycle_state_service.dart';
 import 'src/services/skill_lifecycle_service.dart';
 
@@ -127,6 +128,51 @@ final class SkillAdoptCommand extends Command {
           _readRoots,
         ],
         flags: const [_dryRun, _yes, _interactive],
+        longDescription:
+            'Adopt an existing unmanaged skill directory under lifecycle '
+            'management in the selected scope and harnesses.',
+        examples: const [
+          DocumentationExample(
+            literal: 'agent_resource skill adopt ./my-skill --dry-run',
+            description: 'Preview adopting an existing skill directory.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+          ManualDocs.status4Refused(),
+          ManualDocs.status5Restored(),
+          ManualDocs.status6Recovery(),
+          ManualDocs.status7Cancelled(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ManualDocs.envClaudeConfigDir,
+          ManualDocs.envCodexHome,
+          ManualDocs.envGeminiConfigDir,
+          ManualDocs.envGeminiHome,
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['skill']),
+          ManualDocs.commandRef(['skill', 'recover']),
+          ManualDocs.lifecycleRef,
+          ManualDocs.stateRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.reviewAndSafety(
+            'Use `--dry-run` to preview the adoption plan. Applying changes '
+            'requires `--yes` or interactive approval.',
+          ),
+          ManualDocs.interaction(
+            'Interactive sessions confirm the reviewed adoption plan. '
+            'Declining or cancelling exits with status 7.',
+          ),
+          ManualDocs.stateAndRecovery(
+            'Records managed installation ownership under the state root. '
+            'Interrupted adoption exits with status 6 and requires recovery.',
+          ),
+        ],
       );
 
   @override
@@ -206,6 +252,54 @@ final class SkillReplaceCommand extends Command {
           _geminiDir,
         ],
         flags: const [_dryRun, _yes, _interactive],
+        longDescription:
+            'Replace a managed skill installation with content from a new '
+            'source directory after review and backup.',
+        examples: const [
+          DocumentationExample(
+            literal:
+                'agent_resource skill replace inst_example ./new-skill '
+                '--dry-run',
+            description: 'Preview replacing a managed skill.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+          ManualDocs.status4Refused(),
+          ManualDocs.status5Restored(),
+          ManualDocs.status6Recovery(),
+          ManualDocs.status7Cancelled(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ManualDocs.envClaudeConfigDir,
+          ManualDocs.envCodexHome,
+          ManualDocs.envGeminiConfigDir,
+          ManualDocs.envGeminiHome,
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['skill']),
+          ManualDocs.commandRef(['skill', 'backup']),
+          ManualDocs.commandRef(['skill', 'recover']),
+          ManualDocs.lifecycleRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.reviewAndSafety(
+            'Use `--dry-run` to preview the replacement plan. Applying '
+            'requires `--yes` or interactive confirmation and backs up prior '
+            'managed state.',
+          ),
+          ManualDocs.interaction(
+            'Interactive sessions confirm replacement before writing. '
+            'Declining or cancelling exits with status 7.',
+          ),
+          ManualDocs.stateAndRecovery(
+            'Creates a backup and records transaction evidence under the '
+            'state root. Interrupted replacement exits with status 6.',
+          ),
+        ],
       );
 
   @override
@@ -300,6 +394,49 @@ final class SkillRemoveCommand extends Command {
           _geminiDir,
         ],
         flags: const [_dryRun, _yes, _interactive],
+        longDescription:
+            'Remove a managed skill installation (or one target route) after '
+            'review and confirmation.',
+        examples: const [
+          DocumentationExample(
+            literal: 'agent_resource skill remove inst_example --dry-run',
+            description: 'Preview removing a managed skill.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status4Refused(),
+          ManualDocs.status5Restored(),
+          ManualDocs.status6Recovery(),
+          ManualDocs.status7Cancelled(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ManualDocs.envClaudeConfigDir,
+          ManualDocs.envCodexHome,
+          ManualDocs.envGeminiConfigDir,
+          ManualDocs.envGeminiHome,
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['skill']),
+          ManualDocs.commandRef(['skill', 'backup']),
+          ManualDocs.lifecycleRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.reviewAndSafety(
+            'Use `--dry-run` to preview removal. Applying requires `--yes` '
+            'or interactive confirmation and retains backup evidence.',
+          ),
+          ManualDocs.interaction(
+            'Interactive sessions confirm removal before deleting managed '
+            'targets. Declining or cancelling exits with status 7.',
+          ),
+          ManualDocs.stateAndRecovery(
+            'Updates ledger records and retains backup evidence under the '
+            'state root. Interrupted removal exits with status 6.',
+          ),
+        ],
       );
 
   @override
@@ -398,6 +535,49 @@ final class SkillRecoverCommand extends Command {
           _geminiDir,
         ],
         flags: const [_dryRun, _yes, _interactive],
+        longDescription:
+            'Inspect pending skill recovery transactions or drive an '
+            'interrupted transaction to a safe terminal state after review.',
+        examples: const [
+          DocumentationExample(
+            literal: 'agent_resource skill recover --dry-run',
+            description: 'List or preview pending skill recovery actions.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status4Refused(),
+          ManualDocs.status5Restored(),
+          ManualDocs.status6Recovery(),
+          ManualDocs.status7Cancelled(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ManualDocs.envClaudeConfigDir,
+          ManualDocs.envCodexHome,
+          ManualDocs.envGeminiConfigDir,
+          ManualDocs.envGeminiHome,
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['skill']),
+          ManualDocs.lifecycleRef,
+          ManualDocs.stateRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.reviewAndSafety(
+            'Defaults to inspection/planning. Applying recovery requires '
+            '`--yes` or interactive approval and a matching `--plan-id`.',
+          ),
+          ManualDocs.interaction(
+            'Interactive sessions confirm the reviewed recovery action. '
+            'Declining or cancelling exits with status 7.',
+          ),
+          ManualDocs.stateAndRecovery(
+            'Reads and resolves interrupted skill transaction evidence under '
+            'the selected state root. Invalid evidence exits with status 6.',
+          ),
+        ],
       );
 
   @override
@@ -490,7 +670,12 @@ final class SkillBackupCommand extends GroupCommand {
            service,
            confirmation: confirmation ?? _defaultConfirmation,
          ),
-       ]);
+       ],
+       longDescription:
+           'Manage retained backup evidence for managed Skill installations. '
+           'Use `list` to inspect backups, `restore` to recover a prior '
+           'installation state, and `cleanup` to prune unreferenced backups.',
+      );
 
   @override
   String get name => 'backup';
@@ -530,6 +715,47 @@ final class SkillBackupListCommand extends Command {
           _codex,
           _state,
           _geminiDir,
+        ],
+        longDescription:
+            'List retained backup evidence for managed Skill installations in '
+            'the selected scope and state root.',
+        examples: const [
+          DocumentationExample(
+            literal: 'agent_resource skill backup list',
+            description: 'List retained skill backups.',
+          ),
+          DocumentationExample(
+            literal: 'agent_resource skill backup list --format json',
+            description: 'Emit retained skill backups as JSON.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status6Recovery(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ManualDocs.envClaudeConfigDir,
+          ManualDocs.envCodexHome,
+          ManualDocs.envGeminiConfigDir,
+          ManualDocs.envGeminiHome,
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['skill', 'backup']),
+          ManualDocs.commandRef(['skill']),
+          ManualDocs.stateRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.outputContract(
+            'Text mode prints retained skill backup summaries. JSON mode '
+            '(`--format json`) emits a stable envelope ordered by backup '
+            'identifier; when no backups exist, the list is an empty array.',
+          ),
+          ManualDocs.stateAndRecovery(
+            'Reads retained skill backup evidence under the selected state '
+            'root without modifying managed installations.',
+          ),
         ],
       );
 
@@ -600,6 +826,50 @@ final class SkillBackupRestoreCommand extends Command {
           _geminiDir,
         ],
         flags: const [_dryRun, _yes, _interactive],
+        longDescription:
+            'Restore a retained Skill backup artifact after review and '
+            'confirmation.',
+        examples: const [
+          DocumentationExample(
+            literal: 'agent_resource skill backup restore bak_123 --dry-run',
+            description: 'Preview restoring a skill backup.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status4Refused(),
+          ManualDocs.status5Restored(),
+          ManualDocs.status6Recovery(),
+          ManualDocs.status7Cancelled(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ManualDocs.envClaudeConfigDir,
+          ManualDocs.envCodexHome,
+          ManualDocs.envGeminiConfigDir,
+          ManualDocs.envGeminiHome,
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['skill', 'backup']),
+          ManualDocs.commandRef(['skill', 'backup', 'list']),
+          ManualDocs.lifecycleRef,
+          ManualDocs.stateRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.reviewAndSafety(
+            'Use `--dry-run` to preview restore. Applying requires `--yes` or '
+            'interactive confirmation.',
+          ),
+          ManualDocs.interaction(
+            'Interactive sessions confirm restore before writing. Declining or '
+            'cancelling exits with status 7.',
+          ),
+          ManualDocs.stateAndRecovery(
+            'Restores managed skill state from retained state-root backup '
+            'evidence. Invalid evidence exits with status 6.',
+          ),
+        ],
       );
 
   @override
@@ -683,6 +953,50 @@ final class SkillBackupCleanupCommand extends Command {
           _geminiDir,
         ],
         flags: const [_dryRun, _yes, _interactive],
+        longDescription:
+            'Remove unreferenced retained Skill backup evidence after review '
+            'and confirmation.',
+        examples: const [
+          DocumentationExample(
+            literal: 'agent_resource skill backup cleanup bak_123 --dry-run',
+            description: 'Preview cleaning up a skill backup.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status4Refused(),
+          ManualDocs.status5Restored(),
+          ManualDocs.status6Recovery(),
+          ManualDocs.status7Cancelled(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ManualDocs.envClaudeConfigDir,
+          ManualDocs.envCodexHome,
+          ManualDocs.envGeminiConfigDir,
+          ManualDocs.envGeminiHome,
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['skill', 'backup']),
+          ManualDocs.commandRef(['skill', 'backup', 'list']),
+          ManualDocs.lifecycleRef,
+          ManualDocs.stateRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.reviewAndSafety(
+            'Use `--dry-run` to preview cleanup. Applying requires `--yes` or '
+            'interactive confirmation and refuses referenced backups.',
+          ),
+          ManualDocs.interaction(
+            'Interactive sessions confirm cleanup before deleting backup '
+            'evidence. Declining or cancelling exits with status 7.',
+          ),
+          ManualDocs.stateAndRecovery(
+            'Removes obsolete backup evidence under the state root. Corrupted '
+            'evidence exits with status 6.',
+          ),
+        ],
       );
 
   @override

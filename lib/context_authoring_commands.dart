@@ -4,6 +4,7 @@ import 'package:mamba/mamba.dart';
 
 import 'context_read_commands.dart';
 import 'src/context/context_types.dart';
+import 'src/manual_docs.dart';
 import 'src/services/context_template_authoring_service.dart';
 import 'src/services/lifecycle_state_service.dart';
 
@@ -89,6 +90,8 @@ abstract base class ContextAuthoringCommand extends Command with HookRunner {
     this._service, {
     required this.create,
     required Map<String, List<String>> conflicts,
+    required String longDescription,
+    required List<DocumentationExample> examples,
   }) : super(
          discretionaryPositionals: [_nameArgument],
          options: <Option<Object?>>[
@@ -113,6 +116,41 @@ abstract base class ContextAuthoringCommand extends Command with HookRunner {
            _showInstructions,
          ],
          conflicts: conflicts,
+         longDescription: longDescription,
+         examples: examples,
+         exitStatuses: [
+           ManualDocs.status1Usage(),
+           ManualDocs.status2Invalid(),
+           ManualDocs.status4Refused(),
+           ManualDocs.status5Restored(),
+           ManualDocs.status6Recovery(),
+           ManualDocs.status7Cancelled(),
+         ],
+         environmentVariables: [
+           ...ManualDocs.stateDiscoveryEnvs,
+           ...ManualDocs.editorEnvs,
+         ],
+         seeAlso: [
+           ManualDocs.commandRef(['context']),
+           ManualDocs.commandRef(['context', 'list']),
+           ManualDocs.commandRef(['context', 'inspect']),
+           ManualDocs.lifecycleRef,
+           ManualDocs.exitStatusesRef,
+         ],
+         additionalSections: [
+           ManualDocs.reviewAndSafety(
+             'Defaults to planning/preview unless `--apply` is supplied. '
+             'Writing requires `--yes` or interactive approval and validates '
+             'the template name, body source, and plan identity before '
+             'committing.',
+           ),
+           ManualDocs.interaction(
+             'Interactive sessions prompt for missing template fields or '
+             'launch `VISUAL`/`EDITOR` when `--editor` is omitted. Cancelling '
+             'exits with status 7 without modifying templates. Pass '
+             '`--unattended` to disable prompts.',
+           ),
+         ],
        );
 
   static final _nameArgument = NormalPositional.optional(
@@ -199,7 +237,20 @@ abstract base class ContextAuthoringCommand extends Command with HookRunner {
 /// Creates a named, user-scope context template.
 final class ContextCreateCommand extends ContextAuthoringCommand {
   ContextCreateCommand(super.service)
-    : super(create: true, conflicts: _createConflicts);
+    : super(
+        create: true,
+        conflicts: _createConflicts,
+        longDescription:
+            'Create a named, user-scope context template from a file, inline '
+            'text, standard input, empty scaffold, or interactive editor.',
+        examples: const [
+          DocumentationExample(
+            literal:
+                'agent_resource context create default --empty --dry-run',
+            description: 'Preview creating an empty context template.',
+          ),
+        ],
+      );
 
   @override
   String get name => 'create';
@@ -211,7 +262,22 @@ final class ContextCreateCommand extends ContextAuthoringCommand {
 /// Replaces the body of one stored context template.
 final class ContextEditCommand extends ContextAuthoringCommand {
   ContextEditCommand(super.service)
-    : super(create: false, conflicts: _editConflicts);
+    : super(
+        create: false,
+        conflicts: _editConflicts,
+        longDescription:
+            'Replace the Markdown body of an existing user-scope context '
+            'template using a file, inline text, standard input, or '
+            'interactive editor.',
+        examples: const [
+          DocumentationExample(
+            literal:
+                'agent_resource context edit default --body-text "# Rules" '
+                '--dry-run',
+            description: 'Preview replacing a context template body.',
+          ),
+        ],
+      );
 
   @override
   String get name => 'edit';

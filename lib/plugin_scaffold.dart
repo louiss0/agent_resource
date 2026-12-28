@@ -5,6 +5,7 @@ import 'package:file/local.dart' as local;
 import 'package:mamba/mamba.dart';
 
 import 'diagnostic_executor.dart';
+import 'src/manual_docs.dart';
 import 'src/plugin/plugin_package_emitter.dart';
 import 'src/plugin/plugin_package_report.dart';
 import 'src/plugin/plugin_package_source.dart';
@@ -196,7 +197,43 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
   MCP HTTP:
     --mcp '{"name":"remote-search","transport":"http","url":"https://example.com/mcp","headers":{"Accept":"application/json"}}'
 ''',
-       );
+        examples: const [
+          DocumentationExample(
+            literal:
+                'agent_resource plugin scaffold demo --target generic '
+                '--no-interactive --skill alpha',
+            description: 'Create a generic placeholder plugin package.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+          ManualDocs.status4Refused(),
+          ManualDocs.status6Recovery(),
+          ManualDocs.status7Cancelled(),
+        ],
+        seeAlso: [
+          ManualDocs.pluginRef,
+          ManualDocs.commandRef(['plugin']),
+          ManualDocs.commandRef(['plugin', 'validate']),
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.reviewAndSafety(
+            'Refuses occupied destinations when `--cwd` is not set. In `--cwd` '
+            'mode, same-path files are overwritten while unrelated entries are '
+            'preserved. `--schema` validates all authored JSON objects, '
+            'rejects credential-like keys without echoing values, and refuses '
+            'duplicate names or budget violations before writing.',
+          ),
+          ManualDocs.interaction(
+            'Interactive authoring requires a usable terminal and guides '
+            'through forms with multiline instruction bodies. Cancelling exits '
+            'with status 7 without writing. Pass `--no-interactive` for '
+            'unattended placeholder or `--schema` creation.',
+          ),
+        ],
+      );
 
   final PluginScaffoldSetupService _setup;
   final PluginPublicationService _publication;

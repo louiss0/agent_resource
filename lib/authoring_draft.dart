@@ -13,7 +13,13 @@ final class AuthoringDraftCommand extends GroupCommand {
   }) : super([
          for (final action in AuthoringDraftAction.values)
            AuthoringDraftActionCommand(drafts, action, fileSystem: fileSystem),
-       ]);
+       ],
+       longDescription:
+           'Manage retained instruction drafts left by interrupted or paused '
+           'authoring sessions. Use `list` and `inspect` to audit draft '
+           'metadata, `resume` to build a fresh plan, and `discard` to remove '
+           'a verified owned draft without touching native files.',
+      );
 
   @override
   String get name => 'draft';

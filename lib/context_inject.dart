@@ -6,6 +6,7 @@ import 'components/installation_approval.dart';
 import 'components/trelis_prompt_session.dart';
 import 'components/skill_target_selector.dart';
 import 'src/context/context_types.dart';
+import 'src/manual_docs.dart';
 import 'src/services/context_injection_service.dart';
 import 'src/services/context_template_service.dart';
 import 'src/services/lifecycle_state_service.dart';
@@ -100,7 +101,48 @@ final class ContextInjectCommand extends Command {
            _unattendedFlag,
            _showInstructionsFlag,
          ],
-         conflicts: <String, List<String>>{
+         longDescription:
+            'Inject a stored context template into harness-recognized context '
+            'files for one or more selected harnesses and scopes.',
+        examples: const [
+          DocumentationExample(
+            literal:
+                'agent_resource context inject default --harness claude '
+                '--scope project --dry-run',
+            description: 'Preview injecting a template into Claude project context.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+          ManualDocs.status4Refused(),
+          ManualDocs.status5Restored(),
+          ManualDocs.status6Recovery(),
+          ManualDocs.status7Cancelled(),
+        ],
+        environmentVariables: [
+          ...ManualDocs.stateDiscoveryEnvs,
+          ...ManualDocs.harnessRootEnvs,
+        ],
+        seeAlso: [
+          ManualDocs.commandRef(['context']),
+          ManualDocs.commandRef(['context', 'list']),
+          ManualDocs.lifecycleRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          ManualDocs.reviewAndSafety(
+            'Plans changes before writing unless `--apply` and explicit '
+            'approval (`--yes` or interactive confirmation) are supplied. '
+            'Requires `--replace` to overwrite existing managed content.',
+          ),
+          ManualDocs.interaction(
+            'Interactive sessions can select the template, harnesses, scope, '
+            'and approve the reviewed plan. Declining or cancelling exits '
+            'with status 7. Pass `--unattended` for scripted execution.',
+          ),
+        ],
+        conflicts: <String, List<String>>{
            'interactive': <String>['unattended'],
          },
        );

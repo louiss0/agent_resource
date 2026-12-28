@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:mamba/mamba.dart';
 
 import 'lifecycle.dart' show LifecycleOutputFormat;
+import 'src/manual_docs.dart';
 import 'src/services/authoring_recovery_service.dart';
 import 'src/services/lifecycle_state_service.dart';
 
@@ -49,6 +50,56 @@ final class AuthoringActionCommand extends Command {
             'Nothing is written until you apply a freshly reviewed plan. Use '
             'it when a publication was interrupted or when you want to audit '
             'exactly what was published.',
+        examples: [
+          DocumentationExample(
+            literal: switch (_action) {
+              AuthoringAction.list => 'agent_resource authoring list',
+              AuthoringAction.inspect =>
+                'agent_resource authoring inspect <transaction-id>',
+              AuthoringAction.recover =>
+                'agent_resource authoring recover <transaction-id> --dry-run',
+              AuthoringAction.cleanup =>
+                'agent_resource authoring cleanup <transaction-id> --dry-run',
+            },
+            description: 'Run or preview this authoring recovery action.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+          ManualDocs.status4Refused(),
+          if (_action != AuthoringAction.list &&
+              _action != AuthoringAction.inspect)
+            ManualDocs.status5Restored(),
+          ManualDocs.status6Recovery(),
+        ],
+        environmentVariables: ManualDocs.stateDiscoveryEnvs,
+        seeAlso: [
+          ManualDocs.commandRef(['authoring']),
+          ManualDocs.lifecycleRef,
+          ManualDocs.stateRef,
+          ManualDocs.exitStatusesRef,
+        ],
+        additionalSections: [
+          if (_action == AuthoringAction.list ||
+              _action == AuthoringAction.inspect)
+            ManualDocs.outputContract(
+              'Text mode prints transaction metadata without instruction '
+              'bodies. JSON mode (`--format json`) emits a stable envelope '
+              'ordered by transaction identifier; when no transactions exist, '
+              'the list is an empty array.',
+            )
+          else
+            ManualDocs.reviewAndSafety(
+              'Defaults to read-only planning unless `--apply`, `--yes`, and '
+              'a matching fresh `--plan-id` are supplied. The recorded '
+              'transaction determines the safe recovery direction.',
+            ),
+          ManualDocs.stateAndRecovery(
+            'Reads and updates authoring transaction evidence in the selected '
+            'state root. Invalid or interrupted evidence exits with status 6.',
+          ),
+        ],
       );
 
   final AuthoringRecoveryService _recovery;
