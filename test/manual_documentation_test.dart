@@ -465,6 +465,13 @@ void main() {
               '$path: JSON-capable OUTPUT CONTRACT must document empty state',
             );
           }
+          if (!body.contains('envelope') &&
+              !RegExp(r'`[a-z][A-Za-z0-9_]*`').hasMatch(sec.body)) {
+            problems.add(
+              '$path: JSON-capable OUTPUT CONTRACT must document envelope or '
+              'field keys',
+            );
+          }
         }
       }
       if (rule.mutating &&

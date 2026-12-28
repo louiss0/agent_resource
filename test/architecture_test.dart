@@ -301,5 +301,36 @@ void main() {
             'lib/src/shared/json_document.dart; private copies diverge',
       );
     });
+
+    test('canonical command spelling uses agent_resource', () {
+      final offenders = <String>[];
+      final files = <File>[
+        File('README.md'),
+        ...Directory('docs/guides')
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.md')),
+        ...Directory('lib')
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.dart')),
+      ];
+      for (final file in files) {
+        final lines = file.readAsLinesSync();
+        for (var i = 0; i < lines.length; i++) {
+          if (lines[i].contains('agent-resource ')) {
+            offenders.add('${file.path}:${i + 1}: ${lines[i].trim()}');
+          }
+        }
+      }
+      expect(
+        offenders,
+        isEmpty,
+        reason:
+            'Use the canonical `agent_resource` command spelling in docs and '
+            'user-facing strings (ADR 0006). Hyphenated cask, TOML filename, '
+            'and state-directory names are unaffected.',
+      );
+    });
   });
 }

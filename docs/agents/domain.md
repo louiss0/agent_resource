@@ -19,6 +19,22 @@ collaborators in `lib/src/lifecycle/` (`backup_store.dart`, `ledger_store.dart`,
   `LifecycleStateService(log:)` defaults to the shared silent logger.
 - `runMutation` is the mutation envelope emitting `lifecycle.mutation.*`.
 
+## CLI composition
+
+- Composition root: `lib/agent_resource.dart` (`createExecutor` wires commands,
+  `ManualCommand`, and `authoredPages`).
+- Shared command bases: `AppCommand` (`lib/diagnostic_executor.dart`),
+  `GuidedCreateCommand` (`lib/src/authoring/guided_create_command.dart`),
+  `McpMutationCommand` (`lib/mcp_lifecycle_commands.dart`),
+  `McpEvidenceCommand` (`lib/mcp_recovery_commands.dart`), and
+  `LifecycleActionCommand` (`lib/lifecycle.dart`).
+- Manual reference docs: `lib/src/manual_docs.dart` (shared builders/envs),
+  `lib/src/manual_pages.dart` (authored section 5/7 pages), and
+  `test/manual_documentation_test.dart` (applicability matrix and example
+  validation).
+- Release manual artifacts: `tool/manual_artifacts.dart` (generate/verify
+  SHA-256 digest-bound manual trees).
+
 ## Before exploring
 
 Read the root glossary and ADRs relevant to the area being explored.

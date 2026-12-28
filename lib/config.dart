@@ -292,10 +292,10 @@ final class ConfigEffectiveCommand extends Command {
         additionalSections: [
           ManualDocs.outputContract(
             'Text mode prints participating files, effective values, and '
-            'value origins. JSON mode (`--format json`) emits a stable object '
-            'containing effective settings and origins in deterministic key '
-            'order; missing optional settings or empty pack overrides are '
-            'explicitly represented as empty collections or null.',
+            'value origins. JSON mode (`--format json`) emits a stable '
+            'envelope containing effective settings and origins in '
+            'deterministic key order; missing optional settings or empty pack '
+            'overrides are explicitly represented as empty collections or null.',
           ),
         ],
       );

@@ -308,7 +308,7 @@ final class InspectCommand extends Command {
         additionalSections: [
           ManualDocs.outputContract(
             'Text mode prints per-consumer inspection views (omitting bodies '
-            'unless `--content` is passed). JSON mode emits a stable object '
+            'unless `--content` is passed). JSON mode emits a stable envelope '
             'ordered by consumer; empty diagnostic lists are empty arrays.',
           ),
         ],
@@ -452,7 +452,7 @@ final class ValidateCommand extends Command {
         additionalSections: [
           ManualDocs.outputContract(
             'Text mode prints validation results per consumer. JSON mode '
-            'emits a stable report object ordered by consumer; an empty '
+            'emits a stable envelope ordered by consumer; an empty '
             'diagnostic list means no errors were found.',
           ),
         ],

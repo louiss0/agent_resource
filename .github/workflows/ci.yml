@@ -39,7 +39,7 @@ jobs:
             python3 --version
           fi
       - name: Check formatting
-        run: dart format --output=none --set-exit-if-changed lib bin test
+        run: dart format --output=none --set-exit-if-changed lib bin test tool
       - name: Analyze
         run: dart analyze
       - name: Run native domain, command, and production tests
@@ -66,6 +66,26 @@ jobs:
           name: release-evidence-${{ runner.os }}
           path: build/release-evidence.json
           if-no-files-found: error
+      - name: Generate manual evidence on release qualification
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: >-
+          dart run tool/manual_artifacts.dart generate
+          --executable build/${{ matrix.artifact }}
+          --manual-root build/manual
+          --evidence build/manual-evidence.json
+          --os "${{ runner.os == 'macOS' && 'darwin' || (runner.os == 'Windows' && 'windows' || 'linux') }}"
+          --arch x64
+          --revision ${{ github.sha }}
+          --version dev
+          --release-date "$(TZ=UTC git show -s --date=format-local:%Y-%m-%d --format=%cd HEAD)"
+      - name: Upload manual evidence
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: manual-evidence-${{ runner.os }}
+          path: build/manual-evidence.json
+          if-no-files-found: error
 
   release-decision:
     if: github.event_name == 'workflow_dispatch'
@@ -83,7 +103,16 @@ jobs:
         with:
           path: evidence
       - name: Decide integrated native release qualification
-        run: dart run test/support/release_decision.dart build/release-decision.json evidence/release-evidence-Windows/release-evidence.json evidence/release-evidence-macOS/release-evidence.json evidence/release-evidence-Linux/release-evidence.json
+        run: >-
+          dart run test/support/release_decision.dart
+          build/release-decision.json
+          evidence/release-evidence-Windows/release-evidence.json
+          evidence/release-evidence-macOS/release-evidence.json
+          evidence/release-evidence-Linux/release-evidence.json
+          --require-manual-evidence
+          --manual-evidence evidence/manual-evidence-Windows/manual-evidence.json
+          --manual-evidence evidence/manual-evidence-macOS/manual-evidence.json
+          --manual-evidence evidence/manual-evidence-Linux/manual-evidence.json
       - name: Upload integrated release decision
         uses: actions/upload-artifact@v7.0.2
         with:

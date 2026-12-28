@@ -69,7 +69,7 @@ final class SupportCommand extends Command {
   }
 }
 
-/// The supported output formats of `agent-resource support`.
+/// The supported output formats of `agent_resource support`.
 enum SupportOutputFormat {
   text('text'),
   json('json');

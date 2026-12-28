@@ -3,7 +3,7 @@
 /// For every resource group, each lifecycle operation is either `supported`
 /// (with the registered command path that honours it) or `deferred` (with a
 /// one-line explanation). The contract is the single source of truth for
-/// group help, `agent-resource support` output and refusal wording, so the
+/// group help, `agent_resource support` output and refusal wording, so the
 /// declared surface cannot drift from the registered command tree.
 library;
 

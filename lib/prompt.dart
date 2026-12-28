@@ -137,7 +137,7 @@ final class PromptInspectCommand extends Command {
         additionalSections: [
           ManualDocs.outputContract(
             'Text mode prints per-consumer classification without instruction '
-            'bodies. JSON mode (`--format json`) emits a stable report object '
+            'bodies. JSON mode (`--format json`) emits a stable envelope '
             'with consumer views in deterministic order; empty diagnostic '
             'lists are returned as empty arrays.',
           ),
@@ -228,7 +228,7 @@ final class PromptValidateCommand extends Command {
           ManualDocs.outputContract(
             'Text mode prints validation results per consumer without '
             'instruction bodies. JSON mode (`--format json`) emits a stable '
-            'report object with consumer views in deterministic order; an '
+            'envelope with consumer views in deterministic order; an '
             'empty diagnostic list means no errors were found.',
           ),
         ],

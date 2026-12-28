@@ -195,7 +195,7 @@ final class AgentInspectCommand(
           ManualDocs.outputContract(
             'Text mode prints structure, validity, and readiness without '
             'instruction bodies unless `--show-instructions` is set. JSON '
-            'mode emits a stable object ordered by field; empty diagnostic '
+            'mode emits a stable envelope ordered by field; empty diagnostic '
             'lists are empty arrays.',
           ),
         ],
@@ -318,7 +318,7 @@ final class AgentValidateCommand(
         additionalSections: [
           ManualDocs.outputContract(
             'Text mode prints validation results. JSON mode emits a stable '
-            'report object with ordered diagnostic arrays; an empty list '
+            'envelope with ordered diagnostic arrays; an empty list '
             'indicates no errors were found.',
           ),
         ],
