@@ -54,6 +54,10 @@ const applicationVersion = String.fromEnvironment(
   defaultValue: '0.1.0',
 );
 
+const applicationReleaseDate = String.fromEnvironment(
+  'AGENT_RESOURCE_RELEASE_DATE',
+);
+
 /// Creates a fresh executor for the Agent Resource command-line application.
 ///
 /// Keeping composition here lets the production executable and application
@@ -154,6 +158,11 @@ Executor createExecutor({
     helpFormatter: CrtHelpFormatter(
       version: applicationVersion,
       presentation: helpPresentation,
+    ),
+    manualCommand: ManualCommand(
+      date: applicationReleaseDate.isEmpty ? null : applicationReleaseDate,
+      source: 'agent_resource $applicationVersion',
+      manualTitle: 'Agent Resource Manual',
     ),
     longDescription: '''
 Manage resources consumed by AI coding harnesses.

@@ -145,7 +145,7 @@ final class McpBackupListCommand extends Command {
 }
 
 /// Shared argv marshalling for reviewed, entry-only evidence actions.
-abstract class McpEvidenceCommand extends Command {
+abstract base class McpEvidenceCommand extends Command {
   McpEvidenceCommand(
     this._service,
     McpRecoveryInputs inputs,

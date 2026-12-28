@@ -996,7 +996,7 @@ final class TransferRecoveryInspectCommand extends Command {
   }
 }
 
-abstract class _TransferRecoveryActionCommand extends Command {
+abstract base class _TransferRecoveryActionCommand extends Command {
   _TransferRecoveryActionCommand({
     required LifecycleStateService state,
     required fslib.FileSystem fileSystem,

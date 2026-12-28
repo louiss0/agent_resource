@@ -125,7 +125,7 @@ final class McpMutationInputs {
 /// Shared argv marshalling for one reviewed MCP lifecycle mutation. Selection
 /// is by --name plus explicit --harness and --scope; occurrences and paths are
 /// never selectors (path options only resolve the bounded native location).
-abstract class McpMutationCommand extends Command {
+abstract base class McpMutationCommand extends Command {
   McpMutationCommand(
     this._service,
     this._operation,

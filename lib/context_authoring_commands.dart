@@ -84,7 +84,7 @@ const Map<String, List<String>> _editConflicts = <String, List<String>>{
 
 /// The shared authoring behavior of the `context create` and `context edit`
 /// command routes.
-abstract class ContextAuthoringCommand extends Command with HookRunner {
+abstract base class ContextAuthoringCommand extends Command with HookRunner {
   ContextAuthoringCommand(
     this._service, {
     required this.create,

@@ -18,7 +18,7 @@ const String _selectedFieldsOmission =
 /// The base owns the named native vocabulary, the interaction boundary and
 /// the rendering of the reviewed proposal. A concrete command owns its
 /// resource kind, its supported profiles and its own long description.
-abstract class GuidedCreateCommand extends Command with HookRunner {
+abstract base class GuidedCreateCommand extends Command with HookRunner {
   GuidedCreateCommand({
     required this.kind,
     required this.guided,
