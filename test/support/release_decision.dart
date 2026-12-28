@@ -7,17 +7,31 @@ import 'package:crypto/crypto.dart';
 /// Per-job deferrals are accepted only when the capable Windows bundle actually
 /// observed statuses 5/6 on the same revision/SDK/dependency graph.
 Future<void> main(List<String> args) async {
-  if (args.length < 4) {
+  final positional = <String>[];
+  final manualEvidencePaths = <String>[];
+  var requireManualEvidence = false;
+  for (var i = 0; i < args.length; i++) {
+    final arg = args[i];
+    if (arg == '--manual-evidence' && i + 1 < args.length) {
+      manualEvidencePaths.add(args[++i]);
+    } else if (arg == '--require-manual-evidence') {
+      requireManualEvidence = true;
+    } else {
+      positional.add(arg);
+    }
+  }
+  if (positional.length < 4) {
     throw ArgumentError(
       'Usage: release_decision.dart <decision.json> <windows.json> '
-      '<macos.json> <linux.json>',
+      '<macos.json> <linux.json> [--manual-evidence <path> ...] '
+      '[--require-manual-evidence]',
     );
   }
-  final output = File(args[0]);
+  final output = File(positional[0]);
   final evidenceHashes = <String, String>{};
   final bundles = <Map<String, Object?>>[];
   final blockers = <Map<String, Object?>>[];
-  for (final path in args.skip(1)) {
+  for (final path in positional.skip(1)) {
     final file = File(path);
     if (!file.existsSync()) {
       blockers.add(_blocker('EVIDENCE_MISSING', 'Missing evidence: $path'));
@@ -275,6 +289,93 @@ Future<void> main(List<String> args) async {
           'Required native $os evidence is absent.',
         ),
       );
+    }
+  }
+  if (requireManualEvidence || manualEvidencePaths.isNotEmpty) {
+    final manualByOs = <String, Map<String, Object?>>{};
+    for (final path in manualEvidencePaths) {
+      final file = File(path);
+      if (!file.existsSync()) {
+        blockers.add(
+          _blocker(
+            'MANUAL_EVIDENCE_MISSING',
+            'Missing manual evidence: $path',
+          ),
+        );
+        continue;
+      }
+      final bytes = file.readAsBytesSync();
+      evidenceHashes[path] = sha256.convert(bytes).toString();
+      final Object? decoded;
+      try {
+        decoded = jsonDecode(utf8.decode(bytes));
+      } on FormatException {
+        blockers.add(
+          _blocker(
+            'MANUAL_EVIDENCE_INVALID',
+            'Invalid manual evidence JSON: $path',
+          ),
+        );
+        continue;
+      }
+      if (decoded is! Map<String, Object?>) {
+        blockers.add(
+          _blocker(
+            'MANUAL_EVIDENCE_INVALID',
+            'Invalid manual evidence object: $path',
+          ),
+        );
+        continue;
+      }
+      final rawOs = decoded['os'];
+      final normalizedOs = rawOs == 'darwin' ? 'macos' : rawOs;
+      final exeDigest = decoded['executableSha256'];
+      final pages = decoded['pages'];
+      final pageCount = decoded['pageCount'];
+      if (normalizedOs is! String ||
+          manualByOs.containsKey(normalizedOs) ||
+          exeDigest is! String ||
+          exeDigest.isEmpty ||
+          pages is! Map<String, Object?> ||
+          pages.isEmpty ||
+          pageCount is! int ||
+          pageCount != pages.length) {
+        blockers.add(
+          _blocker(
+            'MANUAL_EVIDENCE_INVALID',
+            'Malformed manual evidence fields: $path',
+          ),
+        );
+        continue;
+      }
+      manualByOs[normalizedOs] = decoded;
+    }
+    for (final os in const ['windows', 'macos', 'linux']) {
+      final manual = manualByOs[os];
+      if (manual == null) {
+        blockers.add(
+          _blocker(
+            'MANUAL_EVIDENCE_MISSING',
+            'Required manual evidence for $os is absent.',
+          ),
+        );
+        continue;
+      }
+      final nativeArtifact = byOs[os]?['artifact'];
+      final nativeDigest = nativeArtifact is Map<String, Object?>
+          ? nativeArtifact['sha256']
+          : null;
+      if (nativeDigest is String &&
+          nativeDigest.isNotEmpty &&
+          manual['executableSha256'] != nativeDigest) {
+        blockers.add(
+          _blocker(
+            'MANUAL_DIGEST_MISMATCH',
+            '$os manual executableSha256 does not match qualified native '
+            'artifact digest.',
+          ),
+        );
+      }
     }
   }
   if (bundles.isNotEmpty) {

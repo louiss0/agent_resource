@@ -151,6 +151,11 @@ jobs:
         with:
           pattern: release-evidence-*
           path: evidence
+      - name: Download all manual evidence
+        uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: manual-evidence-*
+          path: evidence
       - name: Decide integrated native release qualification
         run: >-
           dart run test/support/release_decision.dart
@@ -158,6 +163,10 @@ jobs:
           evidence/release-evidence-windows/release-evidence.json
           evidence/release-evidence-darwin/release-evidence.json
           evidence/release-evidence-linux/release-evidence.json
+          --require-manual-evidence
+          --manual-evidence evidence/manual-evidence-windows/manual-evidence.json
+          --manual-evidence evidence/manual-evidence-darwin/manual-evidence.json
+          --manual-evidence evidence/manual-evidence-linux/manual-evidence.json
       - name: Retain the integrated release decision
         uses: actions/upload-artifact@v7.0.2
         with:
