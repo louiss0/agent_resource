@@ -247,14 +247,14 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
     }
 
     if (schema && !noInteractive) {
-      throw MambaException('--schema requires --no-interactive.', exitCode: 4);
+      throw MambaException('--schema requires --no-interactive.', exitCode: 1);
     }
 
     if (noInteractive) {
       if (target == null) {
         throw MambaException(
           '--no-interactive requires an explicit --target.',
-          exitCode: 4,
+          exitCode: 1,
         );
       }
       if (skills.isEmpty &&
@@ -267,7 +267,7 @@ Schema-mode JSON examples (quote JSON carefully for your shell, e.g. single quot
           '--no-interactive requires at least one of --skill, --agent, '
           '--mcp, --import-skill, --import-agent or --import-mcp; it creates '
           'resources only for explicit resource flags.',
-          exitCode: 4,
+          exitCode: 1,
         );
       }
     }

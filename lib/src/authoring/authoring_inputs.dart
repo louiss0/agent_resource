@@ -270,26 +270,26 @@ AuthoringInputs parseAuthoringInputs({
   if (operation != AuthoringOperation.compose && composition != null) {
     throw MambaException(
       'The append, replace or retain choice is valid for a compose operation only.',
-      exitCode: 4,
+      exitCode: 1,
     );
   }
   if (operation == AuthoringOperation.compose) {
     if (composition == null) {
       throw MambaException(
         'Compose requires an explicit append, replace or retain choice.',
-        exitCode: 4,
+        exitCode: 1,
       );
     }
     if (composition == CompositionMode.retain && selectedBody != null) {
       throw MambaException(
         'Compose retain cannot be combined with a supplied body.',
-        exitCode: 4,
+        exitCode: 1,
       );
     }
     if (composition != CompositionMode.retain && selectedBody == null) {
       throw MambaException(
         'Compose $composition requires a supplied body.',
-        exitCode: 4,
+        exitCode: 1,
       );
     }
   }

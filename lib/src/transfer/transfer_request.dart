@@ -195,17 +195,17 @@ final class TransferRequest {
 /// write. Throws [MambaException] with stable machine-readable diagnostics.
 void validateTransferRequest(TransferRequest request) {
   if (request.names.isEmpty) {
-    throw MambaException('At least one --name is required.', exitCode: 4);
+    throw MambaException('At least one --name is required.', exitCode: 1);
   }
   final seen = <String>{};
   for (final name in request.names) {
     if (name.trim().isEmpty) {
-      throw MambaException('A --name value must not be blank.', exitCode: 4);
+      throw MambaException('A --name value must not be blank.', exitCode: 1);
     }
     if (!seen.add(name)) {
       throw MambaException(
         'The --name $name was supplied more than once.',
-        exitCode: 4,
+        exitCode: 1,
       );
     }
   }
@@ -213,7 +213,7 @@ void validateTransferRequest(TransferRequest request) {
       request.asKind != null) {
     throw MambaException(
       'MCP transfer has no --as selector; it transfers MCP to MCP only.',
-      exitCode: 4,
+      exitCode: 1,
     );
   }
   if (request.asKind == TransferResourceKind.mcp) {
@@ -254,7 +254,7 @@ void validateTransferRequest(TransferRequest request) {
       request.sourceKind != TransferResourceKind.mcp) {
     throw MambaException(
       '--omit-field is valid only for MCP transfer.',
-      exitCode: 4,
+      exitCode: 1,
     );
   }
   if (request.sourceKind == request.targetKind &&

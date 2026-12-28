@@ -146,7 +146,7 @@ String _required(String? value, String label) {
   if (trimmed == null) {
     throw MambaException(
       'An explicit $label is required for a bound-role operation.',
-      exitCode: 4,
+      exitCode: 1,
     );
   }
   return trimmed;

@@ -225,7 +225,7 @@ void main() {
         '--skill',
         'alpha',
       ]);
-      expectFailure(result, exitCode: 4, message: '--target');
+      expectFailure(result, exitCode: 1, message: '--target');
     });
 
     test('requires at least one resource flag', () async {
@@ -237,7 +237,7 @@ void main() {
         'generic',
         '--no-interactive',
       ]);
-      expectFailure(result, exitCode: 4, message: '--skill');
+      expectFailure(result, exitCode: 1, message: '--skill');
     });
 
     test('requires --no-interactive when --schema is passed', () async {
@@ -252,7 +252,7 @@ void main() {
         '--skill',
         '{"name":"alpha","description":"Desc","body":"Body"}',
       ]);
-      expectFailure(result, exitCode: 4, message: '--no-interactive');
+      expectFailure(result, exitCode: 1, message: '--no-interactive');
       expect(snapshot(), equals(before));
     });
 
@@ -720,7 +720,7 @@ void main() {
         '--skill',
         '{"name":"alpha","description":"Desc","body":"Body"}',
       ]);
-      expectFailure(noTarget, exitCode: 4, message: '--target');
+      expectFailure(noTarget, exitCode: 1, message: '--target');
 
       final noResources = await executor.execute([
         'plugin',
@@ -731,7 +731,7 @@ void main() {
         '--no-interactive',
         '--schema',
       ]);
-      expectFailure(noResources, exitCode: 4, message: '--skill');
+      expectFailure(noResources, exitCode: 1, message: '--skill');
     });
 
     test('rejects malformed JSON, bare names, non-objects, and arrays without writing', () async {

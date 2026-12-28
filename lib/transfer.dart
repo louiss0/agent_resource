@@ -814,7 +814,7 @@ final class TransferDirectCommand extends Command {
       throw MambaException(
         'Direct transfer requires --name, --from, --from-scope, --to, and '
         '--to-scope.',
-        exitCode: 4,
+        exitCode: 1,
       );
     }
     final request = TransferRequest(
