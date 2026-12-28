@@ -9,7 +9,59 @@ permissions:
   contents: read
 
 jobs:
-  native-lifecycle:
+  fast-lane:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+          - os: macos-latest
+          - os: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: dart-lang/setup-dart@v1.8.1
+        with:
+          sdk: 3.13.2
+      - name: Verify committed dependency resolution
+        run: dart pub get --enforce-lockfile
+      - name: Check formatting
+        run: dart format --output=none --set-exit-if-changed lib bin test tool
+      - name: Analyze
+        run: dart analyze
+      - name: Run fast lane tests
+        run: dart test -x host-integration -x production-process
+
+  host-integration:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+          - os: macos-latest
+          - os: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: dart-lang/setup-dart@v1.8.1
+        with:
+          sdk: 3.13.2
+      - name: Verify committed dependency resolution
+        run: dart pub get --enforce-lockfile
+      - name: Verify real HTTPS Git fixture prerequisites
+        shell: bash
+        run: |
+          git --version
+          openssl version
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            python --version
+          else
+            python3 --version
+          fi
+      - name: Run host integration tests
+        run: dart test -t host-integration
+
+  production-process:
     strategy:
       fail-fast: false
       matrix:
@@ -38,12 +90,8 @@ jobs:
           else
             python3 --version
           fi
-      - name: Check formatting
-        run: dart format --output=none --set-exit-if-changed lib bin test tool
-      - name: Analyze
-        run: dart analyze
-      - name: Run native domain, command, and production tests
-        run: dart test
+      - name: Run production process tests
+        run: dart test -t production-process
       - name: Build the production executable
         shell: bash
         run: |
@@ -87,9 +135,25 @@ jobs:
           path: build/manual-evidence.json
           if-no-files-found: error
 
+  lane-inventory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: dart-lang/setup-dart@v1.8.1
+        with:
+          sdk: 3.13.2
+      - name: Verify committed dependency resolution
+        run: dart pub get --enforce-lockfile
+      - name: Verify the tagged inventory partitions the full suite
+        run: dart run tool/test_lane_inventory.dart
+
   release-decision:
     if: github.event_name == 'workflow_dispatch'
-    needs: native-lifecycle
+    needs:
+      - fast-lane
+      - host-integration
+      - production-process
+      - lane-inventory
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
