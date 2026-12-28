@@ -1447,6 +1447,7 @@ void main() {
                 'json',
               ]),
               'MISSING_TEMPLATE_NAME',
+              exitCode: 1,
             );
             expect(selectedNames, isEmpty);
           });
@@ -1475,6 +1476,7 @@ void main() {
                 '--unattended',
               ]),
               'MISSING_TEMPLATE_NAME',
+              exitCode: 1,
             );
           });
 
@@ -1493,6 +1495,7 @@ void main() {
                 '--unattended',
               ]),
               'AMBIGUOUS_TEMPLATE_NAME',
+              exitCode: 1,
             );
           });
 

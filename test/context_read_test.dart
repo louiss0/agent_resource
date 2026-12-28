@@ -240,6 +240,7 @@ void main() {
               '--unattended',
             ], terminal: false),
             code: 'MISSING_TEMPLATE_NAME',
+            exitCode: 1,
           );
           expect(selectedNames, isEmpty);
         });
@@ -354,6 +355,7 @@ void main() {
               ]),
             ),
             code: 'AMBIGUOUS_TEMPLATE_NAME',
+            exitCode: 1,
           );
         });
 
@@ -361,6 +363,7 @@ void main() {
           expectFailure(
             await exec(command('inspect', ['--format', 'json'])),
             code: 'MISSING_TEMPLATE_NAME',
+            exitCode: 1,
           );
         });
 
