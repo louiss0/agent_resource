@@ -8,6 +8,7 @@ import 'package:file/local.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../../support/compiled_cli_test_support.dart';
 import '../../support/trusted_temp.dart';
 
 void main() {
@@ -78,10 +79,20 @@ void main(List<String> arguments) {
           },
         );
 
+        // The helper source is fixed, so the shared cache compiles it once
+        // across runs instead of JIT-compiling it on every launch.
+        final kernel = await compileTestKernel(
+          script: helper.path,
+          packageConfig: p.join(
+            Directory.current.path,
+            '.dart_tool',
+            'package_config.json',
+          ),
+        );
         final outcome = await service.edit(
           options,
           draft.draftId,
-          editorChoice: '"${Platform.resolvedExecutable}" "${helper.path}"',
+          editorChoice: '"${Platform.resolvedExecutable}" "$kernel"',
         );
 
         expect(outcome, isA<EditorEditCompleted>());

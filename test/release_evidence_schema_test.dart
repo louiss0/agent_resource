@@ -1,7 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+
+import 'support/compiled_cli_test_support.dart';
 
 const _liveHarness = <String>[
   'skill invocation by the target harness',
@@ -96,9 +99,19 @@ Future<Map<String, Object?>> _decide(
     paths.add(path);
   }
   final output = '${temp.path}${Platform.pathSeparator}release-decision.json';
+  // The decision source is fixed, so the shared cache compiles it exactly
+  // once across every scenario of the suite instead of JIT-compiling the
+  // source on every invocation.
+  final kernel = await compileTestKernel(
+    script: p.join('test', 'support', 'release_decision.dart'),
+    packageConfig: p.join(
+      Directory.current.path,
+      '.dart_tool',
+      'package_config.json',
+    ),
+  );
   final result = await Process.run(Platform.resolvedExecutable, [
-    'run',
-    'test${Platform.pathSeparator}support${Platform.pathSeparator}release_decision.dart',
+    kernel,
     output,
     ...paths,
   ]);

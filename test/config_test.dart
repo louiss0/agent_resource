@@ -13,6 +13,7 @@ import 'package:file/memory.dart';
 import 'package:mamba/executor.dart';
 import 'package:test/test.dart';
 
+import 'support/compiled_cli_test_support.dart';
 import 'support/trusted_temp.dart';
 
 import 'package:toml/toml.dart' show TomlDocument;
@@ -1865,23 +1866,11 @@ void main() {
             final packages = io.File('.dart_tool/package_config.json')
                 .absolute
                 .path;
-            final kernel =
-                '${root.path}${io.Platform.pathSeparator}worker.dill';
-            final compiled = await io.Process.run(
-              io.Platform.resolvedExecutable,
-              [
-                'compile',
-                'kernel',
-                '--packages=$packages',
-                '-o',
-                kernel,
-                script.path,
-              ],
-            ).timeout(const Duration(seconds: 45));
-            expect(
-              compiled.exitCode,
-              0,
-              reason: '${compiled.stdout} ${compiled.stderr}',
+            // The worker source is fixed, so the shared cache compiles it
+            // exactly once across both coordination tests and across runs.
+            final kernel = await compileTestKernel(
+              script: script.path,
+              packageConfig: packages,
             );
             Future<io.Process> start(io.Directory project, bool hold) =>
                 io.Process.start(io.Platform.resolvedExecutable, [
@@ -1949,23 +1938,11 @@ void main() {
             final packages = io.File('.dart_tool/package_config.json')
                 .absolute
                 .path;
-            final kernel =
-                '${root.path}${io.Platform.pathSeparator}worker.dill';
-            final compiled = await io.Process.run(
-              io.Platform.resolvedExecutable,
-              [
-                'compile',
-                'kernel',
-                '--packages=$packages',
-                '-o',
-                kernel,
-                script.path,
-              ],
-            ).timeout(const Duration(seconds: 45));
-            expect(
-              compiled.exitCode,
-              0,
-              reason: '${compiled.stdout} ${compiled.stderr}',
+            // The worker source is fixed, so the shared cache compiles it
+            // exactly once across both coordination tests and across runs.
+            final kernel = await compileTestKernel(
+              script: script.path,
+              packageConfig: packages,
             );
             Future<io.Process> start(
               io.Directory project,

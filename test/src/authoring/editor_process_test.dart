@@ -6,7 +6,14 @@ import 'package:file/local.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../../support/compiled_cli_test_support.dart';
 import '../../support/trusted_temp.dart';
+
+final _packageConfig = p.join(
+  Directory.current.path,
+  '.dart_tool',
+  'package_config.json',
+);
 
 void main() {
   group('editor program resolution', () {
@@ -192,6 +199,10 @@ void main(List<String> arguments) {
   File(arguments[0]).writeAsStringSync(arguments.sublist(1).join('\\u0000'));
 }
 ''');
+      final kernel = await compileTestKernel(
+        script: script.path,
+        packageConfig: _packageConfig,
+      );
       final recorded = File(p.join(directory.path, 'arguments.txt'));
       final runner = const RealEditorProcessRunner();
 
@@ -199,7 +210,7 @@ void main(List<String> arguments) {
         EditorProcessRequest(
           executable: Platform.resolvedExecutable,
           arguments: <String>[
-            script.path,
+            kernel,
             recorded.path,
             'a path with spaces & | characters',
             'second argument',
@@ -268,14 +279,24 @@ Future<void> main(List<String> arguments) async {
   );
 }
 ''');
+      // The sources of the parent and of the helper are fixed, so the cache
+      // compiles them exactly once across every run of the suite; the proof
+      // itself still launches real processes.
+      final parentKernel = await compileTestKernel(
+        script: parent.path,
+        packageConfig: _packageConfig,
+      );
+      final helperKernel = await compileTestKernel(
+        script: helper.path,
+        packageConfig: _packageConfig,
+      );
       final pidFile = File(p.join(directory.path, 'helper.pid'));
       final reportFile = File(p.join(directory.path, 'report.txt'));
       final finishedFile = File(p.join(directory.path, 'helper.finished'));
       final process = await Process.start(Platform.resolvedExecutable, <String>[
-        '--packages=${p.join(Directory.current.path, '.dart_tool', 'package_config.json')}',
-        parent.path,
+        parentKernel,
         Platform.resolvedExecutable,
-        helper.path,
+        helperKernel,
         pidFile.path,
         reportFile.path,
         finishedFile.path,
@@ -315,7 +336,6 @@ Future<void> main(List<String> arguments) async {
             'The launch waited for the program it launched; a detached launch '
             'returns at once while the helper runs on for two minutes.',
       );
-      await _stopHelper(pidFile);
     }, timeout: const Timeout(Duration(minutes: 4)));
   });
 }
@@ -323,7 +343,11 @@ Future<void> main(List<String> arguments) async {
 /// Stops the helper program of the lifecycle test.
 ///
 /// The helper is bounded by its own runtime, but the test never leaves it
-/// behind: it is stopped as soon as the parent is gone.
+/// behind: it is stopped as soon as the parent is gone. There is no handle
+/// of the grandchild to await, and a killed Windows process stays openable
+/// while any handle of it lives, so confirmation by a repeated kill never
+/// observes the death it is waiting for; a kill followed by a short settling
+/// delay is the bounded cleanup.
 Future<void> _stopHelper(File pidFile) async {
   int? pid;
   for (var attempt = 0; attempt < 100; attempt++) {
@@ -339,12 +363,5 @@ Future<void> _stopHelper(File pidFile) async {
   } on Exception {
     return;
   }
-  for (var attempt = 0; attempt < 100; attempt++) {
-    try {
-      Process.killPid(pid);
-    } on Exception {
-      return;
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 100));
-  }
+  await Future<void>.delayed(const Duration(milliseconds: 500));
 }
