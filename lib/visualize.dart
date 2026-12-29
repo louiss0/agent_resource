@@ -1,0 +1,158 @@
+import 'dart:convert';
+
+import 'package:file/file.dart' as fslib;
+import 'package:file/local.dart' as local;
+import 'package:mamba/mamba.dart';
+
+import 'src/manual_docs.dart';
+import 'src/services/token_visualization_service.dart';
+import 'src/visualize/tokenizer.dart';
+
+/// Output format for `agent_resource visualize tokens`.
+enum VisualizeOutputFormat {
+  text('text'),
+  json('json');
+
+  const VisualizeOutputFormat(this.wireName);
+
+  final String wireName;
+}
+
+/// Command group for inspecting how files tokenize across exact local profiles.
+final class VisualizeCommand extends GroupCommand {
+  VisualizeCommand({
+    TokenVisualizationService? service,
+    fslib.FileSystem fileSystem = const local.LocalFileSystem(),
+  }) : super(
+         <Command>[
+           VisualizeTokensCommand(
+             service:
+                 service ?? TokenVisualizationService(fileSystem: fileSystem),
+           ),
+         ],
+         longDescription:
+             'Inspect exact local tokenization for UTF-8 files without '
+             'line-ending normalization or heuristic estimates. Unsupported '
+             'tokenizer profiles fail with a plain explanation.',
+         examples: const [
+           DocumentationExample(
+             literal: 'agent_resource visualize tokens --path ./SKILL.md',
+             description: 'Report exact cl100k_base token counts and offsets.',
+           ),
+           DocumentationExample(
+             literal:
+                 'agent_resource visualize tokens --path ./SKILL.md '
+                 '--format json',
+             description: 'Emit machine-readable token metadata and spans.',
+           ),
+         ],
+         exitStatuses: [
+           ManualDocs.status1Usage(),
+           ManualDocs.status2Invalid(),
+         ],
+         seeAlso: const [ManualDocs.rootRef, ManualDocs.exitStatusesRef],
+       );
+
+  @override
+  String get name => 'visualize';
+
+  @override
+  String get shortDescription =>
+      'Inspect exact local tokenization of UTF-8 files.';
+}
+
+/// Non-TUI command: `agent_resource visualize tokens --path <file>`.
+final class VisualizeTokensCommand extends Command {
+  VisualizeTokensCommand({required this.service})
+    : super(
+        options: [_path, _tokenizer, _format],
+        longDescription:
+            'Read a UTF-8 file without normalizing line endings, tokenize it '
+            'with an exact local byte-level BPE profile, and report token '
+            'count, token IDs, UTF-8 file-relative byte offsets, and '
+            'character/byte/line counts. Unsupported tokenizer profiles fail '
+            'with a plain explanation instead of estimating.',
+        examples: const [
+          DocumentationExample(
+            literal:
+                'agent_resource visualize tokens --path ./SKILL.md '
+                '--format text',
+            description: 'Print a human-readable token summary and span list.',
+          ),
+          DocumentationExample(
+            literal:
+                'agent_resource visualize tokens --path ./SKILL.md '
+                '--tokenizer openai:cl100k_base --format json',
+            description: 'Emit stable JSON with profile basis and spans.',
+          ),
+        ],
+        exitStatuses: [
+          ManualDocs.status1Usage(),
+          ManualDocs.status2Invalid(),
+        ],
+        seeAlso: const [ManualDocs.rootRef, ManualDocs.exitStatusesRef],
+        additionalSections: [
+          ManualDocs.outputContract(
+            'Text mode prints the file path, active tokenizer profile and '
+            'basis, token/character/byte/line counts, and token IDs with '
+            'half-open UTF-8 byte offsets `[startByte, endByte)`. JSON mode '
+            '(`--format json`) emits a versioned object with `schemaVersion` '
+            '(1), `command` (`visualize tokens`), `path`, `tokenizer` '
+            '(`id`, `displayName`, `basis`, and `capabilities` covering '
+            '`count`, `ids`, `boundaries`, and `offsets`), `counts` '
+            '(`tokens`, `chars`, `bytes`, `lines`), and `tokens` '
+            '(`id`, `startByte`, `endByte`) in file byte order (empty array '
+            'when the file is empty).',
+          ),
+        ],
+      );
+
+  final TokenVisualizationService service;
+
+  static final _path = StringOption.required(
+    'path',
+    description: 'Path to the UTF-8 file to tokenize.',
+  );
+
+  static final _tokenizer = StringOption.withDefault(
+    'tokenizer',
+    defaultValue: TokenizerRegistry.defaultProfileId,
+    description: 'Exact tokenizer profile id (default: openai:cl100k_base).',
+  );
+
+  static final _format = ChoiceOption.withDefault(
+    'format',
+    choices: VisualizeOutputFormat.values,
+    defaultValue: VisualizeOutputFormat.text,
+    description: 'Output format of the token report.',
+  );
+
+  @override
+  String get name => 'tokens';
+
+  @override
+  String get shortDescription =>
+      'Tokenize a UTF-8 file and report IDs, offsets, and counts.';
+
+  @override
+  String run(ValueOf valueOf, List<String> args) {
+    final TokenVisualizationReport report;
+    try {
+      report = service.visualize(
+        TokenVisualizationRequest(
+          path: valueOf(_path),
+          tokenizerProfile: valueOf(_tokenizer),
+        ),
+      );
+    } on UnsupportedTokenizerException catch (error) {
+      throw MambaException(error.message);
+    } on TokenVisualizationException catch (error) {
+      throw MambaException(error.message);
+    }
+
+    return switch (valueOf(_format)) {
+      VisualizeOutputFormat.json => jsonEncode(report.toJson()),
+      VisualizeOutputFormat.text => report.formatText(),
+    };
+  }
+}

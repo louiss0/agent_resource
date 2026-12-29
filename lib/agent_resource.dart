@@ -13,6 +13,7 @@ import 'transfer.dart';
 import 'pack.dart';
 import 'prompt.dart';
 import 'mcp.dart';
+import 'visualize.dart';
 import 'src/diagnostics/app_diagnostics.dart';
 import 'src/services/acquisition_service.dart';
 import 'src/services/conversion_coordinator_service.dart';
@@ -37,6 +38,7 @@ import 'src/crt_help_formatter.dart';
 import 'src/manual_docs.dart';
 import 'src/manual_pages.dart';
 import 'src/services/skill_lifecycle_service.dart';
+import 'src/services/token_visualization_service.dart';
 import 'src/transfer/transfer_interaction.dart';
 
 import 'context.dart';
@@ -95,6 +97,7 @@ Executor createExecutor({
   InstallationApprovalComponent? contextDeleteApproval,
   InstallationApprovalComponent? contextInjectApproval,
   ContextTemplateSelection? contextTemplateSelection,
+  TokenVisualizationService? tokenVisualization,
   bool Function()? contextHasTerminal,
   HelpPresentation? helpPresentation,
   Map<String, String>? configurationEnvironment,
@@ -272,6 +275,10 @@ registered surface of one group.''',
         confirmation: prompts.confirmation,
       ),
       SupportCommand(),
+      VisualizeCommand(
+        service: tokenVisualization,
+        fileSystem: fileSystem,
+      ),
       TransferCommand(
         state: lifecycleState,
         fileSystem: fileSystem,

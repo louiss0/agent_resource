@@ -135,6 +135,8 @@ const _matrix = <String, _Applicability>{
 
   // support
   'agent_resource support': _leafReadJson,
+  'agent_resource visualize': _group,
+  'agent_resource visualize tokens': _leafReadJson,
 
   // transfer family
   'agent_resource transfer': _group,
@@ -382,7 +384,7 @@ void main() {
     final man7 = Directory(p.join(outRoot, 'man7'))
         .listSync()
         .whereType<File>();
-    expect(man1, hasLength(113));
+    expect(man1, hasLength(115));
     expect(man5, hasLength(3));
     expect(man7, hasLength(3));
 
