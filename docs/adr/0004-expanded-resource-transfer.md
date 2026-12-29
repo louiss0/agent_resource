@@ -1,6 +1,6 @@
 # ADR 0004: Expanded resource transfer
 
-- Status: accepted
+- Status: accepted; terminology superseded by ADR-0007
 - Date: 2026-12-23
 
 ## Context

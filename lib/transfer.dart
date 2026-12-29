@@ -736,7 +736,8 @@ final class TransferCommand extends GroupCommand {
       'Transaction consequences': const <String>[
         'Targets are written only after this submit confirmation.',
         'Sources are retired in their kind-specific transfer transaction.',
-        'MCP registrations remain separate from instruction-resource transfers.',
+        'MCP registrations remain separate from Skill, Prompt, and Agent '
+            'transfers.',
       ],
     };
     final confirmation = await TransferReviewForm(values: reviewValues)

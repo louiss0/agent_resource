@@ -196,8 +196,9 @@ The `transfer` family moves or converts resources between supported harnesses
 and scopes with explicit review, ownership verification, and transactional
 recovery evidence.
 
-Instruction resources (Skill, Prompt, and Agent) form a closed family: they
-may be transferred directly or converted within supported routes using `--as`.
+Transferable instruction resources (Skill, Prompt, and Agent) form a closed
+family: they may be transferred directly or converted within supported routes
+using `--as`.
 MCP registrations transfer only to MCP registrations and never accept `--as`.
 Local scope applies only to MCP registrations.''',
     seeAlso: [

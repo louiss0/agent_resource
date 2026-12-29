@@ -20,20 +20,22 @@ final class TransferInteractiveForm {
   Future<FormSessionResult<List<TransferMoveRequest>>> run(
     TransferInventory inventory,
   ) {
-    final instructionNamespaces = <String, List<TransferOption<String>>>{};
+    final transferableInstructionNamespaces =
+        <String, List<TransferOption<String>>>{};
     final mcpNamespaces = <String, List<TransferOption<String>>>{};
     for (final namespace in _listOrder(inventory)) {
       final kind = namespace.split('/').last;
       if (kind == 'mcp') {
         mcpNamespaces[namespace] = <TransferOption<String>>[];
       } else {
-        instructionNamespaces[namespace] = <TransferOption<String>>[];
+        transferableInstructionNamespaces[namespace] =
+            <TransferOption<String>>[];
       }
     }
     for (final occurrence in inventory.occurrences) {
       final target = occurrence.kind.name == 'mcp'
           ? mcpNamespaces
-          : instructionNamespaces;
+          : transferableInstructionNamespaces;
       target.putIfAbsent(
         occurrence.namespace,
         () => <TransferOption<String>>[],
@@ -53,18 +55,18 @@ final class TransferInteractiveForm {
     };
 
     final fieldSets = <FieldSet>[
-      if (instructionNamespaces.isNotEmpty)
+      if (transferableInstructionNamespaces.isNotEmpty)
         FieldSet(
-          name: 'Instruction resources',
+          name: 'Transferable instruction resources',
           children: <Component>[
             const FormNote(
-              'Skills, Prompts, and Agent definitions are Instruction '
-              'resources. Each exact resource kind is partitioned into its '
-              'own transaction; mixed kinds are never one atomic batch.',
+              'Skills, Prompts, and Agent definitions are Transferable '
+              'instruction resources. Each exact resource kind is partitioned '
+              'into its own transaction; mixed kinds are never one atomic batch.',
             ),
             TransferField<String>.modal(
               label: 'occurrences',
-              lists: instructionNamespaces,
+              lists: transferableInstructionNamespaces,
               explanation:
                   'Move rows between literal scope/harness/kind namespaces. '
                   'Destination namespaces select the consuming harness and '
@@ -79,7 +81,8 @@ final class TransferInteractiveForm {
             const FormNote(
               'MCP registrations are named entries in shared native '
               'configuration files. They are presented separately from '
-              'Instruction resources and always form a separate transaction.',
+              'Transferable instruction resources and always form a separate '
+              'transaction.',
             ),
             TransferField<String>.modal(
               label: 'mcpRegistrations',

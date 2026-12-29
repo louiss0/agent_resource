@@ -59,15 +59,16 @@ decision says otherwise.
 ## Board
 
 Bare `agent_resource transfer` opens the interactive board. It groups Skills,
-Prompts, and Agent definitions under the closed transfer family **Instruction
-resources** and presents **MCP registrations** separately. The family label is
-taxonomy only: scripts still name `skill`, `prompt`, `agent`, or `mcp`.
+Prompts, and Agent definitions under the closed transfer family **Transferable
+instruction resources** and presents **MCP registrations** separately. The
+family label is taxonomy only: scripts still name `skill`, `prompt`, `agent`,
+or `mcp`.
 
 The board retains a final review/submit boundary. On submission it partitions
 work by exact resource kind. Each kind-specific transaction is independently
-all-or-nothing; MCP is always separate from file/directory-oriented
-instruction-resource transactions, and the review makes those boundaries
-visible.
+all-or-nothing; MCP is always separate from the file/directory-oriented
+transactions of Transferable instruction resources, and the review makes those
+boundaries visible.
 
 Bare `transfer --scope user|project|all` filters which discovered occurrences
 the board displays; the default is `all`, and filtering never changes the

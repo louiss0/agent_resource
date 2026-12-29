@@ -39,8 +39,11 @@ An application-owned summary of a failure phase or outcome, used instead of arbi
 A skill, prompt, agent definition, MCP server configuration, plugin, or context file that a coding harness can consume.
 
 **Instruction resources**:
-The closed transfer family consisting of Skills, Prompts, and Agent definitions. The term excludes MCP registrations, Context files, Plugins, hooks, and other instruction-bearing content even when those resources contain instructions.
+Resources whose primary consumable content is instructions for a coding harness: Skills, Prompts, Agent definitions, and Context files. Context files ordinarily derive applicability from harness-recognized placement rather than required metadata, while the other members use native metadata or structural declarations for identity, selection, invocation, or behavior. The term excludes MCP registrations, Plugins, hooks, Context templates, and other instruction-bearing content even when those resources contain instructions.
 _Avoid_: behavior resources, agentic resources
+
+**Transferable instruction resources**:
+The subset of Instruction resources that resource transfer can move or convert as file/directory-oriented units: Skills, Prompts, and Agent definitions. Context files are excluded because Context injection is one-shot publication and injected destination files are not tracked as transfer units.
 
 **Portable Plugin**:
 A package conforming to a published Agent Plugins specification. It is distinct from a source Pack and from a harness-native plugin format.
