@@ -30,16 +30,30 @@ Key external constraints established by research:
 1. v1 ships a pure-Dart tiktoken adapter (cl100k_base first, o200k_base
    after), vocabulary embedded compressed in the executable. Single-file
    release preserved; fully offline.
-2. Claude/Gemini ship as clearly-labeled heuristic estimators in v1. Their
-   output must show `~` counts and visible "heuristic/estimate" labeling.
+2. EXACT OR ABSENT: no heuristic or estimated tokenization ships at all.
+   A labeled estimate is still a false number. Unsupported providers are
+   omitted from the picker; requesting one fails with a plain explanation
+   (e.g. Claude's tokenizer is unpublished — exact local visualization is
+   impossible). Claude and Google/Gemini are explicitly out of scope.
 3. Exactness claims are per-profile capabilities, never global: every report
-   states tokenizer profile, basis (exact local / heuristic / provider),
+   states tokenizer profile, basis (exact local / provider),
    and capabilities (count, ids, boundaries, offsets).
-4. FFI adoption is deferred, not foreclosed. Revisit only if broad exact
-   Hugging Face coverage becomes a hard requirement.
-5. Validation: golden differential tests against Python tiktoken across an
+4. Supported exact profiles are the tiktoken-family byte-level BPE set:
+   openai:cl100k_base and openai:o200k_base (v1), then mistral:tekken,
+   qwen, deepseek, glm, kimi as incremental data packs. All share one
+   pure-Dart engine (regex pre-split, byte-level BPE merges); each lab
+   contributes only a data pack (regex pattern, merge ranks, special-token
+   policy) plus golden validation against that lab's reference
+   implementation (Python tiktoken, mistral-common, or the lab's published
+   tokenizer). Open-weight labs must publish tokenizers to run their
+   weights, so exact local support is guaranteed obtainable for them.
+   Vocabulary files require a per-lab license check before embedding
+   (Mistral core models are Apache 2.0).
+5. FFI adoption is deferred, not foreclosed. Revisit only if exact coverage
+   outside the byte-level BPE family becomes a hard requirement.
+6. Validation: golden differential tests against Python tiktoken across an
    adversarial corpus (Unicode, contractions, whitespace, CJK, emoji, CRLF).
-6. Byte offsets are UTF-8 file-relative; derived by cumulative token-byte
+7. Byte offsets are UTF-8 file-relative; derived by cumulative token-byte
    lengths. No line-ending normalization before tokenization.
 
 ### Architecture
