@@ -11,27 +11,28 @@ final class PackSourceCommand extends GroupCommand {
     PackLifecycleService service, {
     bool canonical = false,
     fslib.FileSystem fileSystem = const local.LocalFileSystem(),
-  }) : super([
-         PackActionCommand(
-           resourceType,
-           PackOperation.sourceAssociate,
-           service,
-           canonical: canonical,
-           fileSystem: fileSystem,
-         ),
-         PackActionCommand(
-           resourceType,
-           PackOperation.sourceChange,
-           service,
-           canonical: canonical,
-           fileSystem: fileSystem,
-         ),
-       ],
-       longDescription:
-           'Manage the recorded origin source associated with an installed '
-           'pack. Use `associate` to link an unmanaged or local installation '
-           'to a pack source and `change` to migrate it to a new source.',
-      );
+  }) : super(
+         [
+           PackActionCommand(
+             resourceType,
+             PackOperation.sourceAssociate,
+             service,
+             canonical: canonical,
+             fileSystem: fileSystem,
+           ),
+           PackActionCommand(
+             resourceType,
+             PackOperation.sourceChange,
+             service,
+             canonical: canonical,
+             fileSystem: fileSystem,
+           ),
+         ],
+         longDescription:
+             'Manage the recorded origin source associated with an installed '
+             'pack. Use `associate` to link an unmanaged or local installation '
+             'to a pack source and `change` to migrate it to a new source.',
+       );
 
   @override
   String get name => 'source';

@@ -297,10 +297,7 @@ Future<void> main(List<String> args) async {
       final file = File(path);
       if (!file.existsSync()) {
         blockers.add(
-          _blocker(
-            'MANUAL_EVIDENCE_MISSING',
-            'Missing manual evidence: $path',
-          ),
+          _blocker('MANUAL_EVIDENCE_MISSING', 'Missing manual evidence: $path'),
         );
         continue;
       }
@@ -372,7 +369,7 @@ Future<void> main(List<String> args) async {
           _blocker(
             'MANUAL_DIGEST_MISMATCH',
             '$os manual executableSha256 does not match qualified native '
-            'artifact digest.',
+                'artifact digest.',
           ),
         );
       }

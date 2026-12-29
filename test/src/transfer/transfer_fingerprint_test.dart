@@ -35,10 +35,7 @@ void main() {
     final first = fingerprint.observe(dir.path);
     expect(first.entityType, 'directory');
     fs.file('${dir.path}/extra.txt').writeAsStringSync('x');
-    expect(
-      fingerprint.observe(dir.path).fingerprint,
-      isNot(first.fingerprint),
-    );
+    expect(fingerprint.observe(dir.path).fingerprint, isNot(first.fingerprint));
   });
 
   test('unchanged re-observation matches and a changed source does not', () {
@@ -71,7 +68,9 @@ void main() {
     expect(observed.linkKind, isNotNull);
     // The target's content does not enter the link fingerprint.
     fs.file('${target.path}/SKILL.md').writeAsStringSync('changed');
-    expect(fingerprint.observe('/root/exposure').fingerprint,
-        observed.fingerprint);
+    expect(
+      fingerprint.observe('/root/exposure').fingerprint,
+      observed.fingerprint,
+    );
   });
 }

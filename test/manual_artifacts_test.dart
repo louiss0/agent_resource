@@ -36,7 +36,8 @@ void main() {
       'version': '0.1.0',
       'releaseDate': '2026-12-27',
       'format': 'man',
-      'pageCount': (pages ?? artifacts.collectPageDigests(manualRoot.path)).length,
+      'pageCount':
+          (pages ?? artifacts.collectPageDigests(manualRoot.path)).length,
       'pages': pages ?? artifacts.collectPageDigests(manualRoot.path),
     };
     evidence.writeAsStringSync(jsonEncode(map));
@@ -79,9 +80,7 @@ void main() {
 
   test('rejects missing page inventory', () {
     evidence.writeAsStringSync(
-      jsonEncode({
-        'executableSha256': artifacts.sha256File(exe),
-      }),
+      jsonEncode({'executableSha256': artifacts.sha256File(exe)}),
     );
     expect(
       artifacts.verifyManualArtifact(

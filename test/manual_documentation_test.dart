@@ -35,10 +35,7 @@ const _leafStateReadJson = _Applicability(
   jsonCapable: true,
   stateOrRecovery: true,
 );
-const _leafStateMutate = _Applicability(
-  mutating: true,
-  stateOrRecovery: true,
-);
+const _leafStateMutate = _Applicability(mutating: true, stateOrRecovery: true);
 const _leafStateMutateInteractive = _Applicability(
   mutating: true,
   interactive: true,
@@ -267,7 +264,9 @@ _ScopeEntry _entryFor({
   seeAlso: seeAlso ?? const <DocumentationReference>[],
   additionalSections: additionalSections ?? const <DocumentationSection>[],
   knownFlagNames: {for (final f in flags ?? const <RegistryFlag>[]) f.name},
-  knownOptionNames: {for (final o in options ?? const <RegistryOption>[]) o.name},
+  knownOptionNames: {
+    for (final o in options ?? const <RegistryOption>[]) o.name,
+  },
 );
 
 void _collectScopes(
@@ -374,9 +373,15 @@ void main() {
     ]);
     expect(first.exitCode, 0);
 
-    final man1 = Directory(p.join(outRoot, 'man1')).listSync().whereType<File>();
-    final man5 = Directory(p.join(outRoot, 'man5')).listSync().whereType<File>();
-    final man7 = Directory(p.join(outRoot, 'man7')).listSync().whereType<File>();
+    final man1 = Directory(p.join(outRoot, 'man1'))
+        .listSync()
+        .whereType<File>();
+    final man5 = Directory(p.join(outRoot, 'man5'))
+        .listSync()
+        .whereType<File>();
+    final man7 = Directory(p.join(outRoot, 'man7'))
+        .listSync()
+        .whereType<File>();
     expect(man1, hasLength(113));
     expect(man5, hasLength(3));
     expect(man7, hasLength(3));
@@ -453,7 +458,9 @@ void main() {
         if (sec is LightweightDocumentationSection) {
           final body = sec.body.toLowerCase();
           if (!body.contains('json')) {
-            problems.add('$path: JSON-capable OUTPUT CONTRACT must mention json');
+            problems.add(
+              '$path: JSON-capable OUTPUT CONTRACT must mention json',
+            );
           }
           if (!body.contains('order')) {
             problems.add(
@@ -474,20 +481,17 @@ void main() {
           }
         }
       }
-      if (rule.mutating &&
-          !scope.hasSection(ManualDocs.reviewAndSafetyTitle)) {
+      if (rule.mutating && !scope.hasSection(ManualDocs.reviewAndSafetyTitle)) {
         problems.add('$path: missing REVIEW AND SAFETY');
       }
-      if (rule.interactive &&
-          !scope.hasSection(ManualDocs.interactionTitle)) {
+      if (rule.interactive && !scope.hasSection(ManualDocs.interactionTitle)) {
         problems.add('$path: missing INTERACTION');
       }
       if (rule.stateOrRecovery &&
           !scope.hasSection(ManualDocs.stateAndRecoveryTitle)) {
         problems.add('$path: missing STATE AND RECOVERY');
       }
-      if (rule.acquisition &&
-          !scope.hasSection(ManualDocs.acquisitionTitle)) {
+      if (rule.acquisition && !scope.hasSection(ManualDocs.acquisitionTitle)) {
         problems.add('$path: missing ACQUISITION');
       }
 
@@ -543,9 +547,7 @@ void main() {
           if (!token.startsWith('--')) continue;
           final name = token.substring(2).split('=').first;
           if (name == 'cwd' && matched != 'agent_resource plugin scaffold') {
-            problems.add(
-              '${scope.path}: legacy --cwd flag in "${ex.literal}"',
-            );
+            problems.add('${scope.path}: legacy --cwd flag in "${ex.literal}"');
           } else if (!allFlags.contains(name) && !allOptions.contains(name)) {
             problems.add(
               '${scope.path}: unknown flag/option --$name in "${ex.literal}" '

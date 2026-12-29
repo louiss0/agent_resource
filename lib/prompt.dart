@@ -117,8 +117,7 @@ final class PromptInspectCommand extends Command {
             description: 'Inspect a native prompt source across consumers.',
           ),
           DocumentationExample(
-            literal:
-                'agent_resource prompt inspect --path ./my-prompt --format json',
+            literal: 'agent_resource prompt inspect --path ./my-prompt --format json',
             description: 'Emit prompt inspection metadata as JSON.',
           ),
         ],
@@ -208,8 +207,7 @@ final class PromptValidateCommand extends Command {
             description: 'Validate a native prompt source.',
           ),
           DocumentationExample(
-            literal:
-                'agent_resource prompt validate --path ./my-prompt --format json',
+            literal: 'agent_resource prompt validate --path ./my-prompt --format json',
             description: 'Validate a prompt source and emit JSON.',
           ),
         ],
@@ -292,41 +290,41 @@ final class PromptListCommand extends Command {
              'harnesses and scopes. Each occurrence is reported once with its '
              'per-harness classification and management state. Use it to '
              'discover what prompts exist before inspecting them.',
-        examples: const [
-          DocumentationExample(
-            literal: 'agent_resource prompt list',
-            description: 'Inventory native prompt surfaces as text.',
-          ),
-          DocumentationExample(
-            literal: 'agent_resource prompt list --format json',
-            description: 'Inventory native prompt surfaces as JSON.',
-          ),
-        ],
-        exitStatuses: [
-          ManualDocs.status1Usage(),
-          ManualDocs.status3Incomplete(),
-          ManualDocs.status4Refused(),
-          ManualDocs.status7Cancelled(),
-        ],
-        environmentVariables: [
-          ...ManualDocs.stateDiscoveryEnvs,
-          ManualDocs.envClaudeConfigDir,
-          ManualDocs.envCodexHome,
-          ManualDocs.envPiCodingAgentDir,
-        ],
-        seeAlso: [
-          ManualDocs.commandRef(['prompt']),
-          ManualDocs.commandRef(['prompt', 'inspect']),
-          ManualDocs.exitStatusesRef,
-        ],
-        additionalSections: [
-          ManualDocs.outputContract(
-            'Text mode lists discovered prompt occurrences. JSON mode '
-            '(`--format json`) emits a stable envelope with occurrences in '
-            'deterministic order; when no prompts are found, the collection '
-            'is an empty array.',
-          ),
-        ],
+         examples: const [
+           DocumentationExample(
+             literal: 'agent_resource prompt list',
+             description: 'Inventory native prompt surfaces as text.',
+           ),
+           DocumentationExample(
+             literal: 'agent_resource prompt list --format json',
+             description: 'Inventory native prompt surfaces as JSON.',
+           ),
+         ],
+         exitStatuses: [
+           ManualDocs.status1Usage(),
+           ManualDocs.status3Incomplete(),
+           ManualDocs.status4Refused(),
+           ManualDocs.status7Cancelled(),
+         ],
+         environmentVariables: [
+           ...ManualDocs.stateDiscoveryEnvs,
+           ManualDocs.envClaudeConfigDir,
+           ManualDocs.envCodexHome,
+           ManualDocs.envPiCodingAgentDir,
+         ],
+         seeAlso: [
+           ManualDocs.commandRef(['prompt']),
+           ManualDocs.commandRef(['prompt', 'inspect']),
+           ManualDocs.exitStatusesRef,
+         ],
+         additionalSections: [
+           ManualDocs.outputContract(
+             'Text mode lists discovered prompt occurrences. JSON mode '
+             '(`--format json`) emits a stable envelope with occurrences in '
+             'deterministic order; when no prompts are found, the collection '
+             'is an empty array.',
+           ),
+         ],
        );
 
   final fslib.FileSystem _fileSystem;

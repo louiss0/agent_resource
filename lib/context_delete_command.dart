@@ -28,40 +28,40 @@ final class ContextDeleteCommand extends Command {
          options: <Option<Object?>>[_nameOption, ...contextCommonOptions],
          flags: [_dryRun, _yes, _interactive, _unattended],
          longDescription:
-            'Delete one stored user-scope context template after confirmation '
-            'or explicit `--yes` approval.',
-        examples: const [
-          DocumentationExample(
-            literal: 'agent_resource context delete default --dry-run',
-            description: 'Preview deleting a stored context template.',
-          ),
-        ],
-        exitStatuses: [
-          ManualDocs.status1Usage(),
-          ManualDocs.status4Refused(),
-          ManualDocs.status5Restored(),
-          ManualDocs.status6Recovery(),
-          ManualDocs.status7Cancelled(),
-        ],
-        environmentVariables: ManualDocs.stateDiscoveryEnvs,
-        seeAlso: [
-          ManualDocs.commandRef(['context']),
-          ManualDocs.commandRef(['context', 'list']),
-          ManualDocs.lifecycleRef,
-          ManualDocs.exitStatusesRef,
-        ],
-        additionalSections: [
-          ManualDocs.reviewAndSafety(
-            'Refuses to delete in unattended mode without `--yes`. Use '
-            '`--dry-run` to preview without modifying stored templates.',
-          ),
-          ManualDocs.interaction(
-            'Prompts to select a template when omitted and to confirm '
-            'deletion in interactive sessions. Declining or cancelling exits '
-            'with status 7. Pass `--unattended` to disable prompts.',
-          ),
-        ],
-        conflicts: {
+             'Delete one stored user-scope context template after confirmation '
+             'or explicit `--yes` approval.',
+         examples: const [
+           DocumentationExample(
+             literal: 'agent_resource context delete default --dry-run',
+             description: 'Preview deleting a stored context template.',
+           ),
+         ],
+         exitStatuses: [
+           ManualDocs.status1Usage(),
+           ManualDocs.status4Refused(),
+           ManualDocs.status5Restored(),
+           ManualDocs.status6Recovery(),
+           ManualDocs.status7Cancelled(),
+         ],
+         environmentVariables: ManualDocs.stateDiscoveryEnvs,
+         seeAlso: [
+           ManualDocs.commandRef(['context']),
+           ManualDocs.commandRef(['context', 'list']),
+           ManualDocs.lifecycleRef,
+           ManualDocs.exitStatusesRef,
+         ],
+         additionalSections: [
+           ManualDocs.reviewAndSafety(
+             'Refuses to delete in unattended mode without `--yes`. Use '
+             '`--dry-run` to preview without modifying stored templates.',
+           ),
+           ManualDocs.interaction(
+             'Prompts to select a template when omitted and to confirm '
+             'deletion in interactive sessions. Declining or cancelling exits '
+             'with status 7. Pass `--unattended` to disable prompts.',
+           ),
+         ],
+         conflicts: {
            'interactive': ['unattended'],
          },
        );

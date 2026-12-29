@@ -51,17 +51,14 @@ Unattended invocations must supply explicit approvals and choices.''',
       ManualDocs.stateRef,
     ],
     additionalSections: [
-      DocumentationSection(
-        'TOML SCHEMA',
-        '''
+      DocumentationSection('TOML SCHEMA', '''
 Supported durable keys are strictly validated against the application schema;
 unknown keys and invalid values fail validation with exit status 2. Durable
 preferences cover non-sensitive defaults such as output format, default
 target/method selections, and snapshot retention policy within bounded ranges.
 
 Use `agent_resource config validate --resolve` to check syntax, key validity,
-and effective path resolution without modifying configuration files.''',
-      ),
+and effective path resolution without modifying configuration files.'''),
       DocumentationSection(
         'NON-DURABLE BOUNDARY',
         '''
@@ -97,9 +94,7 @@ commands rather than editing state files directly.''',
       ManualDocs.exitStatusesRef,
     ],
     additionalSections: [
-      DocumentationSection(
-        'LAYOUT AND PERMISSIONS',
-        '''
+      DocumentationSection('LAYOUT AND PERMISSIONS', '''
 User-scoped state lives below `XDG_STATE_HOME` (or `\$HOME/.local/state`) on
 Linux and other non-macOS Unix systems, below
 `~/Library/Application Support/AgentResource` on macOS, and below
@@ -108,16 +103,12 @@ so older project evidence cannot be confused with another project.
 
 On POSIX systems, private state directories and files restrict access to the
 owning user. On Windows, ACL ownership checks use the current account name
-from `USERNAME`.''',
-      ),
-      DocumentationSection(
-        'INSPECTION BOUNDARY',
-        '''
+from `USERNAME`.'''),
+      DocumentationSection('INSPECTION BOUNDARY', '''
 Evidence documents are sanitized before persistence and exclude raw native
 instruction bodies, credential values, and unchecked command streams. Invalid,
 interrupted, or unreadable persisted evidence fails with exit status 6 and
-requires explicit recovery.''',
-      ),
+requires explicit recovery.'''),
     ],
   ),
   AuthoredManualPage(
@@ -141,28 +132,22 @@ placeholders, or from structured JSON schemas using
       ManualDocs.exitStatusesRef,
     ],
     additionalSections: [
-      DocumentationSection(
-        'MANIFEST AND ENVELOPES',
-        '''
+      DocumentationSection('MANIFEST AND ENVELOPES', '''
 Package names must match the selected target grammar. Duplicate or
 case-colliding resource names are rejected. Generic targets refuse Agent
 commitments because generic packages do not define native Agent semantics.
 
 MCP envelopes enforce transport-specific fields: stdio registrations cannot
 mix HTTP fields and vice versa. Credential-like keys and values are rejected
-without echoing their contents.''',
-      ),
-      DocumentationSection(
-        'SCAFFOLDING AND IMPORT',
-        '''
+without echoing their contents.'''),
+      DocumentationSection('SCAFFOLDING AND IMPORT', '''
 By default `plugin scaffold` writes to `<parent>/<name>/`. Passing `--cwd`
 merges into the current working directory and cannot be combined with
 `--parent`. Unattended `--schema` mode requires `--no-interactive`, an
 explicit `--target`, and at least one resource flag.
 
 Imported resources preserve path-safety checks, reject duplicate supporting
-file basenames, and enforce package budgets before writing any output.''',
-      ),
+file basenames, and enforce package budgets before writing any output.'''),
     ],
   ),
   AuthoredManualPage(
@@ -194,15 +179,12 @@ applying mutations.''',
       ManualDocs.transferRef,
     ],
     additionalSections: [
-      DocumentationSection(
-        'RECOVERY STATES',
-        '''
+      DocumentationSection('RECOVERY STATES', '''
 Exit status 5 means a failed mutation was rolled back cleanly to the reviewed
 prior state. Exit status 6 means persisted evidence or filesystem state is
 invalid, interrupted, or recovery-requiring — do not retry blindly. Inspect
 the recorded transaction with the family's `inspect` or `recover` command and
-drive it to a terminal state with explicit approval.''',
-      ),
+drive it to a terminal state with explicit approval.'''),
     ],
   ),
   AuthoredManualPage(
@@ -227,17 +209,14 @@ Local scope applies only to MCP registrations.''',
       ManualDocs.exitStatusesRef,
     ],
     additionalSections: [
-      DocumentationSection(
-        'BATCHING AND DECISIONS',
-        '''
+      DocumentationSection('BATCHING AND DECISIONS', '''
 Direct transfers validate all requested `--name` entries, source/target
 harnesses, scopes, and conversion rules before reading or writing. A missing
 or ambiguous name blocks the entire batch before mutation.
 
 Interactive board mode collects missing Agent conversion decisions and MCP
 omission decisions before execution. Unattended mode requires all decisions
-and approvals to be supplied explicitly.''',
-      ),
+and approvals to be supplied explicitly.'''),
       DocumentationSection(
         'RECOVERY',
         '''
@@ -256,15 +235,9 @@ transactions, then drive them to completion or rollback with
 Agent Resource uses one canonical process exit-status taxonomy across all
 commands (ADR 0005). Automation should branch on these numeric statuses rather
 than parsing prose diagnostics.''',
-    seeAlso: [
-      ManualDocs.rootRef,
-      ManualDocs.lifecycleRef,
-      ManualDocs.stateRef,
-    ],
+    seeAlso: [ManualDocs.rootRef, ManualDocs.lifecycleRef, ManualDocs.stateRef],
     additionalSections: [
-      DocumentationSection(
-        'STATUS CODES',
-        '''
+      DocumentationSection('STATUS CODES', '''
 - **0**: Successful completion.
 - **1**: Invocation or usage failure, including malformed operation requests,
   missing required inputs, conflicting options, and parser validation errors.
@@ -279,16 +252,12 @@ than parsing prose diagnostics.''',
 - **5**: Mutation failed and the reviewed prior state was restored.
 - **6**: Mutation or persisted evidence is invalid, interrupted, or requires
   recovery.
-- **7**: The user cancelled or declined the operation.''',
-      ),
-      DocumentationSection(
-        'INTERPRETATION',
-        '''
+- **7**: The user cancelled or declined the operation.'''),
+      DocumentationSection('INTERPRETATION', '''
 Statuses 1 through 4 indicate no mutation was committed. Status 5 indicates a
 mutation failed and rollback succeeded. Status 6 requires inspection and
 explicit recovery rather than blind retry. Status 7 reflects deliberate user
-cancellation or decline in an interactive session.''',
-      ),
+cancellation or decline in an interactive session.'''),
     ],
   ),
 ];

@@ -187,49 +187,49 @@ final class ContextInspectCommand extends Command {
          options: <Option<Object?>>[_nameOption, ...contextCommonOptions],
          flags: [_interactive, _unattended],
          longDescription:
-            'Read metadata and the complete Markdown body of one stored context '
-            'template. Pass the template name as a positional or `--name`, or '
-            'omit it in an interactive text session to pick from stored '
-            'templates.',
-        examples: const [
-          DocumentationExample(
-            literal: 'agent_resource context inspect default',
-            description: 'Inspect the named context template.',
-          ),
-          DocumentationExample(
-            literal: 'agent_resource context inspect default --format json',
-            description: 'Inspect the template and emit JSON.',
-          ),
-        ],
-        exitStatuses: [
-          ManualDocs.status1Usage(),
-          ManualDocs.status2Invalid(),
-          ManualDocs.status4Refused(),
-          ManualDocs.status6Recovery(),
-          ManualDocs.status7Cancelled(),
-        ],
-        environmentVariables: ManualDocs.stateDiscoveryEnvs,
-        seeAlso: [
-          ManualDocs.commandRef(['context']),
-          ManualDocs.commandRef(['context', 'list']),
-          ManualDocs.stateRef,
-          ManualDocs.exitStatusesRef,
-        ],
-        additionalSections: [
-          ManualDocs.outputContract(
-            'Text mode prints template metadata and its Markdown body. JSON '
-            'mode (`--format json`) emits a stable envelope with template '
-            'fields in deterministic order; an empty body is preserved as an '
-            'empty string rather than omitted.',
-          ),
-          ManualDocs.interaction(
-            'When no template name is supplied in an interactive text session, '
-            'prompts to choose from stored templates. Declining or cancelling '
-            'exits with status 7. Pass `--unattended` or `--format json` to '
-            'disable prompts.',
-          ),
-        ],
-        conflicts: {
+             'Read metadata and the complete Markdown body of one stored context '
+             'template. Pass the template name as a positional or `--name`, or '
+             'omit it in an interactive text session to pick from stored '
+             'templates.',
+         examples: const [
+           DocumentationExample(
+             literal: 'agent_resource context inspect default',
+             description: 'Inspect the named context template.',
+           ),
+           DocumentationExample(
+             literal: 'agent_resource context inspect default --format json',
+             description: 'Inspect the template and emit JSON.',
+           ),
+         ],
+         exitStatuses: [
+           ManualDocs.status1Usage(),
+           ManualDocs.status2Invalid(),
+           ManualDocs.status4Refused(),
+           ManualDocs.status6Recovery(),
+           ManualDocs.status7Cancelled(),
+         ],
+         environmentVariables: ManualDocs.stateDiscoveryEnvs,
+         seeAlso: [
+           ManualDocs.commandRef(['context']),
+           ManualDocs.commandRef(['context', 'list']),
+           ManualDocs.stateRef,
+           ManualDocs.exitStatusesRef,
+         ],
+         additionalSections: [
+           ManualDocs.outputContract(
+             'Text mode prints template metadata and its Markdown body. JSON '
+             'mode (`--format json`) emits a stable envelope with template '
+             'fields in deterministic order; an empty body is preserved as an '
+             'empty string rather than omitted.',
+           ),
+           ManualDocs.interaction(
+             'When no template name is supplied in an interactive text session, '
+             'prompts to choose from stored templates. Declining or cancelling '
+             'exits with status 7. Pass `--unattended` or `--format json` to '
+             'disable prompts.',
+           ),
+         ],
+         conflicts: {
            'interactive': ['unattended'],
          },
        );

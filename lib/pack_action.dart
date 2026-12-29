@@ -140,125 +140,125 @@ final class PackActionCommand extends AppCommand {
            if (_operation != PackOperation.validate) _yes,
          ],
          longDescription: switch (_operation) {
-          PackOperation.install =>
-            'Install a pack from a configured source key or local directory '
-                'into the selected scope and target harnesses.',
-          PackOperation.update =>
-            'Check for and apply updates to an installed pack while preserving '
-                'reviewed local-edit policies.',
-          PackOperation.migrate =>
-            'Migrate an installed pack between installation methods using a '
-                'reviewed migration plan.',
-          PackOperation.remove =>
-            'Remove managed resources installed by a pack after review and '
-                'approval.',
-          PackOperation.rollback =>
-            'Restore an installed pack to a recorded snapshot after review.',
-          PackOperation.cleanup =>
-            'Prune obsolete snapshots, backups, and retained copies for an '
-                'installed pack.',
-          PackOperation.validate =>
-            'Validate a pack source or local pack directory without modifying '
-                'managed installations.',
-          PackOperation.sourceAssociate =>
-            'Associate existing resources with a pack source origin.',
-          PackOperation.sourceChange =>
-            'Change the recorded origin source of an installed pack to a new '
-                'source.',
-          PackOperation.configValidate =>
-            'Validate pack configuration files.',
-        },
-        examples: [
-          DocumentationExample(
-            literal: switch (_operation) {
-              PackOperation.install =>
-                'agent_resource pack install ./my-pack --dry-run',
-              PackOperation.update =>
-                'agent_resource pack update my-pack --dry-run',
-              PackOperation.migrate =>
-                'agent_resource pack migrate my-pack --method canonical '
-                    '--dry-run',
-              PackOperation.remove =>
-                'agent_resource pack remove my-pack --dry-run',
-              PackOperation.rollback =>
-                'agent_resource pack rollback my-pack --dry-run',
-              PackOperation.cleanup =>
-                'agent_resource pack cleanup my-pack --dry-run',
-              PackOperation.validate =>
-                'agent_resource pack validate ./my-pack --format json',
-              PackOperation.sourceAssociate =>
-                'agent_resource pack source associate ./my-pack --dry-run',
-              PackOperation.sourceChange =>
-                'agent_resource pack source change my-pack --to ./new-pack '
-                    '--dry-run',
-              PackOperation.configValidate =>
-                'agent_resource config validate',
-            },
-            description: 'Preview or run this pack operation.',
-          ),
-        ],
-        exitStatuses: [
-          ManualDocs.status1Usage(),
-          ManualDocs.status2Invalid(),
-          ManualDocs.status3Incomplete(),
-          ManualDocs.status4Refused(),
-          if (_operation != PackOperation.validate) ManualDocs.status5Restored(),
-          ManualDocs.status6Recovery(),
-          if (_operation != PackOperation.validate) ManualDocs.status7Cancelled(),
-        ],
-        environmentVariables: [
-          ...ManualDocs.stateDiscoveryEnvs,
-          ...ManualDocs.harnessRootEnvs,
-        ],
-        seeAlso: [
-          ManualDocs.commandRef(['pack']),
-          ManualDocs.configurationRef,
-          ManualDocs.lifecycleRef,
-          ManualDocs.stateRef,
-          ManualDocs.exitStatusesRef,
-        ],
-        additionalSections: [
-          if (_operation == PackOperation.validate)
-            ManualDocs.outputContract(
-              'Text mode prints validation status and diagnostics. JSON mode '
-              '(`--format json`) emits a stable envelope with ordered '
-              'diagnostic arrays; an empty diagnostic list indicates a valid '
-              'pack.',
-            )
-          else
-            ManualDocs.reviewAndSafety(
-              'Use `--dry-run` to preview planned changes without writing. '
-              'Destructive or mutating actions require `--yes` or interactive '
-              'approval, and honor local-edit and collision protections.',
-            ),
-          if (_operation == PackOperation.install ||
-              _operation == PackOperation.update ||
-              _operation == PackOperation.sourceAssociate ||
-              _operation == PackOperation.sourceChange) ...[
-            ManualDocs.interaction(
-              'Interactive sessions may prompt for scope selection and plan '
-              'approval. Declining or cancelling exits with status 7 without '
-              'committing changes.',
-            ),
-            ManualDocs.acquisition(
-              'Acquires pack contents from local directories or configured Git '
-              'sources using hardened child-process execution. Acquisition or '
-              'network failures exit with status 3 without mutating managed '
-              'installations.',
-            ),
-          ] else if (_operation == PackOperation.validate)
-            ManualDocs.acquisition(
-              'Acquires pack metadata from local directories or configured '
-              'sources read-only. Unavailable sources exit with status 3.',
-            )
-          else
-            ManualDocs.stateAndRecovery(
-              'Reads and updates pack lifecycle records under the selected '
-              'state root. Interrupted or corrupted evidence exits with '
-              'status 6 and requires explicit recovery.',
-            ),
-        ],
-        conflicts: {
+           PackOperation.install =>
+             'Install a pack from a configured source key or local directory '
+                 'into the selected scope and target harnesses.',
+           PackOperation.update =>
+             'Check for and apply updates to an installed pack while preserving '
+                 'reviewed local-edit policies.',
+           PackOperation.migrate =>
+             'Migrate an installed pack between installation methods using a '
+                 'reviewed migration plan.',
+           PackOperation.remove =>
+             'Remove managed resources installed by a pack after review and '
+                 'approval.',
+           PackOperation.rollback =>
+             'Restore an installed pack to a recorded snapshot after review.',
+           PackOperation.cleanup =>
+             'Prune obsolete snapshots, backups, and retained copies for an '
+                 'installed pack.',
+           PackOperation.validate =>
+             'Validate a pack source or local pack directory without modifying '
+                 'managed installations.',
+           PackOperation.sourceAssociate =>
+             'Associate existing resources with a pack source origin.',
+           PackOperation.sourceChange =>
+             'Change the recorded origin source of an installed pack to a new '
+                 'source.',
+           PackOperation.configValidate => 'Validate pack configuration files.',
+         },
+         examples: [
+           DocumentationExample(
+             literal: switch (_operation) {
+               PackOperation.install =>
+                 'agent_resource pack install ./my-pack --dry-run',
+               PackOperation.update =>
+                 'agent_resource pack update my-pack --dry-run',
+               PackOperation.migrate =>
+                 'agent_resource pack migrate my-pack --method canonical '
+                     '--dry-run',
+               PackOperation.remove =>
+                 'agent_resource pack remove my-pack --dry-run',
+               PackOperation.rollback =>
+                 'agent_resource pack rollback my-pack --dry-run',
+               PackOperation.cleanup =>
+                 'agent_resource pack cleanup my-pack --dry-run',
+               PackOperation.validate =>
+                 'agent_resource pack validate ./my-pack --format json',
+               PackOperation.sourceAssociate =>
+                 'agent_resource pack source associate ./my-pack --dry-run',
+               PackOperation.sourceChange =>
+                 'agent_resource pack source change my-pack --to ./new-pack '
+                     '--dry-run',
+               PackOperation.configValidate => 'agent_resource config validate',
+             },
+             description: 'Preview or run this pack operation.',
+           ),
+         ],
+         exitStatuses: [
+           ManualDocs.status1Usage(),
+           ManualDocs.status2Invalid(),
+           ManualDocs.status3Incomplete(),
+           ManualDocs.status4Refused(),
+           if (_operation != PackOperation.validate)
+             ManualDocs.status5Restored(),
+           ManualDocs.status6Recovery(),
+           if (_operation != PackOperation.validate)
+             ManualDocs.status7Cancelled(),
+         ],
+         environmentVariables: [
+           ...ManualDocs.stateDiscoveryEnvs,
+           ...ManualDocs.harnessRootEnvs,
+         ],
+         seeAlso: [
+           ManualDocs.commandRef(['pack']),
+           ManualDocs.configurationRef,
+           ManualDocs.lifecycleRef,
+           ManualDocs.stateRef,
+           ManualDocs.exitStatusesRef,
+         ],
+         additionalSections: [
+           if (_operation == PackOperation.validate)
+             ManualDocs.outputContract(
+               'Text mode prints validation status and diagnostics. JSON mode '
+               '(`--format json`) emits a stable envelope with ordered '
+               'diagnostic arrays; an empty diagnostic list indicates a valid '
+               'pack.',
+             )
+           else
+             ManualDocs.reviewAndSafety(
+               'Use `--dry-run` to preview planned changes without writing. '
+               'Destructive or mutating actions require `--yes` or interactive '
+               'approval, and honor local-edit and collision protections.',
+             ),
+           if (_operation == PackOperation.install ||
+               _operation == PackOperation.update ||
+               _operation == PackOperation.sourceAssociate ||
+               _operation == PackOperation.sourceChange) ...[
+             ManualDocs.interaction(
+               'Interactive sessions may prompt for scope selection and plan '
+               'approval. Declining or cancelling exits with status 7 without '
+               'committing changes.',
+             ),
+             ManualDocs.acquisition(
+               'Acquires pack contents from local directories or configured Git '
+               'sources using hardened child-process execution. Acquisition or '
+               'network failures exit with status 3 without mutating managed '
+               'installations.',
+             ),
+           ] else if (_operation == PackOperation.validate)
+             ManualDocs.acquisition(
+               'Acquires pack metadata from local directories or configured '
+               'sources read-only. Unavailable sources exit with status 3.',
+             )
+           else
+             ManualDocs.stateAndRecovery(
+               'Reads and updates pack lifecycle records under the selected '
+               'state root. Interrupted or corrupted evidence exits with '
+               'status 6 and requires explicit recovery.',
+             ),
+         ],
+         conflicts: {
            if (_operation != PackOperation.validate)
              'include-new': const ['skip-new'],
            if (_operation == PackOperation.install ||

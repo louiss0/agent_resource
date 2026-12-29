@@ -660,22 +660,23 @@ final class SkillBackupCommand extends GroupCommand {
   SkillBackupCommand(
     SkillLifecycleService service, {
     LifecycleConfirmation? confirmation,
-  }) : super([
-         SkillBackupListCommand(service),
-         SkillBackupRestoreCommand(
-           service,
-           confirmation: confirmation ?? _defaultConfirmation,
-         ),
-         SkillBackupCleanupCommand(
-           service,
-           confirmation: confirmation ?? _defaultConfirmation,
-         ),
-       ],
-       longDescription:
-           'Manage retained backup evidence for managed Skill installations. '
-           'Use `list` to inspect backups, `restore` to recover a prior '
-           'installation state, and `cleanup` to prune unreferenced backups.',
-      );
+  }) : super(
+         [
+           SkillBackupListCommand(service),
+           SkillBackupRestoreCommand(
+             service,
+             confirmation: confirmation ?? _defaultConfirmation,
+           ),
+           SkillBackupCleanupCommand(
+             service,
+             confirmation: confirmation ?? _defaultConfirmation,
+           ),
+         ],
+         longDescription:
+             'Manage retained backup evidence for managed Skill installations. '
+             'Use `list` to inspect backups, `restore` to recover a prior '
+             'installation state, and `cleanup` to prune unreferenced backups.',
+       );
 
   @override
   String get name => 'backup';
@@ -729,10 +730,7 @@ final class SkillBackupListCommand extends Command {
             description: 'Emit retained skill backups as JSON.',
           ),
         ],
-        exitStatuses: [
-          ManualDocs.status1Usage(),
-          ManualDocs.status6Recovery(),
-        ],
+        exitStatuses: [ManualDocs.status1Usage(), ManualDocs.status6Recovery()],
         environmentVariables: [
           ...ManualDocs.stateDiscoveryEnvs,
           ManualDocs.envClaudeConfigDir,

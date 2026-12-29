@@ -433,19 +433,20 @@ final class AgentConfigApplyCommand extends Command {
 
 final class AgentConfigCommand extends GroupCommand {
   AgentConfigCommand(ParentConfigService service)
-    : super([
-        AgentConfigInspectCommand(service),
-        AgentConfigPlanCommand(service),
-        AgentConfigApplyCommand(service),
-        AgentConfigDrainMcpCommand(
-          McpParentRetirementService(fileSystem: service.fs),
-        ),
-      ],
-      longDescription:
-          'Inspect, plan, and apply Codex parent-configuration changes for '
-          'managed Agent roles, and retire legacy MCP parent-configuration '
-          'evidence.',
-    );
+    : super(
+        [
+          AgentConfigInspectCommand(service),
+          AgentConfigPlanCommand(service),
+          AgentConfigApplyCommand(service),
+          AgentConfigDrainMcpCommand(
+            McpParentRetirementService(fileSystem: service.fs),
+          ),
+        ],
+        longDescription:
+            'Inspect, plan, and apply Codex parent-configuration changes for '
+            'managed Agent roles, and retire legacy MCP parent-configuration '
+            'evidence.',
+      );
 
   @override
   String get name => 'config';

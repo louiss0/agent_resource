@@ -36,41 +36,42 @@ final class AgentEditCommand extends Command {
          ],
          flags: const [_apply, _dryRun, _yes, _interactive, _showInstructions],
          examples: const [
-          DocumentationExample(
-            literal:
-                'agent_resource agent edit --request ./request.json --dry-run',
-            description: 'Preview editing a managed agent from a request file.',
-          ),
-        ],
-        exitStatuses: [
-          ManualDocs.status1Usage(),
-          ManualDocs.status2Invalid(),
-          ManualDocs.status4Refused(),
-          ManualDocs.status5Restored(),
-          ManualDocs.status6Recovery(),
-          ManualDocs.status7Cancelled(),
-        ],
-        environmentVariables: [
-          ...ManualDocs.stateDiscoveryEnvs,
-          ...ManualDocs.harnessRootEnvs,
-        ],
-        seeAlso: [
-          ManualDocs.commandRef(['agent']),
-          ManualDocs.lifecycleRef,
-          ManualDocs.exitStatusesRef,
-        ],
-        additionalSections: [
-          ManualDocs.reviewAndSafety(
-            'Defaults to planning/preview unless `--apply`, `--yes` (or '
-            'interactive confirmation), and a matching `--plan-id` are '
-            'supplied.',
-          ),
-          ManualDocs.interaction(
-            'Interactive sessions confirm the reviewed plan before writing. '
-            'Declining or cancelling exits with status 7.',
-          ),
-        ],
-        conflicts: const {
+           DocumentationExample(
+             literal:
+                 'agent_resource agent edit --request ./request.json --dry-run',
+             description:
+                 'Preview editing a managed agent from a request file.',
+           ),
+         ],
+         exitStatuses: [
+           ManualDocs.status1Usage(),
+           ManualDocs.status2Invalid(),
+           ManualDocs.status4Refused(),
+           ManualDocs.status5Restored(),
+           ManualDocs.status6Recovery(),
+           ManualDocs.status7Cancelled(),
+         ],
+         environmentVariables: [
+           ...ManualDocs.stateDiscoveryEnvs,
+           ...ManualDocs.harnessRootEnvs,
+         ],
+         seeAlso: [
+           ManualDocs.commandRef(['agent']),
+           ManualDocs.lifecycleRef,
+           ManualDocs.exitStatusesRef,
+         ],
+         additionalSections: [
+           ManualDocs.reviewAndSafety(
+             'Defaults to planning/preview unless `--apply`, `--yes` (or '
+             'interactive confirmation), and a matching `--plan-id` are '
+             'supplied.',
+           ),
+           ManualDocs.interaction(
+             'Interactive sessions confirm the reviewed plan before writing. '
+             'Declining or cancelling exits with status 7.',
+           ),
+         ],
+         conflicts: const {
            'apply': ['dry-run'],
          },
          longDescription:

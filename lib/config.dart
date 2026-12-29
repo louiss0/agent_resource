@@ -95,7 +95,8 @@ final class ConfigValidateCommand extends Command {
              description: 'Validate project configuration offline.',
            ),
            DocumentationExample(
-             literal: 'agent_resource config validate --scope user --format json',
+             literal:
+                 'agent_resource config validate --scope user --format json',
              description: 'Validate user configuration and emit JSON.',
            ),
          ],
@@ -273,14 +274,12 @@ final class ConfigEffectiveCommand extends Command {
             description: 'Show effective preferences for the active scope.',
           ),
           DocumentationExample(
-            literal: 'agent_resource config effective --scope user --format json',
+            literal:
+                'agent_resource config effective --scope user --format json',
             description: 'Emit effective user configuration as JSON.',
           ),
         ],
-        exitStatuses: [
-          ManualDocs.status1Usage(),
-          ManualDocs.status2Invalid(),
-        ],
+        exitStatuses: [ManualDocs.status1Usage(), ManualDocs.status2Invalid()],
         environmentVariables: ManualDocs.configDiscoveryEnvs,
         seeAlso: [
           ManualDocs.configurationRef,

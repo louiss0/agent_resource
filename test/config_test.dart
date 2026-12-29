@@ -1843,185 +1843,197 @@ void main() {
           },
         );
 
-        test('serializes shared target publications from separate processes', () async {
-          final root = io.Directory(
-            createTrustedTempPathSync('config-coordination-'),
-          );
-          io.Process? first;
-          io.Process? second;
-          try {
-            final projectA = io.Directory(
-              '${root.path}${io.Platform.pathSeparator}a',
-            )..createSync();
-            final projectB = io.Directory(
-              '${root.path}${io.Platform.pathSeparator}b',
-            )..createSync();
-            final target = io.File(
-              '${root.path}${io.Platform.pathSeparator}config.toml',
-            )..writeAsStringSync('schema_version = 1\n');
-            final marker = io.File(
-              '${root.path}${io.Platform.pathSeparator}held',
+        test(
+          'serializes shared target publications from separate processes',
+          () async {
+            final root = io.Directory(
+              createTrustedTempPathSync('config-coordination-'),
             );
-            final release = io.File(
-              '${root.path}${io.Platform.pathSeparator}release',
-            );
-            final script = io.File(
-              '${root.path}${io.Platform.pathSeparator}worker.dart',
-            )..writeAsStringSync(_coordinationWorker);
-            final packages = io.File('.dart_tool/package_config.json')
-                .absolute
-                .path;
-            // The worker source is fixed, so the shared cache compiles it
-            // exactly once across both coordination tests and across runs.
-            final kernel = await compileTestKernel(
-              script: script.path,
-              packageConfig: packages,
-            );
-            Future<io.Process> start(io.Directory project, bool hold) =>
-                io.Process.start(io.Platform.resolvedExecutable, [
-                  '--packages=$packages',
-                  kernel,
-                  project.path,
-                  target.path,
-                  marker.path,
-                  hold.toString(),
-                  release.path,
-                ]);
-            first = await start(projectA, true);
-            final firstOut = first.stdout.transform(utf8.decoder).join();
-            final firstErr = first.stderr.transform(utf8.decoder).join();
-            for (var i = 0; i < 150 && !marker.existsSync(); i++) {
-              await Future<void>.delayed(const Duration(milliseconds: 100));
-            }
-            if (!marker.existsSync()) {
-              final code = await first.exitCode;
-              fail(
-                'First worker exited $code: ${await firstOut} ${await firstErr}',
+            io.Process? first;
+            io.Process? second;
+            try {
+              final projectA = io.Directory(
+                '${root.path}${io.Platform.pathSeparator}a',
+              )..createSync();
+              final projectB = io.Directory(
+                '${root.path}${io.Platform.pathSeparator}b',
+              )..createSync();
+              final target = io.File(
+                '${root.path}${io.Platform.pathSeparator}config.toml',
+              )..writeAsStringSync('schema_version = 1\n');
+              final marker = io.File(
+                '${root.path}${io.Platform.pathSeparator}held',
               );
+              final release = io.File(
+                '${root.path}${io.Platform.pathSeparator}release',
+              );
+              final script = io.File(
+                '${root.path}${io.Platform.pathSeparator}worker.dart',
+              )..writeAsStringSync(_coordinationWorker);
+              final packages = io.File('.dart_tool/package_config.json')
+                  .absolute
+                  .path;
+              // The worker source is fixed, so the shared cache compiles it
+              // exactly once across both coordination tests and across runs.
+              final kernel = await compileTestKernel(
+                script: script.path,
+                packageConfig: packages,
+              );
+              Future<io.Process> start(io.Directory project, bool hold) =>
+                  io.Process.start(io.Platform.resolvedExecutable, [
+                    '--packages=$packages',
+                    kernel,
+                    project.path,
+                    target.path,
+                    marker.path,
+                    hold.toString(),
+                    release.path,
+                  ]);
+              first = await start(projectA, true);
+              final firstOut = first.stdout.transform(utf8.decoder).join();
+              final firstErr = first.stderr.transform(utf8.decoder).join();
+              for (var i = 0; i < 150 && !marker.existsSync(); i++) {
+                await Future<void>.delayed(const Duration(milliseconds: 100));
+              }
+              if (!marker.existsSync()) {
+                final code = await first.exitCode;
+                fail(
+                  'First worker exited $code: ${await firstOut} ${await firstErr}',
+                );
+              }
+              second = await start(projectB, false);
+              final secondOut = second.stdout.transform(utf8.decoder).join();
+              final secondErr = second.stderr.transform(utf8.decoder).join();
+              // B's exit is the causal confirmation of overlap: it can only
+              // finish while A still holds the target lock.
+              final secondCode = await second.exitCode;
+              release.writeAsStringSync('released');
+              final firstCode = await first.exitCode;
+              expect(
+                firstCode,
+                0,
+                reason: '${await firstOut} ${await firstErr}',
+              );
+              expect(
+                secondCode,
+                isNot(0),
+                reason: '${await secondOut} ${await secondErr}',
+              );
+              expect(target.readAsStringSync(), contains('snapshot_days = 14'));
+            } finally {
+              first?.kill();
+              second?.kill();
+              if (first != null) await first.exitCode;
+              if (second != null) await second.exitCode;
+              root.deleteSync(recursive: true);
             }
-            second = await start(projectB, false);
-            final secondOut = second.stdout.transform(utf8.decoder).join();
-            final secondErr = second.stderr.transform(utf8.decoder).join();
-            // B's exit is the causal confirmation of overlap: it can only
-            // finish while A still holds the target lock.
-            final secondCode = await second.exitCode;
-            release.writeAsStringSync('released');
-            final firstCode = await first.exitCode;
-            expect(firstCode, 0, reason: '${await firstOut} ${await firstErr}');
-            expect(
-              secondCode,
-              isNot(0),
-              reason: '${await secondOut} ${await secondErr}',
-            );
-            expect(target.readAsStringSync(), contains('snapshot_days = 14'));
-          } finally {
-            first?.kill();
-            second?.kill();
-            if (first != null) await first.exitCode;
-            if (second != null) await second.exitCode;
-            root.deleteSync(recursive: true);
-          }
-        },
-        tags: ['production-process'],
-        timeout: const Timeout(Duration(seconds: 90)),
+          },
+          tags: ['production-process'],
+          timeout: const Timeout(Duration(seconds: 90)),
         );
 
-        test('does not serialize unrelated publications from separate processes', () async {
-          final root = io.Directory(
-            createTrustedTempPathSync('config-coordination-'),
-          );
-          io.Process? first;
-          io.Process? second;
-          try {
-            final projectA = io.Directory(
-              '${root.path}${io.Platform.pathSeparator}a',
-            )..createSync();
-            final projectB = io.Directory(
-              '${root.path}${io.Platform.pathSeparator}b',
-            )..createSync();
-            final target = io.File(
-              '${root.path}${io.Platform.pathSeparator}config.toml',
-            )..writeAsStringSync('schema_version = 1\n');
-            final otherTarget = io.File(
-              '${root.path}${io.Platform.pathSeparator}other.toml',
-            )..writeAsStringSync('schema_version = 1\n');
-            final marker = io.File(
-              '${root.path}${io.Platform.pathSeparator}held',
+        test(
+          'does not serialize unrelated publications from separate processes',
+          () async {
+            final root = io.Directory(
+              createTrustedTempPathSync('config-coordination-'),
             );
-            final release = io.File(
-              '${root.path}${io.Platform.pathSeparator}release',
-            );
-            final script = io.File(
-              '${root.path}${io.Platform.pathSeparator}worker.dart',
-            )..writeAsStringSync(_coordinationWorker);
-            final packages = io.File('.dart_tool/package_config.json')
-                .absolute
-                .path;
-            // The worker source is fixed, so the shared cache compiles it
-            // exactly once across both coordination tests and across runs.
-            final kernel = await compileTestKernel(
-              script: script.path,
-              packageConfig: packages,
-            );
-            Future<io.Process> start(
-              io.Directory project,
-              io.File file,
-              bool hold,
-            ) => io.Process.start(io.Platform.resolvedExecutable, [
-              '--packages=$packages',
-              kernel,
-              project.path,
-              file.path,
-              marker.path,
-              hold.toString(),
-              release.path,
-            ]);
-            first = await start(projectA, target, true);
-            final firstOut = first.stdout.transform(utf8.decoder).join();
-            final firstErr = first.stderr.transform(utf8.decoder).join();
-            for (var i = 0; i < 150 && !marker.existsSync(); i++) {
-              await Future<void>.delayed(const Duration(milliseconds: 100));
-            }
-            if (!marker.existsSync()) {
-              final code = await first.exitCode;
-              fail(
-                'First worker exited $code: ${await firstOut} ${await firstErr}',
+            io.Process? first;
+            io.Process? second;
+            try {
+              final projectA = io.Directory(
+                '${root.path}${io.Platform.pathSeparator}a',
+              )..createSync();
+              final projectB = io.Directory(
+                '${root.path}${io.Platform.pathSeparator}b',
+              )..createSync();
+              final target = io.File(
+                '${root.path}${io.Platform.pathSeparator}config.toml',
+              )..writeAsStringSync('schema_version = 1\n');
+              final otherTarget = io.File(
+                '${root.path}${io.Platform.pathSeparator}other.toml',
+              )..writeAsStringSync('schema_version = 1\n');
+              final marker = io.File(
+                '${root.path}${io.Platform.pathSeparator}held',
               );
+              final release = io.File(
+                '${root.path}${io.Platform.pathSeparator}release',
+              );
+              final script = io.File(
+                '${root.path}${io.Platform.pathSeparator}worker.dart',
+              )..writeAsStringSync(_coordinationWorker);
+              final packages = io.File('.dart_tool/package_config.json')
+                  .absolute
+                  .path;
+              // The worker source is fixed, so the shared cache compiles it
+              // exactly once across both coordination tests and across runs.
+              final kernel = await compileTestKernel(
+                script: script.path,
+                packageConfig: packages,
+              );
+              Future<io.Process> start(
+                io.Directory project,
+                io.File file,
+                bool hold,
+              ) => io.Process.start(io.Platform.resolvedExecutable, [
+                '--packages=$packages',
+                kernel,
+                project.path,
+                file.path,
+                marker.path,
+                hold.toString(),
+                release.path,
+              ]);
+              first = await start(projectA, target, true);
+              final firstOut = first.stdout.transform(utf8.decoder).join();
+              final firstErr = first.stderr.transform(utf8.decoder).join();
+              for (var i = 0; i < 150 && !marker.existsSync(); i++) {
+                await Future<void>.delayed(const Duration(milliseconds: 100));
+              }
+              if (!marker.existsSync()) {
+                final code = await first.exitCode;
+                fail(
+                  'First worker exited $code: ${await firstOut} ${await firstErr}',
+                );
+              }
+              second = await start(projectB, otherTarget, false);
+              final secondOut = second.stdout.transform(utf8.decoder).join();
+              final secondErr = second.stderr.transform(utf8.decoder).join();
+              // B's exit is the causal confirmation of overlap: it can only
+              // finish while A still holds the target lock.
+              final secondCode = await second.exitCode.timeout(
+                const Duration(seconds: 6),
+                onTimeout: () {
+                  throw StateError('Unrelated publication was blocked');
+                },
+              );
+              release.writeAsStringSync('released');
+              final firstCode = await first.exitCode;
+              expect(
+                firstCode,
+                0,
+                reason: '${await firstOut} ${await firstErr}',
+              );
+              expect(
+                secondCode,
+                0,
+                reason: '${await secondOut} ${await secondErr}',
+              );
+              expect(target.readAsStringSync(), contains('snapshot_days = 14'));
+              expect(
+                otherTarget.readAsStringSync(),
+                contains('snapshot_days = 14'),
+              );
+            } finally {
+              first?.kill();
+              second?.kill();
+              if (first != null) await first.exitCode;
+              if (second != null) await second.exitCode;
+              root.deleteSync(recursive: true);
             }
-            second = await start(projectB, otherTarget, false);
-            final secondOut = second.stdout.transform(utf8.decoder).join();
-            final secondErr = second.stderr.transform(utf8.decoder).join();
-            // B's exit is the causal confirmation of overlap: it can only
-            // finish while A still holds the target lock.
-            final secondCode = await second.exitCode.timeout(
-              const Duration(seconds: 6),
-              onTimeout: () {
-                throw StateError('Unrelated publication was blocked');
-              },
-            );
-            release.writeAsStringSync('released');
-            final firstCode = await first.exitCode;
-            expect(firstCode, 0, reason: '${await firstOut} ${await firstErr}');
-            expect(
-              secondCode,
-              0,
-              reason: '${await secondOut} ${await secondErr}',
-            );
-            expect(target.readAsStringSync(), contains('snapshot_days = 14'));
-            expect(
-              otherTarget.readAsStringSync(),
-              contains('snapshot_days = 14'),
-            );
-          } finally {
-            first?.kill();
-            second?.kill();
-            if (first != null) await first.exitCode;
-            if (second != null) await second.exitCode;
-            root.deleteSync(recursive: true);
-          }
-        },
-        tags: ['production-process'],
-        timeout: const Timeout(Duration(seconds: 90)),
+          },
+          tags: ['production-process'],
+          timeout: const Timeout(Duration(seconds: 90)),
         );
 
         test('can retry after a pre-publication rename failure', () async {

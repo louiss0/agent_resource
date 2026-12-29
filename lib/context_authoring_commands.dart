@@ -245,8 +245,7 @@ final class ContextCreateCommand extends ContextAuthoringCommand {
             'text, standard input, empty scaffold, or interactive editor.',
         examples: const [
           DocumentationExample(
-            literal:
-                'agent_resource context create default --empty --dry-run',
+            literal: 'agent_resource context create default --empty --dry-run',
             description: 'Preview creating an empty context template.',
           ),
         ],

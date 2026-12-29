@@ -80,8 +80,8 @@ abstract final class ManualDocs {
         1,
         detail ??
             'Invocation or usage failure, including malformed operation '
-            'requests, missing required inputs, conflicting options, or '
-            'parser validation errors.',
+                'requests, missing required inputs, conflicting options, or '
+                'parser validation errors.',
       );
 
   static DocumentationExitStatus status2Invalid([String? detail]) =>
@@ -89,32 +89,32 @@ abstract final class ManualDocs {
         2,
         detail ??
             'The selected resource, configuration, package, or native '
-            'document is invalid.',
+                'document is invalid.',
       );
 
-  static DocumentationExitStatus status3Incomplete([String? detail]) =>
-      DocumentationExitStatus(
-        3,
-        detail ??
-            'Processing is incomplete because a documented bound, budget, '
+  static DocumentationExitStatus status3Incomplete([
+    String? detail,
+  ]) => DocumentationExitStatus(
+    3,
+    detail ??
+        'Processing is incomplete because a documented bound, budget, '
             'inventory, acquisition, or readability requirement was exhausted '
             'or unavailable.',
-      );
+  );
 
   static DocumentationExitStatus status4Refused([String? detail]) =>
       DocumentationExitStatus(
         4,
         detail ??
             'The operation was refused or blocked before mutation, including '
-            'safety refusal, stale review or plan identity, collision, '
-            'unsupported transition, or failed domain preflight.',
+                'safety refusal, stale review or plan identity, collision, '
+                'unsupported transition, or failed domain preflight.',
       );
 
   static DocumentationExitStatus status5Restored([String? detail]) =>
       DocumentationExitStatus(
         5,
-        detail ??
-            'Mutation failed and the reviewed prior state was restored.',
+        detail ?? 'Mutation failed and the reviewed prior state was restored.',
       );
 
   static DocumentationExitStatus status6Recovery([String? detail]) =>
@@ -122,7 +122,7 @@ abstract final class ManualDocs {
         6,
         detail ??
             'Mutation or persisted evidence is invalid, interrupted, or '
-            'requires recovery.',
+                'requires recovery.',
       );
 
   static DocumentationExitStatus status7Cancelled([String? detail]) =>
@@ -135,12 +135,12 @@ abstract final class ManualDocs {
   static const envHome = DocumentationEnvironmentVariable(
     'HOME',
     'Overrides the POSIX user home directory used for root discovery when '
-    '`--home` is not supplied.',
+        '`--home` is not supplied.',
   );
   static const envUserProfile = DocumentationEnvironmentVariable(
     'USERPROFILE',
     'Overrides the Windows user profile directory used for root discovery '
-    'when `--home` is not supplied.',
+        'when `--home` is not supplied.',
   );
   static const envClaudeConfigDir = DocumentationEnvironmentVariable(
     'CLAUDE_CONFIG_DIR',
@@ -165,17 +165,17 @@ abstract final class ManualDocs {
   static const envXdgStateHome = DocumentationEnvironmentVariable(
     'XDG_STATE_HOME',
     'Base directory for user-scoped state on Linux and other non-macOS Unix '
-    'platforms when `--state-dir` is not supplied.',
+        'platforms when `--state-dir` is not supplied.',
   );
   static const envLocalAppData = DocumentationEnvironmentVariable(
     'LOCALAPPDATA',
     'Base directory for user-scoped state on Windows when `--state-dir` is '
-    'not supplied.',
+        'not supplied.',
   );
   static const envXdgConfigHome = DocumentationEnvironmentVariable(
     'XDG_CONFIG_HOME',
     'Base directory for user configuration on Linux and other non-macOS Unix '
-    'platforms.',
+        'platforms.',
   );
   static const envAppData = DocumentationEnvironmentVariable(
     'APPDATA',
@@ -188,7 +188,7 @@ abstract final class ManualDocs {
   static const envEditor = DocumentationEnvironmentVariable(
     'EDITOR',
     'Fallback interactive editor command when `--editor` and `VISUAL` are '
-    'not set.',
+        'not set.',
   );
   static const envNoColor = DocumentationEnvironmentVariable(
     'NO_COLOR',

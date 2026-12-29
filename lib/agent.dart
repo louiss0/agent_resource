@@ -175,8 +175,7 @@ final class AgentInspectCommand(
             description: 'Inspect a native agent definition file.',
           ),
           DocumentationExample(
-            literal:
-                'agent_resource agent inspect ./my-agent.md --format json',
+            literal: 'agent_resource agent inspect ./my-agent.md --format json',
             description: 'Emit agent inspection details as JSON.',
           ),
         ],

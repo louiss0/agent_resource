@@ -53,8 +53,7 @@ final class ConversionActionCommand extends Command {
         examples: [
           DocumentationExample(
             literal: switch (_action) {
-              ConversionAction.list =>
-                'agent_resource prompt conversion list',
+              ConversionAction.list => 'agent_resource prompt conversion list',
               ConversionAction.inspect =>
                 'agent_resource prompt conversion inspect <transaction-id>',
               ConversionAction.recover =>

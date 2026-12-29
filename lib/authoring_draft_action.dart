@@ -41,61 +41,62 @@ final class AuthoringDraftActionCommand extends Command {
              'rather than reusing old decisions. Drafts are protected editing '
              'copies, not published resources, and discarding one never '
              'touches your original files.',
-        examples: [
-          DocumentationExample(
-            literal: switch (_action) {
-              AuthoringDraftAction.list => 'agent_resource authoring draft list',
-              AuthoringDraftAction.inspect =>
-                'agent_resource authoring draft inspect <draft-id>',
-              AuthoringDraftAction.resume =>
-                'agent_resource authoring draft resume <draft-id>',
-              AuthoringDraftAction.discard =>
-                'agent_resource authoring draft discard <draft-id> --dry-run',
-            },
-            description: 'Run or preview this retained-draft action.',
-          ),
-        ],
-        exitStatuses: [
-          ManualDocs.status1Usage(),
-          ManualDocs.status2Invalid(),
-          ManualDocs.status4Refused(),
-          ManualDocs.status6Recovery(),
-          if (_action == AuthoringDraftAction.resume)
-            ManualDocs.status7Cancelled(),
-        ],
-        environmentVariables: ManualDocs.stateDiscoveryEnvs,
-        seeAlso: [
-          ManualDocs.commandRef(['authoring', 'draft']),
-          ManualDocs.commandRef(['authoring']),
-          ManualDocs.stateRef,
-          ManualDocs.exitStatusesRef,
-        ],
-        additionalSections: [
-          if (_action == AuthoringDraftAction.list ||
-              _action == AuthoringDraftAction.inspect)
-            ManualDocs.outputContract(
-              'Text mode prints draft metadata without instruction text. JSON '
-              'mode (`--format json`) emits a stable envelope ordered by '
-              'draft identifier; when no drafts exist, the list is an empty '
-              'array.',
-            )
-          else
-            ManualDocs.reviewAndSafety(
-              'Never publishes or reuses earlier publication approvals. '
-              'Discarding requires `--apply --yes` and verifies draft '
-              'ownership before removal.',
-            ),
-          if (_action == AuthoringDraftAction.resume)
-            ManualDocs.interaction(
-              'Resuming rebuilds a fresh plan against current state and '
-              'prompts for review before any publication. Cancelling exits '
-              'with status 7.',
-            ),
-          ManualDocs.stateAndRecovery(
-            'Reads and updates retained instruction draft records under the '
-            'selected state root. Corrupted drafts fail with status 6.',
-          ),
-        ],
+         examples: [
+           DocumentationExample(
+             literal: switch (_action) {
+               AuthoringDraftAction.list =>
+                 'agent_resource authoring draft list',
+               AuthoringDraftAction.inspect =>
+                 'agent_resource authoring draft inspect <draft-id>',
+               AuthoringDraftAction.resume =>
+                 'agent_resource authoring draft resume <draft-id>',
+               AuthoringDraftAction.discard =>
+                 'agent_resource authoring draft discard <draft-id> --dry-run',
+             },
+             description: 'Run or preview this retained-draft action.',
+           ),
+         ],
+         exitStatuses: [
+           ManualDocs.status1Usage(),
+           ManualDocs.status2Invalid(),
+           ManualDocs.status4Refused(),
+           ManualDocs.status6Recovery(),
+           if (_action == AuthoringDraftAction.resume)
+             ManualDocs.status7Cancelled(),
+         ],
+         environmentVariables: ManualDocs.stateDiscoveryEnvs,
+         seeAlso: [
+           ManualDocs.commandRef(['authoring', 'draft']),
+           ManualDocs.commandRef(['authoring']),
+           ManualDocs.stateRef,
+           ManualDocs.exitStatusesRef,
+         ],
+         additionalSections: [
+           if (_action == AuthoringDraftAction.list ||
+               _action == AuthoringDraftAction.inspect)
+             ManualDocs.outputContract(
+               'Text mode prints draft metadata without instruction text. JSON '
+               'mode (`--format json`) emits a stable envelope ordered by '
+               'draft identifier; when no drafts exist, the list is an empty '
+               'array.',
+             )
+           else
+             ManualDocs.reviewAndSafety(
+               'Never publishes or reuses earlier publication approvals. '
+               'Discarding requires `--apply --yes` and verifies draft '
+               'ownership before removal.',
+             ),
+           if (_action == AuthoringDraftAction.resume)
+             ManualDocs.interaction(
+               'Resuming rebuilds a fresh plan against current state and '
+               'prompts for review before any publication. Cancelling exits '
+               'with status 7.',
+             ),
+           ManualDocs.stateAndRecovery(
+             'Reads and updates retained instruction draft records under the '
+             'selected state root. Corrupted drafts fail with status 6.',
+           ),
+         ],
        );
 
   final InstructionDraftService _drafts;

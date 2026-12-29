@@ -127,10 +127,7 @@ final class McpBackupListCommand extends Command {
             description: 'Emit retained MCP entry backups as JSON.',
           ),
         ],
-        exitStatuses: [
-          ManualDocs.status1Usage(),
-          ManualDocs.status6Recovery(),
-        ],
+        exitStatuses: [ManualDocs.status1Usage(), ManualDocs.status6Recovery()],
         environmentVariables: [
           ...ManualDocs.stateDiscoveryEnvs,
           ...ManualDocs.harnessRootEnvs,
@@ -195,59 +192,59 @@ abstract base class McpEvidenceCommand extends Command {
     String longDescription, {
     required String action,
   }) : _inputs = inputs,
-      super(
-        options: <Option<Object?>>[
-          ...inputs._selectionOptions,
-          inputs._backupId,
-          inputs._planId,
-          ...inputs._contextOptions,
-        ],
-        flags: <Flag<Object?>>[...inputs._reviewFlags, inputs._ackMcpRisk],
-        longDescription: longDescription,
-        examples: [
-          DocumentationExample(
-            literal:
-                'agent_resource mcp backup $action --name my-server '
-                '--harness claude --scope project --backup-id bak_123 '
-                '--dry-run',
-            description: 'Preview MCP backup $action without writing.',
-          ),
-        ],
-        exitStatuses: [
-          ManualDocs.status1Usage(),
-          ManualDocs.status4Refused(),
-          ManualDocs.status5Restored(),
-          ManualDocs.status6Recovery(),
-          ManualDocs.status7Cancelled(),
-        ],
-        environmentVariables: [
-          ...ManualDocs.stateDiscoveryEnvs,
-          ...ManualDocs.harnessRootEnvs,
-        ],
-        seeAlso: [
-          ManualDocs.commandRef(['mcp', 'backup']),
-          ManualDocs.commandRef(['mcp', 'backup', 'list']),
-          ManualDocs.lifecycleRef,
-          ManualDocs.stateRef,
-          ManualDocs.exitStatusesRef,
-        ],
-        additionalSections: [
-          ManualDocs.reviewAndSafety(
-            'Defaults to preview with `--dry-run`. Applying requires `--yes` '
-            'or interactive approval and a matching `--plan-id`. Credentials '
-            'remain redacted.',
-          ),
-          ManualDocs.interaction(
-            'Interactive sessions confirm the reviewed backup action. '
-            'Declining or cancelling exits with status 7.',
-          ),
-          ManualDocs.stateAndRecovery(
-            'Reads and updates retained MCP backup evidence under the state '
-            'root. Referenced or corrupted evidence refuses unsafe cleanup '
-            'with status 4 or 6.',
-          ),
-        ],
-      );
+       super(
+         options: <Option<Object?>>[
+           ...inputs._selectionOptions,
+           inputs._backupId,
+           inputs._planId,
+           ...inputs._contextOptions,
+         ],
+         flags: <Flag<Object?>>[...inputs._reviewFlags, inputs._ackMcpRisk],
+         longDescription: longDescription,
+         examples: [
+           DocumentationExample(
+             literal:
+                 'agent_resource mcp backup $action --name my-server '
+                 '--harness claude --scope project --backup-id bak_123 '
+                 '--dry-run',
+             description: 'Preview MCP backup $action without writing.',
+           ),
+         ],
+         exitStatuses: [
+           ManualDocs.status1Usage(),
+           ManualDocs.status4Refused(),
+           ManualDocs.status5Restored(),
+           ManualDocs.status6Recovery(),
+           ManualDocs.status7Cancelled(),
+         ],
+         environmentVariables: [
+           ...ManualDocs.stateDiscoveryEnvs,
+           ...ManualDocs.harnessRootEnvs,
+         ],
+         seeAlso: [
+           ManualDocs.commandRef(['mcp', 'backup']),
+           ManualDocs.commandRef(['mcp', 'backup', 'list']),
+           ManualDocs.lifecycleRef,
+           ManualDocs.stateRef,
+           ManualDocs.exitStatusesRef,
+         ],
+         additionalSections: [
+           ManualDocs.reviewAndSafety(
+             'Defaults to preview with `--dry-run`. Applying requires `--yes` '
+             'or interactive approval and a matching `--plan-id`. Credentials '
+             'remain redacted.',
+           ),
+           ManualDocs.interaction(
+             'Interactive sessions confirm the reviewed backup action. '
+             'Declining or cancelling exits with status 7.',
+           ),
+           ManualDocs.stateAndRecovery(
+             'Reads and updates retained MCP backup evidence under the state '
+             'root. Referenced or corrupted evidence refuses unsafe cleanup '
+             'with status 4 or 6.',
+           ),
+         ],
+       );
 
   final McpRecoveryService _service;
   final McpRecoveryInputs _inputs;

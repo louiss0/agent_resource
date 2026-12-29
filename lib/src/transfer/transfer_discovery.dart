@@ -251,9 +251,7 @@ final class TransferDiscoveryService {
       final scopeName = occurrence['scope'];
       final harnessName = occurrence['harness'];
       final path = occurrence['path'];
-      if (scopeName is! String ||
-          harnessName is! String ||
-          path is! String) {
+      if (scopeName is! String || harnessName is! String || path is! String) {
         continue;
       }
       final scope = scopeName == 'user'

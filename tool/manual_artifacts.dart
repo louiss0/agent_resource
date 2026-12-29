@@ -5,11 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 /// Expected manual page counts per section for the current command tree.
-const expectedSectionCounts = <String, int>{
-  'man1': 113,
-  'man5': 3,
-  'man7': 3,
-};
+const expectedSectionCounts = <String, int>{'man1': 113, 'man5': 3, 'man7': 3};
 
 const expectedTotalPages = 119;
 
@@ -137,7 +133,8 @@ void _verify(Map<String, String> flags) {
 }
 
 /// Computes SHA-256 hex digest of [file].
-String sha256File(File file) => sha256.convert(file.readAsBytesSync()).toString();
+String sha256File(File file) =>
+    sha256.convert(file.readAsBytesSync()).toString();
 
 /// Collects sorted relative POSIX page path -> SHA-256 digest under [manualRoot].
 Map<String, String> collectPageDigests(String manualRoot) {
@@ -148,7 +145,9 @@ Map<String, String> collectPageDigests(String manualRoot) {
   final entries = <String, String>{};
   for (final entity in root.listSync(recursive: true)) {
     if (entity is! File) continue;
-    final relative = p.relative(entity.path, from: root.path).replaceAll('\\', '/');
+    final relative = p
+        .relative(entity.path, from: root.path)
+        .replaceAll('\\', '/');
     entries[relative] = sha256File(entity);
   }
   final sortedKeys = entries.keys.toList()..sort();
