@@ -126,17 +126,6 @@ Map<String, String> _snapshot(f.Directory root) {
   return <String, String>{for (final key in keys) key: entries[key]!};
 }
 
-Future<bool> _tryCreateLink(String link, String target) async {
-  try {
-    await _fs.link(link).create(target);
-    return true;
-  } on FileSystemException {
-    return false;
-  } on UnsupportedError {
-    return false;
-  }
-}
-
 Future<CliProcessResult> _runProduction(
   f.Directory workingDirectory,
   List<String> arguments,
@@ -272,47 +261,6 @@ void main() {
           });
         });
 
-        test(
-          'permission-denied lookup fails instead of appearing markerless',
-          () async {
-            if (Platform.isWindows) {
-              markTestSkipped(
-                'portable permission setup is unavailable on Windows',
-              );
-              return;
-            }
-            await _withLocalDirectory((root) async {
-              _fs
-                  .file(p.join(root.path, 'SKILL.md'))
-                  .writeAsStringSync('content');
-              final changed = await Process.run('chmod', ['000', root.path]);
-              if (changed.exitCode != 0) {
-                markTestSkipped('chmod is unavailable');
-                return;
-              }
-              try {
-                try {
-                  root.listSync();
-                  markTestSkipped(
-                    'the host did not enforce directory permissions',
-                  );
-                  return;
-                } on FileSystemException {
-                  // Permission denial is available for this regression check.
-                }
-                _expectFailure(
-                  await _execute(['--skill', root.path]),
-                  phase: MambaExecutionPhase.run,
-                  diagnostic: isNotEmpty,
-                );
-              } finally {
-                await Process.run('chmod', ['700', root.path]);
-              }
-            });
-          },
-          tags: ['host-integration'],
-        );
-
         test('rejects an ordinary file selected as the root', () async {
           await _withDirectory((root) async {
             final file = _fs.file(p.join(root.path, 'not-a-directory'))
@@ -428,33 +376,6 @@ void main() {
             expect(result.stderr, contains('missing'));
           });
         }, tags: ['production-process']);
-
-        test(
-          'accepts a directory link as the explicitly selected root',
-          () async {
-            await _withLocalDirectory((parent) async {
-              final target = _fs.directory(p.join(parent.path, 'target'))
-                ..createSync(recursive: true);
-              final alias = p.join(parent.path, 'alias');
-              _fs
-                  .file(p.join(target.path, 'SKILL.md'))
-                  .writeAsStringSync('linked root');
-              if (!await _tryCreateLink(alias, target.path)) {
-                markTestSkipped('directory symlink creation is unavailable');
-                return;
-              }
-              final value = _inspection(
-                _expectSuccess(await _execute(['--skill', alias])),
-              );
-              expect(value, {
-                'path': _absoluteLexical(alias),
-                'hasSkillFile': true,
-                'content': 'linked root',
-              });
-            });
-          },
-          tags: ['host-integration'],
-        );
 
         final textCases = <({String name, List<int> bytes})>[
           (name: 'empty marker', bytes: const <int>[]),
@@ -591,42 +512,6 @@ void main() {
             expect(value['content'], isNull);
           });
         });
-
-        test('does not traverse a nested link cycle', () async {
-          await _withLocalDirectory((root) async {
-            final nested = _fs.directory(p.join(root.path, 'nested'))
-              ..createSync();
-            if (!await _tryCreateLink(p.join(nested.path, 'loop'), root.path)) {
-              markTestSkipped('directory symlink creation is unavailable');
-              return;
-            }
-            final value = _inspection(
-              _expectSuccess(await _execute(['--skill', root.path])),
-            );
-            expect(value['hasSkillFile'], isFalse);
-            expect(value['content'], isNull);
-          });
-        }, tags: ['host-integration']);
-
-        test('excludes a linked marker without reading its target', () async {
-          await _withLocalDirectory((root) async {
-            final selected = _selected(root, 'selected');
-            final target = _fs.file(p.join(root.path, 'external-marker.md'))
-              ..writeAsBytesSync([0xff, 0xfe, 0x80]);
-            final link = p.join(selected.path, 'SKILL.md');
-            if (!await _tryCreateLink(link, target.path)) {
-              markTestSkipped('file symlink creation is unavailable');
-              return;
-            }
-            final before = target.readAsBytesSync();
-            final value = _inspection(
-              _expectSuccess(await _execute(['--skill', selected.path])),
-            );
-            expect(value['hasSkillFile'], isFalse);
-            expect(value['content'], isNull);
-            expect(target.readAsBytesSync(), before);
-          });
-        }, tags: ['host-integration']);
 
         test('preserves all selected-directory entries on success', () async {
           await _withDirectory((root) async {

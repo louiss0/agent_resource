@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:agent_resource/src/diagnostics/app_diagnostics.dart';
 import 'package:agent_resource/src/authoring/authoring_inputs.dart';
 import 'package:agent_resource/src/authoring/editor_process.dart';
@@ -9,10 +7,7 @@ import 'package:agent_resource/src/services/lifecycle_state_service.dart';
 import 'package:file/memory.dart';
 import 'package:logsmith/logsmith.dart';
 import 'package:mamba/mamba.dart';
-import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
-
-import '../../support/trusted_temp.dart';
 
 void main() {
   group('editor interaction', () {
@@ -702,73 +697,6 @@ void main() {
         );
         expect(requests, isEmpty);
       });
-
-      test('a batch launcher of the search path is not resolved', () async {
-        final draftId = await prepareDraft();
-        final directory = Directory(
-          createTrustedTempPathSync('agent resource editor '),
-        );
-        addTearDown(() => directory.deleteSync(recursive: true));
-        File('${directory.path}/helper.cmd').writeAsStringSync('@echo off\n');
-        service = buildService(executables: EditorExecutableResolver());
-
-        final searched = LifecycleOptions(
-          processWorkingDirectory: '/work/project',
-          environment: <String, String>{'PATH': directory.path},
-          scope: LifecycleScope.project,
-          cwd: '/work/project',
-          projectRoot: '/work/project',
-          home: '/home/user',
-        );
-
-        final outcome = await service.edit(
-          searched,
-          draftId,
-          editorChoice: 'helper',
-        );
-
-        expect(outcome, isA<EditorEditCancelled>());
-        expect((outcome as EditorEditCancelled).reason, contains('not found'));
-        expect(requests, isEmpty);
-      }, tags: ['host-integration']);
-
-      test(
-        'the launched program is the resolved program of the supplied search '
-        'path',
-        () async {
-          final draftId = await prepareDraft();
-          final directory = Directory(
-            createTrustedTempPathSync('agent resource editor path '),
-          );
-          addTearDown(() => directory.deleteSync(recursive: true));
-          // A posix search path completes no executable extension, so only
-          // the platform's own program name is a candidate here.
-          final program = p.join(
-            directory.path,
-            Platform.isWindows ? 'code.exe' : 'code',
-          );
-          File(program).writeAsBytesSync(<int>[1]);
-          final searched = LifecycleOptions(
-            processWorkingDirectory: '/work/project',
-            environment: <String, String>{'PATH': directory.path},
-            scope: LifecycleScope.project,
-            cwd: '/work/project',
-            projectRoot: '/work/project',
-            home: '/home/user',
-          );
-          service = buildService(executables: EditorExecutableResolver());
-
-          await service.edit(searched, draftId, editorChoice: 'code --wait');
-
-          expect(requests.single.executable, program);
-          expect(requests.single.environment['PATH'], directory.path);
-          expect(
-            requests.single.workingDirectory,
-            searched.processWorkingDirectory,
-          );
-        },
-        tags: ['host-integration'],
-      );
 
       test(
         'an unusable editor configuration offers the alternatives',

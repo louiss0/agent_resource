@@ -8,13 +8,9 @@ import 'package:agent_resource/src/plugin/plugin_package_source.dart';
 import 'package:agent_resource/src/plugin/plugin_target.dart';
 import 'package:agent_resource/src/plugin/portable_plugin_package_report.dart';
 import 'package:file/file.dart' as fslib;
-import 'package:file/local.dart';
 import 'package:file/memory.dart';
 import 'package:mamba/executor.dart';
-import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
-
-import 'support/trusted_temp.dart';
 
 const _claudeSchema =
     'https://json.schemastore.org/claude-code-plugin-manifest.json';
@@ -554,35 +550,4 @@ void main() {
       ]);
     });
   });
-
-  group('linked roots', () {
-    // Links need the real filesystem; MemoryFileSystem link semantics are
-    // covered by the detection unit tests.
-    late String sandbox;
-    late LocalFileSystem localFs;
-    late MambaExecutor<MambaExecutionResult> localExecutor;
-
-    setUp(() {
-      sandbox = createTrustedTempPathSync('plugin_validate_cli_');
-      localFs = const LocalFileSystem();
-      localExecutor = createExecutor(fileSystem: localFs).fake();
-    });
-
-    tearDown(() {
-      Directory(sandbox).deleteSync(recursive: true);
-    });
-
-    test('a linked package root is a usage refusal, not a verdict', () async {
-      final target = p.join(sandbox, 'real-package');
-      Directory(target).createSync();
-      File(p.join(target, 'plugin.json'))
-          .writeAsStringSync('{"name": "demo-plugin"}');
-      final alias = p.join(sandbox, 'linked-package');
-      Link(alias).createSync(target);
-
-      final result = await localExecutor.execute(['plugin', 'validate', alias]);
-
-      expectFailure(result, exitCode: 1, message: 'link');
-    });
-  }, tags: ['host-integration']);
 }

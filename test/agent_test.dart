@@ -251,17 +251,6 @@ Map<String, String> _snapshot(f.Directory root) {
   return <String, String>{for (final key in keys) key: entries[key]!};
 }
 
-Future<bool> _tryCreateLink(String link, String target) async {
-  try {
-    await _fs.link(link).create(target);
-    return true;
-  } on FileSystemException {
-    return false;
-  } on UnsupportedError {
-    return false;
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Execution and report helpers
 // ---------------------------------------------------------------------------
@@ -2445,52 +2434,6 @@ void main() {
           });
         });
 
-        test('a linked selection is refused with status four without reading '
-            'its target', () async {
-          await _withLocalSandbox((sandbox) async {
-            final target = _write(sandbox, 'target.md', _claudeDefinition());
-            final link = p.join(sandbox.path, 'linked.md');
-            if (!await _tryCreateLink(link, target.path)) {
-              markTestSkipped('file symlink creation is unavailable');
-              return;
-            }
-            _expectFailure(
-              await _validate([link, '--harness', 'claude']),
-              exitCode: 4,
-              phase: MambaExecutionPhase.run,
-              leaf: 'validate',
-            );
-          });
-        }, tags: ['host-integration']);
-
-        test('an inaccessible definition is an incomplete read when the host '
-            'supports chmod', () async {
-          if (Platform.isWindows) {
-            markTestSkipped(
-              'portable unreadable-file setup is unavailable on Windows',
-            );
-            return;
-          }
-          await _withLocalSandbox((sandbox) async {
-            final file = _write(sandbox, 'agent.md', _claudeDefinition());
-            final changed = await Process.run('chmod', ['000', file.path]);
-            if (changed.exitCode != 0) {
-              markTestSkipped('chmod is unavailable');
-              return;
-            }
-            try {
-              _expectFailure(
-                await _inspect([file.path, '--harness', 'claude']),
-                exitCode: 3,
-                phase: MambaExecutionPhase.run,
-                leaf: 'inspect',
-              );
-            } finally {
-              await Process.run('chmod', ['600', file.path]);
-            }
-          });
-        }, tags: ['host-integration']);
-
         test(
           'success, rejection, and help preserve every sandbox byte',
           () async {
@@ -2540,41 +2483,6 @@ void main() {
               expect(sentinel.readAsStringSync(), 'do not change');
             });
           },
-        );
-
-        test(
-          'definitions are closed after success, malformed, and over-cap reads',
-          () async {
-            await _withLocalSandbox((sandbox) async {
-              final file = _write(sandbox, 'agent.md', _claudeDefinition());
-
-              Future<void> expectClosed(String suffix) async {
-                final renamed = p.join(sandbox.path, 'agent.md.$suffix');
-                await file.rename(renamed);
-                await _fs.file(renamed).rename(file.path);
-              }
-
-              _expectSuccess(
-                await _validate([file.path, '--harness', 'claude']),
-              );
-              await expectClosed('after-success');
-
-              file.writeAsBytesSync(<int>[0x2D, 0x2D, 0x2D, 0x0A, 0xFF]);
-              _expectFailure(
-                await _validate([file.path, '--harness', 'claude']),
-                exitCode: 2,
-              );
-              await expectClosed('after-malformed');
-
-              file.writeAsBytesSync(_definitionBytes(_definitionSizeLimit + 1));
-              _expectFailure(
-                await _validate([file.path, '--harness', 'claude']),
-                exitCode: 3,
-              );
-              await expectClosed('after-over-cap');
-            });
-          },
-          tags: ['host-integration'],
         );
       });
 

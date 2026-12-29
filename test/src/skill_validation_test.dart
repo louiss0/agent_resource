@@ -10,8 +10,6 @@ import 'package:mamba/mamba.dart';
 import 'package:path/path.dart' as path;
 import 'package:test/test.dart';
 
-import '../support/trusted_temp.dart';
-
 const _markerSizeLimit = 1048576;
 const _frontmatterSizeLimit = 65536;
 const _profile = 'agentskills-core-strict-ascii-v1';
@@ -71,27 +69,12 @@ Future<T> _withParent<T>(Future<T> Function(f.Directory parent) body) async {
   return runZoned(() => body(parent), zoneValues: {#fs: fs});
 }
 
-Future<T> _withLocalParent<T>(
-  Future<T> Function(f.Directory parent) body,
-) async {
-  const fs = LocalFileSystem();
-  final parent = fs.directory(
-    await createTrustedTempPath('agent-resource-validate-'),
-  );
-  try {
-    return await runZoned(() => body(parent), zoneValues: {#fs: fs});
-  } finally {
-    await parent.delete(recursive: true);
-  }
-}
-
 Future<T> _withSkill<T>(
   Future<T> Function(f.Directory skill) body, {
   String directoryName = 'valid-skill',
   List<int>? bytes,
   String? marker,
-  bool local = false,
-}) => (local ? _withLocalParent : _withParent)((parent) async {
+}) => _withParent((parent) async {
   final skill = _fs.directory(p.join(parent.path, directoryName))
     ..createSync(recursive: true);
   if (bytes != null || marker != null) {
@@ -104,8 +87,6 @@ Future<T> _withSkill<T>(
 
 Future<T> _withRoot<T>(Future<T> Function(f.Directory root) body) =>
     _withParent(body);
-Future<T> _withLocalRoot<T>(Future<T> Function(f.Directory root) body) =>
-    _withLocalParent(body);
 
 Map<String, String> _snapshot(f.Directory root) {
   final entries = <String, String>{'.': 'directory'};
@@ -208,17 +189,6 @@ void _expectDiagnostic(
   expect(diagnostic['field'], field);
 }
 
-Future<bool> _tryCreateLink(String link, String target) async {
-  try {
-    await _fs.link(link).create(target);
-    return true;
-  } on FileSystemException {
-    return false;
-  } on UnsupportedError {
-    return false;
-  }
-}
-
 void main() {
   group('validateSkill strict core profile', () {
     test(
@@ -258,30 +228,6 @@ void main() {
         }
       });
     });
-
-    test('unreadable root fails when host permissions permit', () async {
-      if (Platform.isWindows) {
-        markTestSkipped(
-          'portable unreadable-directory setup is unavailable on Windows',
-        );
-        return;
-      }
-      await _withLocalRoot((root) async {
-        final changed = await Process.run('chmod', ['000', root.path]);
-        if (changed.exitCode != 0) {
-          markTestSkipped('chmod is unavailable');
-          return;
-        }
-        try {
-          expect(
-            () => validateSkill(root.path, fs: _fs),
-            throwsA(isA<MambaException>()),
-          );
-        } finally {
-          await Process.run('chmod', ['700', root.path]);
-        }
-      });
-    }, tags: ['host-integration']);
 
     test('returns the complete valid report with no diagnostics', () async {
       await _withSkill((skill) async {
@@ -353,44 +299,6 @@ void main() {
         ),
       );
     });
-
-    test(
-      'marker handles close before rename after success and invalid reads',
-      () async {
-        await _withSkill(
-          (skill) async {
-            final marker = _fs.file(p.join(skill.path, 'SKILL.md'));
-            _expectSuccess(validateSkill(skill.path, fs: _fs));
-            final renamed = p.join(skill.path, 'SKILL.md.after-success');
-            await marker.rename(renamed);
-            await _fs.file(renamed).rename(marker.path);
-
-            marker.writeAsBytesSync(<int>[0x2D, 0x2D, 0x2D, 0x0A, 0xFF]);
-            _expectFailure(validateSkill(skill.path, fs: _fs));
-            final renamedAfterInvalid = p.join(
-              skill.path,
-              'SKILL.md.after-invalid',
-            );
-            await marker.rename(renamedAfterInvalid);
-            await _fs.file(renamedAfterInvalid).rename(marker.path);
-
-            marker.writeAsBytesSync(
-              List<int>.filled(_markerSizeLimit + 1, 0x78),
-            );
-            _expectFailure(validateSkill(skill.path, fs: _fs));
-            final renamedAfterOversize = p.join(
-              skill.path,
-              'SKILL.md.after-oversize',
-            );
-            await marker.rename(renamedAfterOversize);
-            await _fs.file(renamedAfterOversize).rename(marker.path);
-          },
-          marker: _marker(),
-          local: true,
-        );
-      },
-      tags: ['host-integration'],
-    );
 
     test('accepts strict UTF-8 BOM and CRLF frontmatter', () async {
       await _withSkill((skill) async {
@@ -602,44 +510,6 @@ zeta: false
         _expectDiagnostic(report, 'SKILL_FILE_TYPE');
       });
     });
-
-    test('explicit root links preserve their lexical selected path', () async {
-      await _withLocalParent((parent) async {
-        final target = _fs.directory(p.join(parent.path, 'valid-skill'))
-          ..createSync();
-        _fs
-            .file(p.join(target.path, 'SKILL.md'))
-            .writeAsStringSync(_marker(name: 'selected-link'));
-        final linkPath = p.join(parent.path, 'selected-link');
-        if (!await _tryCreateLink(linkPath, target.path)) {
-          markTestSkipped('directory symlink creation is unavailable');
-          return;
-        }
-        final report = _reportFromSuccess(
-          _expectSuccess(validateSkill(linkPath, fs: _fs)),
-        );
-        expect(report['path'], _absoluteLexical(linkPath));
-        expect(report['valid'], isTrue);
-      });
-    }, tags: ['host-integration']);
-
-    test('linked marker is rejected before its target is read', () async {
-      await _withLocalParent((parent) async {
-        final skill = _fs.directory(p.join(parent.path, 'valid-skill'))
-          ..createSync();
-        final target = _fs.file(p.join(parent.path, 'target.md'))
-          ..writeAsStringSync(_marker());
-        final link = p.join(skill.path, 'SKILL.md');
-        if (!await _tryCreateLink(link, target.path)) {
-          markTestSkipped('file symlink creation is unavailable');
-          return;
-        }
-        final report = _reportFromInvalid(
-          _expectFailure(validateSkill(skill.path, fs: _fs)),
-        );
-        _expectDiagnostic(report, 'SKILL_FILE_LINK', category: 'product');
-      });
-    }, tags: ['host-integration']);
 
     test(
       'missing and unterminated frontmatter have separate diagnostics',

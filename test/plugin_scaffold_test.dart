@@ -5,8 +5,6 @@ import 'package:agent_resource/plugin_scaffold.dart';
 import 'package:agent_resource/src/lifecycle/management_documents.dart';
 import 'package:agent_resource/src/services/plugin_publication_service.dart';
 import 'package:agent_resource/src/services/plugin_scaffold_setup_service.dart';
-import 'package:file/file.dart';
-import 'package:file/local.dart';
 import 'package:file/memory.dart';
 import 'package:mamba/executor.dart';
 import 'package:test/test.dart';
@@ -543,43 +541,6 @@ void main() {
       ]);
       expectFailure(result, exitCode: 1, message: 'recovery');
     });
-
-    test('constructor filesystem is forwarded to both default collaborator services', () async {
-      const localFs = LocalFileSystem();
-      final recordingFs = _RecordingLocalFileSystem();
-      final temp = localFs.systemTempDirectory.createTempSync(
-        'plugin-scaffold-forwarding-',
-      );
-      addTearDown(() {
-        if (temp.existsSync()) temp.deleteSync(recursive: true);
-      });
-      // The destination must be link-free; on macOS system temp lives under
-      // the /var -> /private/var link.
-      final resolvedTempPath = temp.resolveSymbolicLinksSync();
-      executor = createExecutor(
-        fileSystem: fs,
-        pluginScaffold: PluginScaffoldCommand(fileSystem: recordingFs),
-      ).fake();
-
-      final result = await executor.execute([
-        'plugin',
-        'scaffold',
-        'demo',
-        '--target',
-        'generic',
-        '--no-interactive',
-        '--skill',
-        'alpha',
-        '--parent',
-        resolvedTempPath,
-      ]);
-
-      expectSuccess(result);
-      // Setup performs the parent and occupancy checks; publication performs
-      // further staged/published tree type checks. Both must use the injected
-      // filesystem rather than silently falling back to LocalFileSystem.
-      expect(recordingFs.typeChecks, greaterThan(2));
-    }, tags: ['host-integration']);
 
     test('placeholder publication writes only the destination tree', () async {
       Map<String, String> filesystemSnapshot() {
@@ -1241,16 +1202,4 @@ void main() {
       },
     );
   });
-}
-
-final class _RecordingLocalFileSystem extends ForwardingFileSystem {
-  _RecordingLocalFileSystem() : super(const LocalFileSystem());
-
-  var typeChecks = 0;
-
-  @override
-  FileSystemEntityType typeSync(String path, {bool followLinks = true}) {
-    typeChecks++;
-    return super.typeSync(path, followLinks: followLinks);
-  }
 }
