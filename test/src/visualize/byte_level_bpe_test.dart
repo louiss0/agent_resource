@@ -187,6 +187,28 @@ void main() {
       );
     });
 
+    test('rejects unshipped lab profiles (qwen/deepseek/glm/kimi) per exact-or-absent (#264)', () {
+      final registry = TokenizerRegistry.defaultRegistry();
+      for (final id in <String>['qwen:qwen2.5', 'deepseek:v3', 'glm:glm4', 'kimi:k2']) {
+        expect(
+          () => registry.resolve(id),
+          throwsA(
+            isA<UnsupportedTokenizerException>().having(
+              (e) => e.message,
+              'message',
+              allOf(
+                contains(id),
+                contains('exact-or-absent'),
+                contains('openai:cl100k_base'),
+                contains('openai:o200k_base'),
+                contains('mistral:tekken'),
+              ),
+            ),
+          ),
+        );
+      }
+    });
+
     test('rejects unknown profile listing supported exact profiles', () {
       final registry = TokenizerRegistry.defaultRegistry();
       expect(

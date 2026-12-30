@@ -180,6 +180,20 @@ final class TokenizerRegistry {
             'byte-level BPE. Supported exact profiles: $supported.',
       );
     }
+    if (lower.contains('qwen') ||
+        lower.contains('deepseek') ||
+        lower.contains('glm') ||
+        lower.contains('kimi')) {
+      throw UnsupportedTokenizerException(
+        requestedProfile: profileId,
+        message:
+            'Tokenizer profile "$profileId" is not yet shipped: exact local '
+            'support requires embedding its lab-published vocabulary and '
+            'passing golden validation against its reference tokenizer '
+            'pipeline (deferred per exact-or-absent policy). '
+            'Supported exact profiles: $supported.',
+      );
+    }
     throw UnsupportedTokenizerException(
       requestedProfile: profileId,
       message:
