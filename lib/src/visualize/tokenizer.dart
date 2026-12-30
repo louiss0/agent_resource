@@ -1,5 +1,6 @@
 import 'byte_level_bpe.dart';
 import 'cl100k_base_pack.dart';
+import 'o200k_base_pack.dart';
 
 /// Provenance basis for a tokenizer profile's counts and spans (ADR-0008).
 enum TokenizerBasis {
@@ -130,6 +131,7 @@ final class TokenizerRegistry {
   factory TokenizerRegistry.defaultRegistry() =>
       TokenizerRegistry(<TokenizerAdapter>[
         ByteLevelBpeTokenizer(cl100kBasePack),
+        ByteLevelBpeTokenizer(o200kBasePack),
       ]);
 
   static const defaultProfileId = 'openai:cl100k_base';

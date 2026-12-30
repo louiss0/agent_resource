@@ -138,20 +138,24 @@ def write_golden_fixture(out_path: Path, encoding_name: str, enc: tiktoken.Encod
 
 def main() -> None:
     root = Path(__file__).resolve().parent.parent
-    enc = tiktoken.get_encoding("cl100k_base")
-    write_dart_vocab(
-        out_path=root / "lib" / "src" / "visualize" / "cl100k_base_vocab.dart",
-        encoding_name="cl100k_base",
-        const_prefix="cl100kBase",
-        mergeable_ranks=enc._mergeable_ranks,
-        special_tokens=enc._special_tokens,
-    )
-    write_golden_fixture(
-        out_path=root / "test" / "fixtures" / "visualize" / "cl100k_base_golden.json",
-        encoding_name="cl100k_base",
-        enc=enc,
-    )
-    print("Exported cl100k_base vocab and golden fixture.")
+    for encoding_name, const_prefix, file_prefix in [
+        ("cl100k_base", "cl100kBase", "cl100k_base"),
+        ("o200k_base", "o200kBase", "o200k_base"),
+    ]:
+        enc = tiktoken.get_encoding(encoding_name)
+        write_dart_vocab(
+            out_path=root / "lib" / "src" / "visualize" / f"{file_prefix}_vocab.dart",
+            encoding_name=encoding_name,
+            const_prefix=const_prefix,
+            mergeable_ranks=enc._mergeable_ranks,
+            special_tokens=enc._special_tokens,
+        )
+        write_golden_fixture(
+            out_path=root / "test" / "fixtures" / "visualize" / f"{file_prefix}_golden.json",
+            encoding_name=encoding_name,
+            enc=enc,
+        )
+        print(f"Exported {encoding_name} vocab and golden fixture.")
 
 
 if __name__ == "__main__":
