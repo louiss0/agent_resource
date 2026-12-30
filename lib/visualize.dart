@@ -39,19 +39,37 @@ final class VisualizeCommand extends GroupCommand {
            ),
          ],
          longDescription:
-             'Inspect exact local tokenization for UTF-8 files without '
-             'line-ending normalization or heuristic estimates. Unsupported '
-             'tokenizer profiles fail with a plain explanation.',
+             'Inspect exact local tokenization for Skills, Prompts, Agent '
+             'definitions, and Context files (or explicit raw UTF-8 files). '
+             'Tokenization is strictly exact-or-absent with no line-ending '
+             'normalization and no heuristic estimates: shipped profiles are '
+             '`openai:cl100k_base`, `openai:o200k_base`, and `mistral:tekken`, '
+             'each declaring `exact local` basis and full capabilities '
+             '(`count`, `ids`, `boundaries`, `offsets`). Requesting an '
+             'unsupported profile fails with a plain explanation. Instruction '
+             'resources measure body only, with harness overhead and YAML '
+             'frontmatter excluded.',
          examples: const [
            DocumentationExample(
-             literal: 'agent_resource visualize tokens --path ./SKILL.md',
-             description: 'Report exact cl100k_base token counts and offsets.',
+             literal: 'agent_resource visualize tokens --path ./skills/demo',
+             description: 'Tokenize a Skill SKILL.md body (frontmatter excluded).',
            ),
            DocumentationExample(
              literal:
-                 'agent_resource visualize tokens --path ./SKILL.md '
-                 '--format json',
-             description: 'Emit machine-readable token metadata and spans.',
+                 'agent_resource visualize tokens --path ./prompts/review.md '
+                 '--tokenizer openai:o200k_base --format json',
+             description: 'Emit JSON token spans for a Prompt with o200k_base.',
+           ),
+           DocumentationExample(
+             literal:
+                 'agent_resource visualize tokens --path ./agents/helper.toml '
+                 '--tokenizer mistral:tekken',
+             description: 'Tokenize a TOML Agent definition with Mistral Tekken.',
+           ),
+           DocumentationExample(
+             literal: 'agent_resource visualize view --path ./AGENTS.md',
+             description:
+                 'Open a Context file in the interactive Nocterm zebra viewer.',
            ),
          ],
          exitStatuses: [
@@ -83,15 +101,27 @@ final class VisualizeTokensCommand extends Command {
         examples: const [
           DocumentationExample(
             literal:
-                'agent_resource visualize tokens --path ./SKILL.md '
+                'agent_resource visualize tokens --path ./skills/demo '
                 '--format text',
-            description: 'Print a human-readable token summary and span list.',
+            description: 'Print a human-readable body-only report for a Skill.',
           ),
           DocumentationExample(
             literal:
-                'agent_resource visualize tokens --path ./SKILL.md '
-                '--tokenizer openai:cl100k_base --format json',
-            description: 'Emit stable JSON with profile basis and spans.',
+                'agent_resource visualize tokens --path ./prompts/review.md '
+                '--tokenizer openai:o200k_base --format json',
+            description: 'Emit stable JSON for a Prompt using o200k_base.',
+          ),
+          DocumentationExample(
+            literal:
+                'agent_resource visualize tokens --path ./agents/helper.md '
+                '--tokenizer mistral:tekken --format json',
+            description: 'Emit stable JSON for an Agent using mistral:tekken.',
+          ),
+          DocumentationExample(
+            literal:
+                'agent_resource visualize tokens --path ./AGENTS.md '
+                '--format text',
+            description: 'Report exact counts for a Context file.',
           ),
         ],
         exitStatuses: [
@@ -101,11 +131,16 @@ final class VisualizeTokensCommand extends Command {
         seeAlso: const [ManualDocs.rootRef, ManualDocs.exitStatusesRef],
         additionalSections: [
           ManualDocs.outputContract(
-            'Text mode prints the file path, active tokenizer profile and '
-            'basis, token/character/byte/line counts, and token IDs with '
-            'half-open UTF-8 byte offsets `[startByte, endByte)`. JSON mode '
-            '(`--format json`) emits a versioned object with `schemaVersion` '
-            '(1), `command` (`visualize tokens`), `path`, `tokenizer` '
+            'Text mode prints `title`, `kind`, `path`, `scope` (`body only, '
+            'harness overhead excluded` for instruction resources), active '
+            'tokenizer profile and basis, optional `description` length in '
+            'characters (never tokenized), `excludedFrontmatterBytes` when '
+            'frontmatter was stripped, token/character/byte/line counts, and '
+            'token IDs with half-open UTF-8 byte offsets `[startByte, endByte)`. '
+            'JSON mode (`--format json`) emits a versioned object with '
+            '`schemaVersion` (1), `command` (`visualize tokens`), `path`, '
+            '`title`, `resourceKind`, `scope`, optional `description` and '
+            '`descriptionChars`, `excludedFrontmatterBytes`, `tokenizer` '
             '(`id`, `displayName`, `basis`, and `capabilities` covering '
             '`count`, `ids`, `boundaries`, and `offsets`), `counts` '
             '(`tokens`, `chars`, `bytes`, `lines`), and `tokens` '
@@ -191,6 +226,18 @@ final class VisualizeViewCommand extends Command {
           DocumentationExample(
             literal: 'agent_resource visualize view --path ./skills/demo',
             description: 'Inspect a Skill SKILL.md body in the Nocterm viewer.',
+          ),
+          DocumentationExample(
+            literal:
+                'agent_resource visualize view --path ./prompts/review.md '
+                '--tokenizer openai:o200k_base',
+            description: 'Open a Prompt starting on o200k_base.',
+          ),
+          DocumentationExample(
+            literal:
+                'agent_resource visualize view --path ./agents/helper.toml '
+                '--tokenizer mistral:tekken',
+            description: 'Open a TOML Agent starting on mistral:tekken.',
           ),
           DocumentationExample(
             literal:
