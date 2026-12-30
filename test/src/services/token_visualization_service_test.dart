@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:agent_resource/src/services/token_visualization_service.dart';
+import 'package:agent_resource/src/visualize/instruction_document.dart';
 import 'package:agent_resource/src/visualize/tokenizer.dart';
 import 'package:file/memory.dart';
 import 'package:test/test.dart';
@@ -21,7 +22,10 @@ void main() {
       fs.file('/sample.md').writeAsBytesSync(bytes);
 
       final report = service.visualize(
-        const TokenVisualizationRequest(path: '/sample.md'),
+        const TokenVisualizationRequest(
+          path: '/sample.md',
+          resourceKind: InstructionResourceKind.raw,
+        ),
       );
 
       expect(report.profile.id, 'openai:cl100k_base');
@@ -40,7 +44,10 @@ void main() {
       fs.file('/empty.txt').writeAsStringSync('');
 
       final report = service.visualize(
-        const TokenVisualizationRequest(path: '/empty.txt'),
+        const TokenVisualizationRequest(
+          path: '/empty.txt',
+          resourceKind: InstructionResourceKind.raw,
+        ),
       );
 
       expect(report.tokenCount, 0);
@@ -54,7 +61,10 @@ void main() {
 
       expect(
         () => service.visualize(
-          const TokenVisualizationRequest(path: '/binary.bin'),
+          const TokenVisualizationRequest(
+            path: '/binary.bin',
+            resourceKind: InstructionResourceKind.raw,
+          ),
         ),
         throwsA(isA<TokenVisualizationException>()),
       );

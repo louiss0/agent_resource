@@ -1,8 +1,9 @@
-import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:file/file.dart';
 import 'package:file/local.dart';
 
+import '../visualize/instruction_document.dart';
 import '../visualize/tokenizer.dart';
 
 /// Input contract for [TokenVisualizationService.visualize].
@@ -10,13 +11,15 @@ final class TokenVisualizationRequest {
   const TokenVisualizationRequest({
     required this.path,
     this.tokenizerProfile,
+    this.resourceKind,
   });
 
   final String path;
   final String? tokenizerProfile;
+  final InstructionResourceKind? resourceKind;
 }
 
-/// Raised when a document cannot be read or decoded as valid UTF-8.
+/// Raised when a document cannot be resolved or decoded as valid UTF-8.
 final class TokenVisualizationException implements Exception {
   const TokenVisualizationException(this.message);
 
@@ -30,19 +33,35 @@ final class TokenVisualizationException implements Exception {
 final class TokenVisualizationReport {
   const TokenVisualizationReport({
     required this.path,
+    required this.title,
+    required this.resourceKind,
+    required this.scope,
     required this.profile,
     required this.charCount,
     required this.byteCount,
     required this.lineCount,
+    required this.excludedFrontmatterBytes,
     required this.tokens,
+    required this.bodyText,
+    required this.bodyBytes,
+    this.description,
+    this.descriptionChars,
   });
 
   final String path;
+  final String title;
+  final InstructionResourceKind resourceKind;
+  final String scope;
   final TokenizerProfile profile;
   final int charCount;
   final int byteCount;
   final int lineCount;
+  final int excludedFrontmatterBytes;
   final List<TokenSpan> tokens;
+  final String bodyText;
+  final Uint8List bodyBytes;
+  final String? description;
+  final int? descriptionChars;
 
   int get tokenCount => tokens.length;
 
@@ -50,6 +69,12 @@ final class TokenVisualizationReport {
     'schemaVersion': 1,
     'command': 'visualize tokens',
     'path': path,
+    'title': title,
+    'resourceKind': resourceKind.wireName,
+    'scope': scope,
+    if (description != null) 'description': description,
+    if (descriptionChars != null) 'descriptionChars': descriptionChars,
+    'excludedFrontmatterBytes': excludedFrontmatterBytes,
     'tokenizer': profile.toJson(),
     'counts': <String, int>{
       'tokens': tokenCount,
@@ -62,12 +87,25 @@ final class TokenVisualizationReport {
 
   String formatText() {
     final buffer = StringBuffer()
+      ..writeln('title: $title')
+      ..writeln('kind: ${resourceKind.wireName}')
       ..writeln('path: $path')
-      ..writeln('tokenizer: ${profile.id} (${profile.basis.wireName})')
-      ..writeln(
-        'counts: $tokenCount tokens, $charCount chars, '
-        '$byteCount bytes, $lineCount lines',
+      ..writeln('scope: $scope')
+      ..writeln('tokenizer: ${profile.id} (${profile.basis.wireName})');
+    if (descriptionChars != null) {
+      buffer.writeln(
+        'description: $descriptionChars chars (not tokenized)',
       );
+    }
+    if (excludedFrontmatterBytes > 0) {
+      buffer.writeln(
+        'excludedFrontmatterBytes: $excludedFrontmatterBytes',
+      );
+    }
+    buffer.writeln(
+      'counts: $tokenCount tokens, $charCount chars, '
+      '$byteCount bytes, $lineCount lines',
+    );
     if (tokens.isNotEmpty) {
       buffer.writeln('tokens:');
       for (final token in tokens) {
@@ -93,38 +131,58 @@ final class TokenVisualizationService {
         request.tokenizerProfile ?? TokenizerRegistry.defaultProfileId;
     final adapter = registry.resolve(profileId);
 
-    final path = request.path.trim();
-    if (path.isEmpty) {
-      throw const TokenVisualizationException('A file path is required.');
-    }
-
-    final file = fileSystem.file(path);
-    final entityType = fileSystem.typeSync(path, followLinks: true);
-    if (entityType == FileSystemEntityType.notFound) {
-      throw TokenVisualizationException('File not found: $path');
-    }
-    if (entityType != FileSystemEntityType.file) {
-      throw TokenVisualizationException('Expected a UTF-8 file path: $path');
-    }
-
-    final rawBytes = file.readAsBytesSync();
-    final String text;
+    final ResolvedInstructionDocument doc;
     try {
-      text = utf8.decode(rawBytes, allowMalformed: false);
-    } on FormatException catch (error) {
-      throw TokenVisualizationException(
-        'File is not valid UTF-8: $path (${error.message})',
+      doc = resolveInstructionDocument(
+        fileSystem: fileSystem,
+        inputPath: request.path,
+        explicitKind: request.resourceKind,
       );
+    } on InstructionResolutionException catch (error) {
+      throw TokenVisualizationException(error.message);
     }
 
-    final spans = adapter.encode(text);
+    final spans = adapter.encode(doc.bodyText);
     return TokenVisualizationReport(
-      path: path,
+      path: doc.resolvedPath,
+      title: doc.title,
+      resourceKind: doc.kind,
+      scope: doc.scope,
       profile: adapter.profile,
-      charCount: text.runes.length,
-      byteCount: rawBytes.length,
-      lineCount: _countLines(text),
+      charCount: doc.bodyText.runes.length,
+      byteCount: doc.bodyBytes.length,
+      lineCount: _countLines(doc.bodyText),
+      excludedFrontmatterBytes: doc.excludedFrontmatterBytes,
       tokens: spans,
+      bodyText: doc.bodyText,
+      bodyBytes: doc.bodyBytes,
+      description: doc.description,
+      descriptionChars: doc.descriptionChars,
+    );
+  }
+
+  /// Re-tokenizes an already-resolved report under another exact profile.
+  TokenVisualizationReport retokenize(
+    TokenVisualizationReport report,
+    String profileId,
+  ) {
+    final adapter = registry.resolve(profileId);
+    final spans = adapter.encode(report.bodyText);
+    return TokenVisualizationReport(
+      path: report.path,
+      title: report.title,
+      resourceKind: report.resourceKind,
+      scope: report.scope,
+      profile: adapter.profile,
+      charCount: report.charCount,
+      byteCount: report.byteCount,
+      lineCount: report.lineCount,
+      excludedFrontmatterBytes: report.excludedFrontmatterBytes,
+      tokens: spans,
+      bodyText: report.bodyText,
+      bodyBytes: report.bodyBytes,
+      description: report.description,
+      descriptionChars: report.descriptionChars,
     );
   }
 

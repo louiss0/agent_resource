@@ -23,6 +23,8 @@ void main() {
         'tokens',
         '--path',
         '/note.txt',
+        '--kind',
+        'raw',
         '--format',
         'text',
       ]);
@@ -43,6 +45,8 @@ void main() {
         'tokens',
         '--path',
         '/crlf.txt',
+        '--kind',
+        'raw',
         '--format',
         'json',
       ]);

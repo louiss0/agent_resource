@@ -6,6 +6,7 @@ import 'package:mamba/mamba.dart';
 
 import 'src/manual_docs.dart';
 import 'src/services/token_visualization_service.dart';
+import 'src/visualize/instruction_document.dart';
 import 'src/visualize/tokenizer.dart';
 
 /// Output format for `agent_resource visualize tokens`.
@@ -65,7 +66,7 @@ final class VisualizeCommand extends GroupCommand {
 final class VisualizeTokensCommand extends Command {
   VisualizeTokensCommand({required this.service})
     : super(
-        options: [_path, _tokenizer, _format],
+        options: [_path, _tokenizer, _kind, _format],
         longDescription:
             'Read a UTF-8 file without normalizing line endings, tokenize it '
             'with an exact local byte-level BPE profile, and report token '
@@ -120,6 +121,15 @@ final class VisualizeTokensCommand extends Command {
     description: 'Exact tokenizer profile id (default: openai:cl100k_base).',
   );
 
+  static final _kind = ChoiceOption(
+    'kind',
+    choices: InstructionResourceKind.values,
+    description:
+        'Explicit resource kind (skill, prompt, agent, context, or raw). '
+        'Omit to infer from SKILL.md directories, known Context filenames, '
+        'agents/*.md, prompts/*.md, or *.toml.',
+  );
+
   static final _format = ChoiceOption.withDefault(
     'format',
     choices: VisualizeOutputFormat.values,
@@ -142,6 +152,7 @@ final class VisualizeTokensCommand extends Command {
         TokenVisualizationRequest(
           path: valueOf(_path),
           tokenizerProfile: valueOf(_tokenizer),
+          resourceKind: valueOf(_kind),
         ),
       );
     } on UnsupportedTokenizerException catch (error) {
