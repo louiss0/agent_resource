@@ -4,7 +4,8 @@
 // Format: repeated [uint8 length][length raw token bytes] in rank order.
 
 const int o200kBaseVocabCount = 199998;
-const String o200kBaseVocabGzipSha256 = '5cc7082c6488caf71e8dba96b37184a7c788fff1b68e0e415869f6ef82844869';
+const String o200kBaseVocabGzipSha256 =
+    '5cc7082c6488caf71e8dba96b37184a7c788fff1b68e0e415869f6ef82844869';
 const Map<String, int> o200kBaseSpecialTokens = <String, int>{
   '<|endoftext|>': 199999,
   '<|endofprompt|>': 200018,

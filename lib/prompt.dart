@@ -20,6 +20,8 @@ import 'src/harness/harness_catalog.dart';
 import 'src/services/lifecycle_state_service.dart';
 import 'src/services/prompt_read_service.dart';
 import 'src/services/prompt_inspection_service.dart';
+import 'src/visualize/instruction_commands.dart';
+import 'src/visualize/instruction_document.dart';
 
 final class PromptCommand extends GroupCommand {
   PromptCommand(
@@ -28,6 +30,7 @@ final class PromptCommand extends GroupCommand {
     GuidedAuthoringService? guided,
     ConversionRestoreService? restore,
     fslib.FileSystem fileSystem = const local.LocalFileSystem(),
+    InstructionVisualizationSeam? visualization,
   }) : super(
          [
            PromptCreateCommand(
@@ -51,6 +54,26 @@ final class PromptCommand extends GroupCommand {
              fileSystem: fileSystem,
              guided: guided,
            ),
+           if (visualization != null) ...<Command>[
+             InstructionTokensCommand(
+               kind: InstructionResourceKind.prompt,
+               groupName: 'prompt',
+               service: visualization.service,
+               discovery: visualization.discovery,
+               picker: visualization.picker,
+               hasTerminal: visualization.hasTerminal,
+               fileSystem: fileSystem,
+             ),
+             InstructionViewCommand(
+               kind: InstructionResourceKind.prompt,
+               groupName: 'prompt',
+               service: visualization.service,
+               discovery: visualization.discovery,
+               picker: visualization.picker,
+               hasTerminal: visualization.hasTerminal,
+               fileSystem: fileSystem,
+             ),
+           ],
          ],
          longDescription:
              'Prompts are reusable instructions you invoke explicitly rather '

@@ -1,11 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:agent_resource/src/visualize/byte_level_bpe.dart';
-import 'package:agent_resource/src/visualize/cl100k_base_pack.dart';
-import 'package:agent_resource/src/visualize/mistral_tekken_pack.dart';
-import 'package:agent_resource/src/visualize/o200k_base_pack.dart';
-import 'package:agent_resource/src/visualize/tokenizer.dart';
+import 'package:agent_resource/tokenizer.dart';
+import 'package:agent_resource/tokenizer/cl100k_base_pack.dart';
+import 'package:agent_resource/tokenizer/mistral_tekken_pack.dart';
+import 'package:agent_resource/tokenizer/o200k_base_pack.dart';
 import 'package:test/test.dart';
 
 void main() {

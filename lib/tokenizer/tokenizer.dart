@@ -148,8 +148,9 @@ final class TokenizerRegistry {
   final Map<String, TokenizerAdapter> _adapters;
 
   /// Registered profile metadata in registration order.
-  List<TokenizerProfile> get profiles =>
-      _adapters.values.map((adapter) => adapter.profile).toList(growable: false);
+  List<TokenizerProfile> get profiles => _adapters.values
+      .map((adapter) => adapter.profile)
+      .toList(growable: false);
 
   /// Resolves [profileId] to an exact adapter, or throws
   /// [UnsupportedTokenizerException] with a plain explanation.

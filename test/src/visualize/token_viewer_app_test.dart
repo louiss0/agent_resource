@@ -1,6 +1,7 @@
 import 'package:agent_resource/src/services/token_visualization_service.dart';
+import 'package:agent_resource/src/visualize/instruction_document.dart';
 import 'package:agent_resource/src/visualize/token_viewer_app.dart';
-import 'package:agent_resource/src/visualize/tokenizer.dart';
+import 'package:agent_resource/tokenizer.dart';
 import 'package:file/memory.dart';
 import 'package:nocterm/nocterm.dart';
 import 'package:test/test.dart';
@@ -69,14 +70,20 @@ void main() {
     );
   });
 
-  group('TokenViewerApp (#261 & #262)', () {
-    test('renders title, stats grid, scope line, gutter, and toggles g/d', () async {
-      final report = service.visualize(
-        const TokenVisualizationRequest(
+  TokenVisualizationReport buildReport({bool showMetadata = false}) =>
+      service.visualize(
+        TokenVisualizationRequest(
           path: '/skills/demo',
+          command: 'skill tokens',
+          resourceKind: InstructionResourceKind.skill,
           tokenizerProfile: 'test:alpha',
+          showMetadata: showMetadata,
         ),
       );
+
+  group('TokenViewerApp (#261, #262, #266)', () {
+    test('renders title, stats grid, scope line, gutter, and toggles g/m', () async {
+      final report = buildReport(showMetadata: true);
 
       await testNocterm(
         'viewer stats and toggles',
@@ -97,29 +104,60 @@ void main() {
           expect(tester.terminalState, containsText('TOKENS ${report.tokenCount}'));
           expect(tester.terminalState, containsText('│'));
 
+          // Metadata panel starts visible with --show-metadata.
+          expect(tester.terminalState, containsText('metadata (not tokenized):'));
+          expect(tester.terminalState, containsText('demo-skill'));
+
           // Toggle gutter off with g.
           await tester.sendKey(LogicalKey.keyG);
           await tester.pump();
           expect(tester.terminalState, isNot(containsText('│')));
 
-          // Toggle description bar on with d (character length, not tokenized).
-          await tester.sendKey(LogicalKey.keyD);
+          // Toggle metadata panel off with m.
+          await tester.sendKey(LogicalKey.keyM);
           await tester.pump();
           expect(
             tester.terminalState,
-            containsText('description (24 chars, not tokenized)'),
+            isNot(containsText('metadata (not tokenized):')),
           );
+
+          // Toggle it back on.
+          await tester.sendKey(LogicalKey.keyM);
+          await tester.pump();
+          expect(tester.terminalState, containsText('metadata (not tokenized):'));
+        },
+      );
+    });
+
+    test('m does nothing without --show-metadata', () async {
+      final report = buildReport();
+
+      await testNocterm(
+        'viewer without metadata',
+        size: const Size(110, 24),
+        (tester) async {
+          await tester.pumpComponent(
+            TokenViewerApp(initialReport: report, service: service),
+          );
+          await tester.pump();
+
+          expect(
+            tester.terminalState,
+            isNot(containsText('metadata (not tokenized):')),
+          );
+          await tester.sendKey(LogicalKey.keyM);
+          await tester.pump();
+          expect(
+            tester.terminalState,
+            isNot(containsText('metadata (not tokenized):')),
+          );
+          expect(tester.terminalState, containsText('demo-skill'));
         },
       );
     });
 
     test('focuses tokenizer control, live-switches in picker, and cancels with esc', () async {
-      final report = service.visualize(
-        const TokenVisualizationRequest(
-          path: '/skills/demo',
-          tokenizerProfile: 'test:alpha',
-        ),
-      );
+      final report = buildReport();
       final betaReport = service.retokenize(report, 'test:beta');
 
       await testNocterm(

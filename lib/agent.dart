@@ -25,6 +25,8 @@ import 'agent_clone.dart';
 import 'agent_edit.dart';
 import 'agent_convert.dart';
 import 'src/services/parent_config_service.dart';
+import 'src/visualize/instruction_commands.dart';
+import 'src/visualize/instruction_document.dart';
 
 /// The output format selected by `--format`.
 enum OutputFormat { text, json }
@@ -56,6 +58,7 @@ final class AgentCommand extends GroupCommand {
     AgentConversionService? conversion,
     GuidedAuthoringService? guided,
     LifecycleConfirmation? confirmation,
+    InstructionVisualizationSeam? visualization,
   }) : super(
          _children(
            operation,
@@ -68,6 +71,7 @@ final class AgentCommand extends GroupCommand {
            conversion,
            guided,
            confirmation,
+           visualization,
          ),
          longDescription:
              'Agents are harness-native assistant definitions with their own '
@@ -89,6 +93,7 @@ final class AgentCommand extends GroupCommand {
     AgentConversionService? conversion,
     GuidedAuthoringService? guided,
     LifecycleConfirmation? confirmation,
+    InstructionVisualizationSeam? visualization,
   ) {
     final service =
         lifecycle ??
@@ -137,6 +142,26 @@ final class AgentCommand extends GroupCommand {
             parentConfig ?? ParentConfigService(fileSystem: service.fileSystem),
       ),
       LifecycleActionCommand.agentRecover(service, confirmation: confirmation),
+      if (visualization != null) ...<Command>[
+        InstructionTokensCommand(
+          kind: InstructionResourceKind.agent,
+          groupName: 'agent',
+          service: visualization.service,
+          discovery: visualization.discovery,
+          picker: visualization.picker,
+          hasTerminal: visualization.hasTerminal,
+          fileSystem: fileSystem,
+        ),
+        InstructionViewCommand(
+          kind: InstructionResourceKind.agent,
+          groupName: 'agent',
+          service: visualization.service,
+          discovery: visualization.discovery,
+          picker: visualization.picker,
+          hasTerminal: visualization.hasTerminal,
+          fileSystem: fileSystem,
+        ),
+      ],
     ];
   }
 

@@ -20,6 +20,8 @@ import 'skill_clone_command.dart';
 import 'skill_lifecycle_commands.dart';
 import 'skill_update_command.dart';
 import 'src/manual_docs.dart';
+import 'src/visualize/instruction_commands.dart';
+import 'src/visualize/instruction_document.dart';
 import 'skill_migrate_command.dart';
 
 typedef InspectOperation = String Function(String skill);
@@ -35,6 +37,7 @@ final class SkillCommand extends GroupCommand {
     GuidedAuthoringService? guided,
     void Function(int verbosity)? recordVerbosity,
     LifecycleConfirmation? confirmation,
+    InstructionVisualizationSeam? visualization,
   }) : super(
          _children(
            inspect ?? ((skill) => inspectSkill(skill, fs: fileSystem)),
@@ -44,6 +47,7 @@ final class SkillCommand extends GroupCommand {
            fileSystem,
            recordVerbosity,
            confirmation,
+           visualization,
          ),
          longDescription:
              'Skills are reusable instruction packages that a coding harness '
@@ -63,6 +67,7 @@ final class SkillCommand extends GroupCommand {
     fslib.FileSystem fileSystem,
     void Function(int)? recordVerbosity,
     LifecycleConfirmation? confirmation,
+    InstructionVisualizationSeam? visualization,
   ) {
     final service = lifecycle ?? SkillLifecycleService(fileSystem: fileSystem);
     final reader = read ?? PromptReadService(fileSystem: fileSystem);
@@ -121,6 +126,26 @@ final class SkillCommand extends GroupCommand {
         service,
         confirmation: confirmation ?? interactiveGuidedConfirmation,
       ),
+      if (visualization != null) ...<Command>[
+        InstructionTokensCommand(
+          kind: InstructionResourceKind.skill,
+          groupName: 'skill',
+          service: visualization.service,
+          discovery: visualization.discovery,
+          picker: visualization.picker,
+          hasTerminal: visualization.hasTerminal,
+          fileSystem: fileSystem,
+        ),
+        InstructionViewCommand(
+          kind: InstructionResourceKind.skill,
+          groupName: 'skill',
+          service: visualization.service,
+          discovery: visualization.discovery,
+          picker: visualization.picker,
+          hasTerminal: visualization.hasTerminal,
+          fileSystem: fileSystem,
+        ),
+      ],
     ];
   }
 

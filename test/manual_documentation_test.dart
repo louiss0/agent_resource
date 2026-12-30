@@ -77,6 +77,11 @@ const _matrix = <String, _Applicability>{
   'agent_resource prompt conversion recover': _leafStateMutate,
   'agent_resource prompt conversion restore': _leafStateMutate,
   'agent_resource prompt conversion cleanup': _leafStateMutate,
+  'agent_resource prompt tokens': _leafReadJson,
+  'agent_resource prompt view': _Applicability(
+    readsOrValidates: true,
+    interactive: true,
+  ),
 
   // authoring family
   'agent_resource authoring': _group,
@@ -108,6 +113,11 @@ const _matrix = <String, _Applicability>{
   'agent_resource skill backup restore': _leafStateMutateInteractive,
   'agent_resource skill backup cleanup': _leafStateMutateInteractive,
   'agent_resource skill recover': _leafStateMutateInteractive,
+  'agent_resource skill tokens': _leafReadJson,
+  'agent_resource skill view': _Applicability(
+    readsOrValidates: true,
+    interactive: true,
+  ),
 
   // agent family
   'agent_resource agent': _group,
@@ -132,15 +142,14 @@ const _matrix = <String, _Applicability>{
   'agent_resource agent backup restore': _leafStateMutateInteractive,
   'agent_resource agent backup cleanup': _leafStateMutateInteractive,
   'agent_resource agent recover': _leafStateMutateInteractive,
-
-  // support
-  'agent_resource support': _leafReadJson,
-  'agent_resource visualize': _group,
-  'agent_resource visualize tokens': _leafReadJson,
-  'agent_resource visualize view': _Applicability(
+  'agent_resource agent tokens': _leafReadJson,
+  'agent_resource agent view': _Applicability(
     readsOrValidates: true,
     interactive: true,
   ),
+
+  // support
+  'agent_resource support': _leafReadJson,
 
   // transfer family
   'agent_resource transfer': _group,
@@ -202,6 +211,11 @@ const _matrix = <String, _Applicability>{
   'agent_resource context edit': _leafMutateInteractive,
   'agent_resource context delete': _leafMutateInteractive,
   'agent_resource context inject': _leafMutateInteractive,
+  'agent_resource context tokens': _leafReadJson,
+  'agent_resource context view': _Applicability(
+    readsOrValidates: true,
+    interactive: true,
+  ),
 
   // plugin family
   'agent_resource plugin': _group,
@@ -365,7 +379,7 @@ void main() {
     };
   });
 
-  test('manual command generates 119 pages and guards overwrites', () async {
+  test('manual command generates 127 pages and guards overwrites', () async {
     final temp = Directory.systemTemp.createTempSync('agent_resource_manual_');
     addTearDown(() => temp.deleteSync(recursive: true));
     final outRoot = p.join(temp.path, 'man');
@@ -388,7 +402,7 @@ void main() {
     final man7 = Directory(p.join(outRoot, 'man7'))
         .listSync()
         .whereType<File>();
-    expect(man1, hasLength(116));
+    expect(man1, hasLength(121));
     expect(man5, hasLength(3));
     expect(man7, hasLength(3));
 

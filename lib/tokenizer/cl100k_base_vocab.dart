@@ -4,7 +4,8 @@
 // Format: repeated [uint8 length][length raw token bytes] in rank order.
 
 const int cl100kBaseVocabCount = 100256;
-const String cl100kBaseVocabGzipSha256 = '7443880fbfcdb3821ed1938c5c333637697df7036b5d9bac41ff7b759518e347';
+const String cl100kBaseVocabGzipSha256 =
+    '7443880fbfcdb3821ed1938c5c333637697df7036b5d9bac41ff7b759518e347';
 const Map<String, int> cl100kBaseSpecialTokens = <String, int>{
   '<|endoftext|>': 100257,
   '<|fim_prefix|>': 100258,

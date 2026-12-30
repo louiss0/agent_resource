@@ -4,7 +4,8 @@
 // Format: repeated [uint8 length][length raw token bytes] in rank order.
 
 const int mistralTekkenVocabCount = 130072;
-const String mistralTekkenVocabGzipSha256 = '5cef9455a1f2fa560f3fa95dad0e6a858178b2d8a23128548e5fea3d9144ed87';
+const String mistralTekkenVocabGzipSha256 =
+    '5cef9455a1f2fa560f3fa95dad0e6a858178b2d8a23128548e5fea3d9144ed87';
 const String mistralTekkenVocabGzipBase64 =
     'H4sIAAAAAAAC/4S9CXgc55kmlvr+qmoA8uzOZrPZJJtky7RneFgEcx+y5VmQomR6RIkjUNbOmB66'
     '0F3oLqK6q10HwKaGCQ7epKyLlEiJlEgLPMUDIAEKvBNDmsxsEhCYWRqAlaMpCqREQHHu+3rfv5qe'

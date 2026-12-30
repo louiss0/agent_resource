@@ -13,6 +13,8 @@ import 'src/services/context_template_authoring_service.dart';
 import 'context_delete_command.dart';
 import 'components/installation_approval.dart';
 import 'components/trelis_prompt_session.dart';
+import 'src/visualize/instruction_commands.dart';
+import 'src/visualize/instruction_document.dart';
 
 /// The singular `context` group for reusable templates and injection.
 final class ContextCommand extends GroupCommand {
@@ -27,6 +29,7 @@ final class ContextCommand extends GroupCommand {
     ContextTemplateSelection? templateSelection,
     bool Function()? hasTerminal,
     TrelisPromptSession? promptSession,
+    InstructionVisualizationSeam? visualization,
   }) : super(
          _children(
            contextTemplates,
@@ -39,6 +42,7 @@ final class ContextCommand extends GroupCommand {
            templateSelection,
            hasTerminal,
            promptSession,
+           visualization,
          ),
          longDescription:
              'Context templates are reusable Markdown bodies you inject into '
@@ -59,6 +63,7 @@ final class ContextCommand extends GroupCommand {
     ContextTemplateSelection? templateSelection,
     bool Function()? hasTerminal,
     TrelisPromptSession? promptSession,
+    InstructionVisualizationSeam? visualization,
   ) {
     final service =
         contextTemplates ?? ContextTemplateService(fileSystem: fileSystem);
@@ -95,6 +100,26 @@ final class ContextCommand extends GroupCommand {
             approval: injectApproval,
             promptSession: promptSession,
           ),
+      if (visualization != null) ...<Command>[
+        InstructionTokensCommand(
+          kind: InstructionResourceKind.context,
+          groupName: 'context',
+          service: visualization.service,
+          discovery: visualization.discovery,
+          picker: visualization.picker,
+          hasTerminal: visualization.hasTerminal,
+          fileSystem: fileSystem,
+        ),
+        InstructionViewCommand(
+          kind: InstructionResourceKind.context,
+          groupName: 'context',
+          service: visualization.service,
+          discovery: visualization.discovery,
+          picker: visualization.picker,
+          hasTerminal: visualization.hasTerminal,
+          fileSystem: fileSystem,
+        ),
+      ],
     ];
   }
 

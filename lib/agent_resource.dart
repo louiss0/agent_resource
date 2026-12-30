@@ -13,7 +13,6 @@ import 'transfer.dart';
 import 'pack.dart';
 import 'prompt.dart';
 import 'mcp.dart';
-import 'visualize.dart';
 import 'src/diagnostics/app_diagnostics.dart';
 import 'src/services/acquisition_service.dart';
 import 'src/services/conversion_coordinator_service.dart';
@@ -40,6 +39,9 @@ import 'src/manual_pages.dart';
 import 'src/services/skill_lifecycle_service.dart';
 import 'src/services/token_visualization_service.dart';
 import 'src/transfer/transfer_interaction.dart';
+import 'src/visualize/instruction_commands.dart';
+import 'src/visualize/instruction_discovery.dart';
+import 'src/agent_inventory.dart';
 
 import 'context.dart';
 import 'context_inject.dart';
@@ -98,6 +100,8 @@ Executor createExecutor({
   InstallationApprovalComponent? contextInjectApproval,
   ContextTemplateSelection? contextTemplateSelection,
   TokenVisualizationService? tokenVisualization,
+  InstructionDiscoveryService? instructionDiscovery,
+  InstructionCandidatePicker? instructionCandidatePicker,
   bool Function()? contextHasTerminal,
   HelpPresentation? helpPresentation,
   Map<String, String>? configurationEnvironment,
@@ -154,6 +158,30 @@ Executor createExecutor({
         diagnostics: diagnostics,
         state: lifecycleState,
       );
+  final skillLifecycleService =
+      skillLifecycle ??
+      SkillLifecycleService(
+        fileSystem: fileSystem,
+        log: diagnostics,
+        state: lifecycleState,
+        acquisition: acquisition,
+      );
+  final promptReadService =
+      promptRead ?? PromptReadService(fileSystem: fileSystem);
+  final InstructionVisualizationSeam visualization = (
+    service:
+        tokenVisualization ?? TokenVisualizationService(fileSystem: fileSystem),
+    discovery:
+        instructionDiscovery ??
+        InstructionDiscoveryService(
+          fileSystem: fileSystem,
+          skills: skillLifecycleService,
+          prompts: promptReadService,
+          agents: listNativeAgents,
+        ),
+    picker: instructionCandidatePicker ?? interactiveInstructionCandidate,
+    hasTerminal: hasTerminal,
+  );
   return Executor(
     'agent_resource',
     'Manage resources consumed by AI coding harnesses.',
@@ -237,9 +265,10 @@ registered surface of one group.''',
               io: LifecycleIO(fs: fileSystem),
               state: lifecycleState,
             ),
-        read: promptRead,
+        read: promptReadService,
         guided: guidedService,
         fileSystem: fileSystem,
+        visualization: visualization,
       ),
       AuthoringCommand(
         authoringRecovery ??
@@ -251,18 +280,12 @@ registered surface of one group.''',
         fileSystem: fileSystem,
       ),
       SkillCommand(
-        lifecycle:
-            skillLifecycle ??
-            SkillLifecycleService(
-              fileSystem: fileSystem,
-              log: diagnostics,
-              state: lifecycleState,
-              acquisition: acquisition,
-            ),
+        lifecycle: skillLifecycleService,
         guided: guidedService,
         fileSystem: fileSystem,
         recordVerbosity: recordVerbosity,
         confirmation: prompts.confirmation,
+        visualization: visualization,
       ),
       AgentCommand(
         fileSystem: fileSystem,
@@ -273,12 +296,9 @@ registered surface of one group.''',
         conversion: agentConversion,
         guided: guidedService,
         confirmation: prompts.confirmation,
+        visualization: visualization,
       ),
       SupportCommand(),
-      VisualizeCommand(
-        service: tokenVisualization,
-        fileSystem: fileSystem,
-      ),
       TransferCommand(
         state: lifecycleState,
         fileSystem: fileSystem,
@@ -330,6 +350,7 @@ registered surface of one group.''',
             contextTemplateSelection ?? prompts.contextTemplateSelect,
         hasTerminal: contextHasTerminal,
         promptSession: prompts.session,
+        visualization: visualization,
       ),
       PluginCommand(
         scaffold: pluginScaffold,

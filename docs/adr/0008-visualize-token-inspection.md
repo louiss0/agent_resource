@@ -1,6 +1,8 @@
 # ADR-0008: Visualize token inspection design
 
-Status: accepted (design locked via prototypes; implementation pending)
+Status: accepted (design locked via prototypes; backend, interaction, and
+measurement decisions remain authoritative — the command surface, report
+contract, and description toggle are superseded by ADR-0009)
 
 ## Context
 

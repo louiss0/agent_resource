@@ -3419,6 +3419,26 @@ const _piProviderOnlyFields = <String>{
   'run_in_background',
 };
 
+/// Every top-level field name the Pi profile recognizes, including
+/// provider-observed fields that stay outside the common union schema.
+const _piAllFields = <String>{
+  ..._piKnownFields,
+  ..._piProviderOnlyFields,
+};
+
+/// The documented native top-level field names for one Agent harness
+/// profile. Read-only consumers such as visualization use this set to
+/// distinguish declared native fields from unknown metadata.
+Set<String> agentKnownFieldNames(AgentHarness harness) => switch (harness) {
+  AgentHarness.claude => _claudeKnownFields,
+  AgentHarness.codex => _codexKnownFields,
+  AgentHarness.pi => _piAllFields,
+  AgentHarness.antigravity =>
+    HarnessCatalog.instance
+        .agentSpecById(HarnessId.antigravity)
+        .documentedFrontmatterFields,
+};
+
 const _piToolCatalog = <String>{'read', 'grep', 'find', 'ls'};
 
 const _piThinkingLevels = <String>{

@@ -343,6 +343,41 @@ Where one effective value came from: an explicit argument, project
 configuration, user configuration, pack configuration, path detection, or a
 built-in default.
 
+**Resource-centered token visualization**:
+The `tokens` and `view` subcommands on the Skill, Prompt, Agent, and Context
+groups that resolve one Instruction resource through its native identity and
+report exact local token counts for its instruction body only. It replaced
+the removed top-level `visualize` group and its raw-path `--kind` surface
+(ADR-0009).
+_Avoid_: visualize group, raw visualization
+
+**Visualization discovery**:
+The read-only name- and path-based candidate search behind omitted-position
+and name-position visualization commands. It traverses the same native
+inventories as lifecycle commands, filters candidates by validity, scope,
+and harness lens, deduplicates by normalized path, and never executes
+resources, probes runtimes, mutates state, or claims activation.
+
+**Resource-name resolution**:
+The exact, case-sensitive, whitespace-trimmed lookup that maps one positional
+name to visualization candidates. Identity is the declared native metadata
+name when present, otherwise a deterministic filesystem fallback: Skill
+directory name, Prompt template filename stem, or Agent definition filename
+stem. There is no substring, prefix, fuzzy, or ranked matching.
+
+**Visualization metadata**:
+The parsed non-body fields of a Skill, Prompt, or Agent resource — frontmatter
+or native definition fields — disclosed only under `--show-metadata`. It
+never enters token counts, spans, or byte counts, and unknown fields are
+reported as structured non-fatal warnings. Context files have no
+visualization metadata.
+
+**Harness/scope lens**:
+The `--harness` and `--scope` filters that narrow visualization discovery,
+validity, and known-metadata-field judgments to selected consuming harnesses
+and installation scopes. A lens is an inspection filter, never a claim of
+runtime activation or loading.
+
 ## Documentation
 
 **Canonical command spelling**:

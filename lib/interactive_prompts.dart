@@ -10,6 +10,7 @@ import 'components/trelis_prompt_adapter.dart';
 import 'components/trelis_prompt_session.dart';
 import 'src/diagnostics/app_diagnostics.dart';
 import 'src/services/pack_lifecycle_service.dart';
+import 'src/visualize/instruction_discovery.dart';
 
 /// The composition-layer prompt adapters.
 ///
@@ -86,6 +87,22 @@ Future<String?> interactivePackChoice(
   final result = await session.select<String>(label, [
     for (final choice in choices) Choice<String>(choice, choice),
   ]);
+  return session.valueOrNull(result);
+}
+
+/// Asks the operator to pick one discovered instruction resource.
+Future<InstructionCandidate?> interactiveInstructionCandidate(
+  List<InstructionCandidate> candidates,
+) async {
+  if (candidates.isEmpty) return null;
+  final session = TrelisPromptSession();
+  final result = await session.select<InstructionCandidate>(
+    'Select an instruction resource',
+    [
+      for (final candidate in candidates)
+        Choice<InstructionCandidate>(candidate, candidate.label),
+    ],
+  );
   return session.valueOrNull(result);
 }
 

@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:nocterm/nocterm.dart';
 
 import '../services/token_visualization_service.dart';
-import 'tokenizer.dart';
+import '../../tokenizer.dart';
 
 /// Focus contexts for the token viewer (ADR-0008, #262).
 enum ViewerFocus {
@@ -64,7 +64,11 @@ List<VisualTokenLine> buildVisualTokenLines(
 
   for (var tokenIndex = 0; tokenIndex < tokens.length; tokenIndex++) {
     final span = tokens[tokenIndex];
-    final slice = Uint8List.sublistView(bodyBytes, span.startByte, span.endByte);
+    final slice = Uint8List.sublistView(
+      bodyBytes,
+      span.startByte,
+      span.endByte,
+    );
     final chunk = utf8.decode(slice, allowMalformed: true);
     var cursor = 0;
     while (cursor < chunk.length) {
@@ -144,11 +148,13 @@ final class _TokenViewerAppState extends State<TokenViewerApp> {
 
   ViewerFocus _focus = ViewerFocus.file;
   bool _showGutter = true;
-  bool _showDescription = false;
+  bool _showMetadata = false;
   bool _pickerOpen = false;
   int _pickerIndex = 0;
   String? _profileBeforePicker;
   int _scrollOffset = 0;
+
+  bool get _hasMetadata => _report.metadata != null;
 
   @override
   void initState() {
@@ -158,6 +164,7 @@ final class _TokenViewerAppState extends State<TokenViewerApp> {
     _lines = buildVisualTokenLines(_report.bodyBytes, _report.tokens);
     final idx = _profiles.indexWhere((p) => p.id == _report.profile.id);
     _pickerIndex = idx >= 0 ? idx : 0;
+    _showMetadata = _hasMetadata;
   }
 
   void _applyProfile(String profileId) {
@@ -239,8 +246,8 @@ final class _TokenViewerAppState extends State<TokenViewerApp> {
       setState(() => _showGutter = !_showGutter);
       return true;
     }
-    if (key == LogicalKey.keyD) {
-      setState(() => _showDescription = !_showDescription);
+    if (key == LogicalKey.keyM && _hasMetadata) {
+      setState(() => _showMetadata = !_showMetadata);
       return true;
     }
     if (key == LogicalKey.tab || key == LogicalKey.keyT) {
@@ -300,7 +307,7 @@ final class _TokenViewerAppState extends State<TokenViewerApp> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Component>[
         _buildTitleBar(),
-        if (_showDescription) _buildDescriptionBar(),
+        if (_showMetadata && _hasMetadata) _buildMetadataPanel(),
         Expanded(child: _buildBodyView()),
         _buildStatsBar(),
       ],
@@ -336,7 +343,7 @@ final class _TokenViewerAppState extends State<TokenViewerApp> {
             ),
           ),
           const Text(
-            'g:gutter  d:desc  tab/t:tokenizer  q:quit',
+            'g:gutter  m:metadata  tab/t:tokenizer  q:quit',
             style: TextStyle(color: Color.fromRGB(160, 174, 192)),
           ),
         ],
@@ -344,18 +351,47 @@ final class _TokenViewerAppState extends State<TokenViewerApp> {
     );
   }
 
-  Component _buildDescriptionBar() {
-    final desc = _report.description;
-    final chars = _report.descriptionChars ?? 0;
-    final label = desc == null
-        ? 'description: (none, not tokenized)'
-        : 'description ($chars chars, not tokenized): $desc';
+  Component _buildMetadataPanel() {
+    final metadata = _report.metadata!;
+    final lines = <String>['metadata (not tokenized):'];
+    if (metadata.isEmpty) {
+      lines.add('  (empty)');
+    } else {
+      for (final entry in metadata.entries) {
+        lines.add('  ${entry.key}: ${jsonEncode(entry.value)}');
+      }
+    }
+    final unknown = _report.unknownMetadata;
+    if (unknown != null) {
+      lines.add(
+        unknown.isEmpty
+            ? 'unknownMetadata: (none)'
+            : 'unknownMetadata: ${unknown.join(', ')}',
+      );
+    }
+    final tools = _report.tools;
+    if (tools != null) {
+      lines.add('tools (declared metadata, not runtime availability):');
+      for (final key in const ['allowed', 'disallowed', 'excluded']) {
+        final value = tools[key];
+        lines.add(
+          '  $key: '
+          '${value is List && value.isNotEmpty ? value.join(', ') : '(none)'}',
+        );
+      }
+    }
     return Container(
       decoration: const BoxDecoration(color: Color.fromRGB(40, 44, 58)),
       padding: const EdgeInsets.symmetric(horizontal: 1),
-      child: Text(
-        label,
-        style: const TextStyle(color: Color.fromRGB(210, 220, 235)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Component>[
+          for (final line in lines)
+            Text(
+              line,
+              style: const TextStyle(color: Color.fromRGB(210, 220, 235)),
+            ),
+        ],
       ),
     );
   }

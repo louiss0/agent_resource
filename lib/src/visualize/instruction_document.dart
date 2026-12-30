@@ -6,20 +6,23 @@ import 'package:path/path.dart' as p;
 import 'package:toml/toml.dart';
 import 'package:yaml/yaml.dart';
 
-/// Recognized instruction resource kinds for token visualization (ADR-0007/0008).
+import '../harness/context_harness_spec.dart';
+import '../prompt/prompt_contracts.dart';
+
+/// Recognized instruction resource kinds for token visualization (ADR-0009).
 enum InstructionResourceKind {
   skill('skill'),
   prompt('prompt'),
   agent('agent'),
-  context('context'),
-  raw('raw');
+  context('context');
 
   const InstructionResourceKind(this.wireName);
 
   final String wireName;
 }
 
-/// Raised when an input path cannot be resolved unambiguously to a document.
+/// Raised when an input path cannot be resolved to the command's resource
+/// form or decoded as a structurally resolvable instruction document.
 final class InstructionResolutionException implements Exception {
   const InstructionResolutionException(this.message);
 
@@ -38,47 +41,72 @@ final class ResolvedInstructionDocument {
     required this.bodyText,
     required this.bodyBytes,
     required this.excludedFrontmatterBytes,
-    this.description,
+    required this.metadata,
+    this.promptForm,
   });
 
+  /// Absolute normalized path of the resolved instruction file.
   final String resolvedPath;
   final InstructionResourceKind kind;
   final String title;
   final String bodyText;
   final Uint8List bodyBytes;
   final int excludedFrontmatterBytes;
-  final String? description;
 
-  /// Character length of frontmatter `description`, never tokenized.
-  int? get descriptionChars => description?.runes.length;
+  /// Complete parsed native metadata as JSON-compatible values, or `null`
+  /// for Context files which have no metadata surface. Empty maps are
+  /// meaningful: the resource simply declares no metadata.
+  final Map<String, Object?>? metadata;
 
-  /// Canonical scope disclosure per ADR-0008.
+  /// The native Prompt form for Skill and Prompt lenses; `null` otherwise.
+  final PromptForm? promptForm;
+
+  /// Canonical scope disclosure per ADR-0008/0009.
   static const String bodyOnlyScope = 'body only, harness overhead excluded';
 
-  String get scope => kind == InstructionResourceKind.raw
-      ? 'raw file (no frontmatter separation)'
-      : bodyOnlyScope;
+  String get scope => bodyOnlyScope;
 }
 
-const Set<String> _contextFileNames = <String>{
-  'agents.md',
-  'claude.md',
-  'gemini.md',
+/// Basenames that mark a regular file as a recognized Context file.
+///
+/// Catalog-backed names derive from the registered Context harness facets;
+/// the legacy names remain recognized for explicit paths and unfiltered
+/// discovery but have no catalog backing.
+final Set<String> contextFileNames = () {
+  final names = <String>{
+    for (final spec in contextHarnessFacets.values)
+      for (final target in spec.targets.values)
+        p.basename(target.segments.last).toLowerCase(),
+    'codex.md',
+    'context.md',
+    'copilot.md',
+  };
+  return Set<String>.unmodifiable(names);
+}();
+
+/// The legacy Context names recognized only when no harness filter applies.
+const Set<String> legacyContextFileNames = <String>{
   'codex.md',
   'context.md',
   'copilot.md',
 };
 
-/// Resolves a Skill directory, Prompt, Agent definition, or Context file
-/// into its instruction body with frontmatter excluded from tokenization.
+/// Resolves one input path under the command's strict resource lens into its
+/// instruction body with metadata excluded from tokenization.
+///
+/// Explicit paths are checked for the resource form but are not required to
+/// pass native harness validation; they must be readable, valid UTF-8, and
+/// sufficiently structurally resolvable to identify the instruction body.
 ResolvedInstructionDocument resolveInstructionDocument({
   required FileSystem fileSystem,
   required String inputPath,
-  InstructionResourceKind? explicitKind,
+  required InstructionResourceKind kind,
 }) {
   final trimmed = inputPath.trim();
   if (trimmed.isEmpty) {
-    throw const InstructionResolutionException('A file or directory path is required.');
+    throw const InstructionResolutionException(
+      'A resource name, path, or discovery selection is required.',
+    );
   }
 
   final entityType = fileSystem.typeSync(trimmed, followLinks: true);
@@ -86,58 +114,93 @@ ResolvedInstructionDocument resolveInstructionDocument({
     throw InstructionResolutionException('Path not found: $trimmed');
   }
 
-  String targetPath = trimmed;
-  InstructionResourceKind kind;
-
-  if (entityType == FileSystemEntityType.directory) {
-    final skillFile = _findSkillFileInDirectory(fileSystem, trimmed);
-    if (skillFile == null) {
-      throw InstructionResolutionException(
-        'Cannot resolve directory "$trimmed": no SKILL.md found. '
-        'Pass a Skill directory containing SKILL.md, or a specific '
-        'Prompt, Agent definition, or Context file path.',
-      );
-    }
-    targetPath = skillFile;
-    kind = explicitKind ?? InstructionResourceKind.skill;
-  } else if (entityType == FileSystemEntityType.file) {
-    kind = explicitKind ?? _inferKindFromPath(trimmed);
-  } else {
-    throw InstructionResolutionException(
-      'Expected a file or Skill directory: $trimmed',
-    );
+  String targetPath;
+  switch (kind) {
+    case InstructionResourceKind.skill:
+      if (entityType == FileSystemEntityType.directory) {
+        final skillFile = _findNamedFileInDirectory(
+          fileSystem,
+          trimmed,
+          'skill.md',
+        );
+        if (skillFile == null) {
+          throw InstructionResolutionException(
+            'Cannot resolve directory "$trimmed" as a Skill: no SKILL.md '
+            'found. A Skill is a directory containing SKILL.md or a direct '
+            'SKILL.md file.',
+          );
+        }
+        targetPath = skillFile;
+      } else if (entityType == FileSystemEntityType.file &&
+          p.basename(trimmed).toLowerCase() == 'skill.md') {
+        targetPath = trimmed;
+      } else {
+        throw InstructionResolutionException(_formMessage(kind, trimmed));
+      }
+    case InstructionResourceKind.prompt:
+      if (entityType == FileSystemEntityType.directory) {
+        final skillFile = _findNamedFileInDirectory(
+          fileSystem,
+          trimmed,
+          'skill.md',
+        );
+        if (skillFile == null) {
+          throw InstructionResolutionException(
+            'Cannot resolve directory "$trimmed" as a Prompt: no SKILL.md '
+            'found. A Prompt is a skill-backed package directory containing '
+            'SKILL.md or a Markdown template file.',
+          );
+        }
+        targetPath = skillFile;
+      } else if (entityType == FileSystemEntityType.file &&
+          p.extension(trimmed).toLowerCase() == '.md') {
+        targetPath = trimmed;
+      } else {
+        throw InstructionResolutionException(_formMessage(kind, trimmed));
+      }
+    case InstructionResourceKind.agent:
+      if (entityType == FileSystemEntityType.file &&
+          const {'.md', '.toml'}.contains(p.extension(trimmed).toLowerCase())) {
+        targetPath = trimmed;
+      } else {
+        throw InstructionResolutionException(_formMessage(kind, trimmed));
+      }
+    case InstructionResourceKind.context:
+      if (entityType == FileSystemEntityType.file &&
+          contextFileNames.contains(p.basename(trimmed).toLowerCase())) {
+        targetPath = trimmed;
+      } else {
+        throw InstructionResolutionException(_formMessage(kind, trimmed));
+      }
   }
 
-  final rawBytes = fileSystem.file(targetPath).readAsBytesSync();
+  final resolvedPath = fileSystem.path.normalize(
+    fileSystem.path.absolute(targetPath),
+  );
+  final rawBytes = fileSystem.file(resolvedPath).readAsBytesSync();
   final String text;
   try {
     text = utf8.decode(rawBytes, allowMalformed: false);
   } on FormatException catch (error) {
     throw InstructionResolutionException(
-      'File is not valid UTF-8: $targetPath (${error.message})',
+      'File is not valid UTF-8: $resolvedPath (${error.message})',
     );
   }
 
-  final fallbackTitle = _fallbackTitle(targetPath, kind);
-
-  if (kind == InstructionResourceKind.raw) {
-    return ResolvedInstructionDocument(
-      resolvedPath: targetPath,
-      kind: kind,
-      title: fallbackTitle,
-      bodyText: text,
-      bodyBytes: Uint8List.fromList(rawBytes),
-      excludedFrontmatterBytes: 0,
-    );
-  }
+  final fallbackTitle = _fallbackTitle(resolvedPath, kind);
 
   if (kind == InstructionResourceKind.agent &&
-      p.extension(targetPath).toLowerCase() == '.toml') {
-    return _resolveTomlAgent(targetPath, text, rawBytes.length, fallbackTitle);
+      p.extension(resolvedPath).toLowerCase() == '.toml') {
+    return _resolveTomlAgent(
+      resolvedPath: resolvedPath,
+      text: text,
+      rawBytes: rawBytes,
+      fallbackTitle: fallbackTitle,
+    );
   }
 
   return _resolveMarkdownDocument(
-    resolvedPath: targetPath,
+    resolvedPath: resolvedPath,
     kind: kind,
     text: text,
     rawBytes: rawBytes,
@@ -145,87 +208,94 @@ ResolvedInstructionDocument resolveInstructionDocument({
   );
 }
 
-String? _findSkillFileInDirectory(FileSystem fs, String dirPath) {
+String _formMessage(InstructionResourceKind kind, String path) =>
+    '"$path" is not a recognizable ${kind.wireName} resource. '
+    '${switch (kind) {
+      InstructionResourceKind.skill => 'A Skill is a directory containing SKILL.md or a direct SKILL.md file.',
+      InstructionResourceKind.prompt => 'A Prompt is a skill-backed package directory containing SKILL.md '
+          'or a Markdown template file.',
+      InstructionResourceKind.agent => 'An Agent definition is a Markdown or TOML file.',
+      InstructionResourceKind.context => 'A Context file is a regular file named one of the recognized '
+          'Context filenames (AGENTS.md, CLAUDE.md, GEMINI.md, and related '
+          'variants).',
+    }}';
+
+String? _findNamedFileInDirectory(
+  FileSystem fs,
+  String dirPath,
+  String fileName,
+) {
   final dir = fs.directory(dirPath);
   for (final entity in dir.listSync(followLinks: false)) {
-    if (entity is File && p.basename(entity.path).toLowerCase() == 'skill.md') {
+    if (entity is File && p.basename(entity.path).toLowerCase() == fileName) {
       return entity.path;
     }
   }
   return null;
 }
 
-InstructionResourceKind _inferKindFromPath(String filePath) {
-  final base = p.basename(filePath).toLowerCase();
-  if (base == 'skill.md') return InstructionResourceKind.skill;
-  if (_contextFileNames.contains(base)) return InstructionResourceKind.context;
-  if (p.extension(base) == '.toml') return InstructionResourceKind.agent;
-
-  final segments = p
-      .split(filePath)
-      .map((s) => s.toLowerCase())
-      .toList(growable: false);
-  if (p.extension(base) == '.md') {
-    for (var i = segments.length - 2; i >= 0; i--) {
-      final seg = segments[i];
-      if (seg == 'agents') return InstructionResourceKind.agent;
-      if (seg == 'prompts' || seg == 'commands') {
-        return InstructionResourceKind.prompt;
-      }
-    }
-  }
-
-  throw InstructionResolutionException(
-    'Ambiguous or unrecognized input "$filePath". '
-    'Pass a Skill directory, a recognized resource path '
-    '(SKILL.md, AGENTS.md, CLAUDE.md, agents/*.md, prompts/*.md, *.toml), '
-    'or specify --kind skill|prompt|agent|context|raw.',
-  );
-}
-
 String _fallbackTitle(String targetPath, InstructionResourceKind kind) {
-  if (kind == InstructionResourceKind.skill) {
+  final isPackageDir =
+      kind == InstructionResourceKind.skill ||
+      (kind == InstructionResourceKind.prompt &&
+          p.basename(targetPath).toLowerCase() == 'skill.md');
+  if (isPackageDir) {
     final parent = p.basename(p.dirname(targetPath));
     if (parent.isNotEmpty && parent != '.' && parent != p.separator) {
       return parent;
     }
   }
-  return p.basename(targetPath);
+  return p.basenameWithoutExtension(targetPath);
 }
 
-ResolvedInstructionDocument _resolveTomlAgent(
-  String targetPath,
-  String text,
-  int totalBytes,
-  String fallbackTitle,
-) {
+/// Top-level TOML fields that carry the instruction body rather than
+/// metadata. Alternative spellings already accepted by the application stay
+/// body fields.
+const _tomlInstructionFields = <String>{
+  'developer_instructions',
+  'instructions',
+};
+
+ResolvedInstructionDocument _resolveTomlAgent({
+  required String resolvedPath,
+  required String text,
+  required List<int> rawBytes,
+  required String fallbackTitle,
+}) {
   final Map<String, dynamic> doc;
   try {
     doc = TomlDocument.parse(text).toMap();
   } on TomlParserException catch (error) {
     throw InstructionResolutionException(
-      'Invalid TOML agent definition "$targetPath": ${error.message}',
+      'Invalid TOML agent definition "$resolvedPath": ${error.message}',
     );
   }
-  final name = doc['name'];
-  final description = doc['description'];
   final instructions = doc['developer_instructions'] ?? doc['instructions'];
   if (instructions is! String) {
     throw InstructionResolutionException(
-      'TOML agent definition "$targetPath" has no string '
+      'TOML agent definition "$resolvedPath" has no string '
       '"developer_instructions" or "instructions" field.',
     );
   }
   final bodyBytes = Uint8List.fromList(utf8.encode(instructions));
+  final metadata = <String, Object?>{
+    for (final entry in doc.entries)
+      if (!_tomlInstructionFields.contains(entry.key))
+        entry.key: _jsonValue(entry.value),
+  };
+  final name = doc['name'];
   return ResolvedInstructionDocument(
-    resolvedPath: targetPath,
+    resolvedPath: resolvedPath,
     kind: InstructionResourceKind.agent,
-    title: name is String && name.trim().isNotEmpty ? name.trim() : fallbackTitle,
-    description: description is String ? description : null,
+    title: name is String && name.trim().isNotEmpty
+        ? name.trim()
+        : fallbackTitle,
     bodyText: instructions,
     bodyBytes: bodyBytes,
-    excludedFrontmatterBytes:
-        totalBytes >= bodyBytes.length ? totalBytes - bodyBytes.length : 0,
+    excludedFrontmatterBytes: rawBytes.length >= bodyBytes.length
+        ? rawBytes.length - bodyBytes.length
+        : 0,
+    metadata: metadata,
   );
 }
 
@@ -236,54 +306,115 @@ ResolvedInstructionDocument _resolveMarkdownDocument({
   required List<int> rawBytes,
   required String fallbackTitle,
 }) {
-  final split = _splitFrontmatter(text);
-  if (!split.hasFrontmatter) {
-    return ResolvedInstructionDocument(
-      resolvedPath: resolvedPath,
-      kind: kind,
-      title: fallbackTitle,
-      bodyText: text,
-      bodyBytes: Uint8List.fromList(rawBytes),
-      excludedFrontmatterBytes: 0,
-    );
-  }
+  final Map<String, Object?>? metadata;
+  final String bodyText;
+  final int excludedBytes;
 
-  String? name;
-  String? description;
-  if (split.yamlText != null && split.yamlText!.trim().isNotEmpty) {
-    final Object? parsed;
-    try {
-      parsed = loadYaml(split.yamlText!);
-    } on YamlException catch (error) {
-      throw InstructionResolutionException(
-        'Invalid YAML frontmatter in "$resolvedPath": ${error.message}',
-      );
-    }
-    if (parsed is YamlMap) {
-      final rawName = parsed['name'];
-      final rawDesc = parsed['description'];
-      if (rawName is String && rawName.trim().isNotEmpty) {
-        name = rawName.trim();
-      }
-      if (rawDesc is String) {
-        description = rawDesc;
+  if (kind == InstructionResourceKind.context) {
+    // Context has no metadata schema: a well-formed leading YAML mapping is
+    // excluded from tokenization, but malformed or unterminated
+    // frontmatter-like text stays part of the body.
+    final split = _trySplitFrontmatter(text);
+    if (split == null) {
+      bodyText = text;
+      excludedBytes = 0;
+      metadata = null;
+    } else {
+      final parsed = _tryParseYamlMap(split.yamlText!);
+      if (parsed == null) {
+        bodyText = text;
+        excludedBytes = 0;
+        metadata = null;
+      } else {
+        bodyText = text.substring(split.bodyStartOffset);
+        final bodyBytes = Uint8List.fromList(utf8.encode(bodyText));
+        excludedBytes = rawBytes.length - bodyBytes.length;
+        metadata = null;
       }
     }
+  } else {
+    final split = _splitFrontmatter(text);
+    if (!split.hasFrontmatter) {
+      bodyText = text;
+      excludedBytes = 0;
+      metadata = const <String, Object?>{};
+    } else {
+      Map<String, Object?> parsed = const <String, Object?>{};
+      if (split.yamlText != null && split.yamlText!.trim().isNotEmpty) {
+        final Object? loaded;
+        try {
+          loaded = loadYaml(split.yamlText!);
+        } on YamlException catch (error) {
+          throw InstructionResolutionException(
+            'Invalid YAML frontmatter in "$resolvedPath": ${error.message}',
+          );
+        }
+        if (loaded is YamlMap) {
+          parsed = _jsonMap(loaded);
+        }
+      }
+      bodyText = text.substring(split.bodyStartOffset);
+      final bodyBytes = Uint8List.fromList(utf8.encode(bodyText));
+      excludedBytes = rawBytes.length - bodyBytes.length;
+      metadata = parsed;
+    }
   }
 
-  final bodyText = text.substring(split.bodyStartOffset);
   final bodyBytes = Uint8List.fromList(utf8.encode(bodyText));
-  final excludedBytes = rawBytes.length - bodyBytes.length;
-
+  final name = metadata?['name'];
+  final promptForm = switch (kind) {
+    InstructionResourceKind.skill => PromptForm.skill,
+    InstructionResourceKind.prompt =>
+      p.extension(resolvedPath).toLowerCase() == '.md' &&
+              p.basename(resolvedPath).toLowerCase() != 'skill.md'
+          ? PromptForm.template
+          : PromptForm.skill,
+    _ => null,
+  };
   return ResolvedInstructionDocument(
     resolvedPath: resolvedPath,
     kind: kind,
-    title: name ?? fallbackTitle,
-    description: description,
+    title: name is String && name.trim().isNotEmpty
+        ? name.trim()
+        : fallbackTitle,
     bodyText: bodyText,
     bodyBytes: bodyBytes,
     excludedFrontmatterBytes: excludedBytes,
+    metadata: metadata,
+    promptForm: promptForm,
   );
+}
+
+/// Converts a decoded YAML value into JSON-compatible Dart values.
+Object? _jsonValue(Object? value) {
+  if (value is Map) {
+    return <String, Object?>{
+      for (final entry in value.entries)
+        entry.key.toString(): _jsonValue(entry.value),
+    };
+  }
+  if (value is Iterable) {
+    return <Object?>[for (final item in value) _jsonValue(item)];
+  }
+  if (value == null || value is num || value is bool || value is String) {
+    return value;
+  }
+  return value.toString();
+}
+
+Map<String, Object?> _jsonMap(Map<dynamic, dynamic> map) => <String, Object?>{
+  for (final entry in map.entries)
+    entry.key.toString(): _jsonValue(entry.value),
+};
+
+Map<String, Object?>? _tryParseYamlMap(String yamlText) {
+  if (yamlText.trim().isEmpty) return const <String, Object?>{};
+  try {
+    final parsed = loadYaml(yamlText);
+    return parsed is YamlMap ? _jsonMap(parsed) : null;
+  } on YamlException {
+    return null;
+  }
 }
 
 final class _FrontmatterSplit {
@@ -298,14 +429,40 @@ final class _FrontmatterSplit {
   final String? yamlText;
 }
 
+/// Strict splitter for Skill, Prompt, and Agent Markdown: unterminated
+/// frontmatter is a resolution error.
 _FrontmatterSplit _splitFrontmatter(String text) {
+  final split = _scanFrontmatter(text);
+  if (split == null) {
+    if (text.startsWith('---\n') || text.startsWith('---\r\n')) {
+      throw const InstructionResolutionException(
+        'Unterminated YAML frontmatter: missing closing "---" line.',
+      );
+    }
+    return const _FrontmatterSplit(hasFrontmatter: false, bodyStartOffset: 0);
+  }
+  return split;
+}
+
+/// Lenient splitter for Context files: returns `null` when no well-formed
+/// frontmatter block exists so the caller keeps the whole file as body.
+_FrontmatterSplit? _trySplitFrontmatter(String text) {
+  if (!text.startsWith('---\n') && !text.startsWith('---\r\n')) return null;
+  try {
+    return _splitFrontmatter(text);
+  } on InstructionResolutionException {
+    return null;
+  }
+}
+
+_FrontmatterSplit? _scanFrontmatter(String text) {
   int yamlStart;
   if (text.startsWith('---\r\n')) {
     yamlStart = 5;
   } else if (text.startsWith('---\n')) {
     yamlStart = 4;
   } else {
-    return const _FrontmatterSplit(hasFrontmatter: false, bodyStartOffset: 0);
+    return null;
   }
 
   var cursor = yamlStart;
@@ -326,8 +483,5 @@ _FrontmatterSplit _splitFrontmatter(String text) {
     if (lf == -1) break;
     cursor = lf + 1;
   }
-
-  throw const InstructionResolutionException(
-    'Unterminated YAML frontmatter: missing closing "---" line.',
-  );
+  return null;
 }
