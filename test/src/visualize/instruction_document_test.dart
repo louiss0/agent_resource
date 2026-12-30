@@ -39,39 +39,51 @@ void main() {
   );
 
   group('strict per-kind resource-form resolution', () {
-    test('Skill directory resolves SKILL.md and excludes frontmatter bytes', () {
-      const frontmatter =
-          '---\n'
-          'name: demo-skill\n'
-          'description: A short café description\n'
-          '---\n';
-      const body = 'Follow these exact steps.\n';
-      fs.directory('/skills/demo-skill').createSync(recursive: true);
-      fs
-          .file('/skills/demo-skill/SKILL.md')
-          .writeAsStringSync('$frontmatter$body');
+    test(
+      'Skill directory resolves SKILL.md and excludes frontmatter bytes',
+      () {
+        const frontmatter =
+            '---\n'
+            'name: demo-skill\n'
+            'description: A short café description\n'
+            '---\n';
+        const body = 'Follow these exact steps.\n';
+        fs.directory('/skills/demo-skill').createSync(recursive: true);
+        fs
+            .file('/skills/demo-skill/SKILL.md')
+            .writeAsStringSync('$frontmatter$body');
 
-      final report = visualize('/skills/demo-skill', InstructionResourceKind.skill);
+        final report = visualize(
+          '/skills/demo-skill',
+          InstructionResourceKind.skill,
+        );
 
-      expect(report.resourceKind, InstructionResourceKind.skill);
-      expect(report.title, 'demo-skill');
-      expect(report.command, 'skill tokens');
-      expect(report.path, '/skills/demo-skill/SKILL.md');
-      expect(report.scope, contains('body only'));
-      expect(report.excludedFrontmatterBytes, utf8.encode(frontmatter).length);
-      expect(report.byteCount, utf8.encode(body).length);
-      expect(report.bodyText, body);
-      expect(report.metadata, isNull);
-      expect(report.unknownMetadata, isNull);
-      expect(report.tools, isNull);
-    });
+        expect(report.resourceKind, InstructionResourceKind.skill);
+        expect(report.title, 'demo-skill');
+        expect(report.command, 'skill tokens');
+        expect(report.path, '/skills/demo-skill/SKILL.md');
+        expect(report.scope, contains('body only'));
+        expect(
+          report.excludedFrontmatterBytes,
+          utf8.encode(frontmatter).length,
+        );
+        expect(report.byteCount, utf8.encode(body).length);
+        expect(report.bodyText, body);
+        expect(report.metadata, isNull);
+        expect(report.unknownMetadata, isNull);
+        expect(report.tools, isNull);
+      },
+    );
 
     test('Skill accepts a direct SKILL.md file', () {
       fs.file('/skills/direct/SKILL.md')
         ..createSync(recursive: true)
         ..writeAsStringSync('---\nname: direct\n---\nBody.\n');
 
-      final report = visualize('/skills/direct/SKILL.md', InstructionResourceKind.skill);
+      final report = visualize(
+        '/skills/direct/SKILL.md',
+        InstructionResourceKind.skill,
+      );
       expect(report.resourceKind, InstructionResourceKind.skill);
       expect(report.title, 'direct');
     });
@@ -93,7 +105,8 @@ void main() {
     test('Skill rejects a non-SKILL.md file', () {
       writeFile('/skills/demo/README.md', '# hi\n');
       expect(
-        () => visualize('/skills/demo/README.md', InstructionResourceKind.skill),
+        () =>
+            visualize('/skills/demo/README.md', InstructionResourceKind.skill),
         throwsA(isA<TokenVisualizationException>()),
       );
     });
@@ -101,7 +114,10 @@ void main() {
     test('Prompt resolves a Markdown template with empty metadata', () {
       writeFile('/prompts/review.md', 'Check tests.\r\n');
 
-      final report = visualize('/prompts/review.md', InstructionResourceKind.prompt);
+      final report = visualize(
+        '/prompts/review.md',
+        InstructionResourceKind.prompt,
+      );
 
       expect(report.resourceKind, InstructionResourceKind.prompt);
       expect(report.title, 'review');
@@ -109,36 +125,47 @@ void main() {
       expect(report.excludedFrontmatterBytes, 0);
     });
 
-    test('Prompt resolves a skill-backed directory through the Prompt lens', () {
-      fs.directory('/packages/demo').createSync(recursive: true);
-      fs.file('/packages/demo/SKILL.md').writeAsStringSync(
-        '---\n'
-        'name: demo\n'
-        'description: Demo\n'
-        'disable-model-invocation: true\n'
-        '---\n'
-        'Body.\n',
-      );
+    test(
+      'Prompt resolves a skill-backed directory through the Prompt lens',
+      () {
+        fs.directory('/packages/demo').createSync(recursive: true);
+        fs
+            .file('/packages/demo/SKILL.md')
+            .writeAsStringSync(
+              '---\n'
+              'name: demo\n'
+              'description: Demo\n'
+              'disable-model-invocation: true\n'
+              '---\n'
+              'Body.\n',
+            );
 
-      final report = visualize('/packages/demo', InstructionResourceKind.prompt);
-      expect(report.resourceKind, InstructionResourceKind.prompt);
-      expect(report.title, 'demo');
-      expect(report.bodyText, 'Body.\n');
-    });
+        final report = visualize(
+          '/packages/demo',
+          InstructionResourceKind.prompt,
+        );
+        expect(report.resourceKind, InstructionResourceKind.prompt);
+        expect(report.title, 'demo');
+        expect(report.bodyText, 'Body.\n');
+      },
+    );
 
-    test('Prompt rejects a non-Markdown file and a directory without SKILL.md', () {
-      writeFile('/prompts/data.txt', 'x\n');
-      fs.directory('/empty-dir').createSync(recursive: true);
+    test(
+      'Prompt rejects a non-Markdown file and a directory without SKILL.md',
+      () {
+        writeFile('/prompts/data.txt', 'x\n');
+        fs.directory('/empty-dir').createSync(recursive: true);
 
-      expect(
-        () => visualize('/prompts/data.txt', InstructionResourceKind.prompt),
-        throwsA(isA<TokenVisualizationException>()),
-      );
-      expect(
-        () => visualize('/empty-dir', InstructionResourceKind.prompt),
-        throwsA(isA<TokenVisualizationException>()),
-      );
-    });
+        expect(
+          () => visualize('/prompts/data.txt', InstructionResourceKind.prompt),
+          throwsA(isA<TokenVisualizationException>()),
+        );
+        expect(
+          () => visualize('/empty-dir', InstructionResourceKind.prompt),
+          throwsA(isA<TokenVisualizationException>()),
+        );
+      },
+    );
 
     test('Agent resolves Markdown and TOML definitions', () {
       fs.file('/agents/helper.md')
@@ -146,18 +173,23 @@ void main() {
         ..writeAsStringSync(
           '---\nname: helper\ndescription: Helps out\n---\nBe concise.\n',
         );
-      fs.file('/agents/codex-agent.toml').writeAsStringSync(
-        'name = "codex-helper"\n'
-        'description = "TOML agent"\n'
-        'developer_instructions = "Do the work."\n',
-      );
+      fs
+          .file('/agents/codex-agent.toml')
+          .writeAsStringSync(
+            'name = "codex-helper"\n'
+            'description = "TOML agent"\n'
+            'developer_instructions = "Do the work."\n',
+          );
 
       final md = visualize('/agents/helper.md', InstructionResourceKind.agent);
       expect(md.resourceKind, InstructionResourceKind.agent);
       expect(md.title, 'helper');
       expect(md.bodyText, 'Be concise.\n');
 
-      final toml = visualize('/agents/codex-agent.toml', InstructionResourceKind.agent);
+      final toml = visualize(
+        '/agents/codex-agent.toml',
+        InstructionResourceKind.agent,
+      );
       expect(toml.resourceKind, InstructionResourceKind.agent);
       expect(toml.title, 'codex-helper');
       expect(toml.bodyText, 'Do the work.');
@@ -181,7 +213,10 @@ void main() {
       writeFile('/project/AGENTS.md', '# Project rules\nRun tests.\n');
       writeFile('/project/notes.md', '# Notes\n');
 
-      final report = visualize('/project/AGENTS.md', InstructionResourceKind.context);
+      final report = visualize(
+        '/project/AGENTS.md',
+        InstructionResourceKind.context,
+      );
       expect(report.resourceKind, InstructionResourceKind.context);
       expect(report.title, 'AGENTS');
       expect(report.excludedFrontmatterBytes, 0);
@@ -214,11 +249,12 @@ void main() {
         'GEMINI.md',
       ]) {
         writeFile('/ctx/$name', '# Rules\n');
-        final report = visualize(
-          '/ctx/$name',
+        final report = visualize('/ctx/$name', InstructionResourceKind.context);
+        expect(
+          report.resourceKind,
           InstructionResourceKind.context,
+          reason: name,
         );
-        expect(report.resourceKind, InstructionResourceKind.context, reason: name);
       }
     });
   });
@@ -249,7 +285,9 @@ void main() {
 
     test('unterminated frontmatter is a strict error for Skill', () {
       fs.directory('/skills/bad').createSync(recursive: true);
-      fs.file('/skills/bad/SKILL.md').writeAsStringSync('---\nname: x\nBody.\n');
+      fs
+          .file('/skills/bad/SKILL.md')
+          .writeAsStringSync('---\nname: x\nBody.\n');
       expect(
         () => visualize('/skills/bad', InstructionResourceKind.skill),
         throwsA(
@@ -295,10 +333,10 @@ void main() {
       writeFile(
         '/agents/toml-agent.toml',
         'name = "t"\n'
-        'description = "d"\n'
-        'model = "gpt-5"\n'
-        'developer_instructions = "Do it."\n'
-        'sandbox_mode = "workspace-write"\n',
+            'description = "d"\n'
+            'model = "gpt-5"\n'
+            'developer_instructions = "Do it."\n'
+            'sandbox_mode = "workspace-write"\n',
       );
 
       final report = visualize(
@@ -322,7 +360,10 @@ void main() {
         ..createSync(recursive: true)
         ..writeAsStringSync('---\nname: h\nfoo: bar\n---\nBody.\n');
 
-      final report = visualize('/agents/helper.md', InstructionResourceKind.agent);
+      final report = visualize(
+        '/agents/helper.md',
+        InstructionResourceKind.agent,
+      );
       expect(report.metadata, isNull);
       expect(report.unknownMetadata, isNull);
       expect(report.tools, isNull);
@@ -389,9 +430,11 @@ void main() {
 
     test('Skill metadata warnings follow the Prompt field contract', () {
       fs.directory('/skills/meta').createSync(recursive: true);
-      fs.file('/skills/meta/SKILL.md').writeAsStringSync(
-        '---\nname: meta\ndescription: d\ncustomField: x\n---\nBody.\n',
-      );
+      fs
+          .file('/skills/meta/SKILL.md')
+          .writeAsStringSync(
+            '---\nname: meta\ndescription: d\ncustomField: x\n---\nBody.\n',
+          );
 
       final report = visualize(
         '/skills/meta',

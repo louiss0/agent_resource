@@ -3421,10 +3421,7 @@ const _piProviderOnlyFields = <String>{
 
 /// Every top-level field name the Pi profile recognizes, including
 /// provider-observed fields that stay outside the common union schema.
-const _piAllFields = <String>{
-  ..._piKnownFields,
-  ..._piProviderOnlyFields,
-};
+const _piAllFields = <String>{..._piKnownFields, ..._piProviderOnlyFields};
 
 /// The documented native top-level field names for one Agent harness
 /// profile. Read-only consumers such as visualization use this set to

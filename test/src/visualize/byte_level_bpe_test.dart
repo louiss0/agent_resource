@@ -14,12 +14,10 @@ void main() {
 
     setUpAll(() {
       tokenizer = ByteLevelBpeTokenizer(cl100kBasePack);
-      final fixture =
-          jsonDecode(
-                File('test/fixtures/visualize/cl100k_base_golden.json')
-                    .readAsStringSync(),
-              )
-              as Map<String, Object?>;
+      final fixture = jsonDecode(
+        File('test/fixtures/visualize/cl100k_base_golden.json')
+            .readAsStringSync(),
+      ) as Map<String, Object?>;
       goldenCases = (fixture['cases'] as List<Object?>)
           .cast<Map<String, Object?>>();
     });
@@ -66,12 +64,10 @@ void main() {
 
     setUpAll(() {
       tokenizer = ByteLevelBpeTokenizer(o200kBasePack);
-      final fixture =
-          jsonDecode(
-                File('test/fixtures/visualize/o200k_base_golden.json')
-                    .readAsStringSync(),
-              )
-              as Map<String, Object?>;
+      final fixture = jsonDecode(
+        File('test/fixtures/visualize/o200k_base_golden.json')
+            .readAsStringSync(),
+      ) as Map<String, Object?>;
       goldenCases = (fixture['cases'] as List<Object?>)
           .cast<Map<String, Object?>>();
     });
@@ -118,12 +114,10 @@ void main() {
 
     setUpAll(() {
       tokenizer = ByteLevelBpeTokenizer(mistralTekkenPack);
-      final fixture =
-          jsonDecode(
-                File('test/fixtures/visualize/mistral_tekken_golden.json')
-                    .readAsStringSync(),
-              )
-              as Map<String, Object?>;
+      final fixture = jsonDecode(
+        File('test/fixtures/visualize/mistral_tekken_golden.json')
+            .readAsStringSync(),
+      ) as Map<String, Object?>;
       goldenCases = (fixture['cases'] as List<Object?>)
           .cast<Map<String, Object?>>();
     });
@@ -167,8 +161,14 @@ void main() {
   group('TokenizerRegistry exact-or-absent', () {
     test('resolves all registered exact local profiles by id', () {
       final registry = TokenizerRegistry.defaultRegistry();
-      expect(registry.resolve('openai:cl100k_base').profile.id, 'openai:cl100k_base');
-      expect(registry.resolve('openai:o200k_base').profile.id, 'openai:o200k_base');
+      expect(
+        registry.resolve('openai:cl100k_base').profile.id,
+        'openai:cl100k_base',
+      );
+      expect(
+        registry.resolve('openai:o200k_base').profile.id,
+        'openai:o200k_base',
+      );
       expect(registry.resolve('mistral:tekken').profile.id, 'mistral:tekken');
     });
 
@@ -188,7 +188,12 @@ void main() {
 
     test('rejects unshipped lab profiles (qwen/deepseek/glm/kimi) per exact-or-absent (#264)', () {
       final registry = TokenizerRegistry.defaultRegistry();
-      for (final id in <String>['qwen:qwen2.5', 'deepseek:v3', 'glm:glm4', 'kimi:k2']) {
+      for (final id in <String>[
+        'qwen:qwen2.5',
+        'deepseek:v3',
+        'glm:glm4',
+        'kimi:k2',
+      ]) {
         expect(
           () => registry.resolve(id),
           throwsA(
@@ -216,7 +221,10 @@ void main() {
           isA<UnsupportedTokenizerException>().having(
             (e) => e.message,
             'message',
-            allOf(contains('nonexistent:model'), contains('openai:cl100k_base')),
+            allOf(
+              contains('nonexistent:model'),
+              contains('openai:cl100k_base'),
+            ),
           ),
         ),
       );
