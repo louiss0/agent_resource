@@ -57,11 +57,17 @@ final class ByteLevelBpeTokenizer implements TokenizerAdapter {
       final direct = ranks[_ByteKey(bytes)];
       if (direct != null) {
         final end = byteCursor + bytes.length;
-        spans.add(TokenSpan(id: direct, startByte: byteCursor, endByte: end));
+        spans.add(
+          TokenSpan(
+            id: direct + pack.tokenIdOffset,
+            startByte: byteCursor,
+            endByte: end,
+          ),
+        );
         byteCursor = end;
         continue;
       }
-      _bytePairMerge(bytes, ranks, byteCursor, spans);
+      _bytePairMerge(bytes, ranks, byteCursor, pack.tokenIdOffset, spans);
       byteCursor += bytes.length;
     }
 
@@ -74,6 +80,7 @@ final class ByteLevelBpeTokenizer implements TokenizerAdapter {
     Uint8List piece,
     Map<_ByteKey, int> ranks,
     int baseByteOffset,
+    int tokenIdOffset,
     List<TokenSpan> out,
   ) {
     if (piece.length == 1) {
@@ -83,7 +90,7 @@ final class ByteLevelBpeTokenizer implements TokenizerAdapter {
       }
       out.add(
         TokenSpan(
-          id: id,
+          id: id + tokenIdOffset,
           startByte: baseByteOffset,
           endByte: baseByteOffset + 1,
         ),
@@ -149,7 +156,7 @@ final class ByteLevelBpeTokenizer implements TokenizerAdapter {
       }
       out.add(
         TokenSpan(
-          id: id,
+          id: id + tokenIdOffset,
           startByte: baseByteOffset + start,
           endByte: baseByteOffset + end,
         ),

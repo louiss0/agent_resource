@@ -1,5 +1,6 @@
 import 'byte_level_bpe.dart';
 import 'cl100k_base_pack.dart';
+import 'mistral_tekken_pack.dart';
 import 'o200k_base_pack.dart';
 
 /// Provenance basis for a tokenizer profile's counts and spans (ADR-0008).
@@ -96,6 +97,7 @@ final class TokenizerPack {
     required this.pattern,
     required this.vocabGzipBase64,
     required this.vocabCount,
+    this.tokenIdOffset = 0,
     this.specialTokens = const <String, int>{},
   });
 
@@ -103,6 +105,12 @@ final class TokenizerPack {
   final String pattern;
   final String vocabGzipBase64;
   final int vocabCount;
+
+  /// Offset added to each mergeable rank when emitting public token IDs.
+  ///
+  /// Vanilla tiktoken encodings use `0`; Mistral Tekken reserves IDs
+  /// `0..999` for special tokens so `tokenIdOffset` is `1000`.
+  final int tokenIdOffset;
   final Map<String, int> specialTokens;
 }
 
@@ -132,6 +140,7 @@ final class TokenizerRegistry {
       TokenizerRegistry(<TokenizerAdapter>[
         ByteLevelBpeTokenizer(cl100kBasePack),
         ByteLevelBpeTokenizer(o200kBasePack),
+        ByteLevelBpeTokenizer(mistralTekkenPack),
       ]);
 
   static const defaultProfileId = 'openai:cl100k_base';
